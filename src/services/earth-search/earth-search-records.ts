@@ -55,19 +55,22 @@ export function recordsFrom(answers: readonly (readonly EarthSearchItem[])[]): C
   const listed = recordsOf(Array.from(origins, ([name, { item }]) => asMainCatalog(name, item)));
   return listed.flatMap((record) => {
     const origin = origins.get(record.id);
-    if (!origin) return [];
-    const { folder, item } = origin;
-    return {
-      ...record,
-      id: item.id,
-      collection: item.collection,
-      offset: offsetOf(item),
-      // Worked out when read, because a search holds far more records than are ever opened.
-      get assets() {
-        return filesIn(folder);
-      },
-    };
+    return origin ? withOrigin(record, origin) : [];
   });
+}
+
+/** The record under the name that Earth Search has for it. It stands outside `recordsFrom`, because the getter keeps all that is in reach where it is written, and a record can be kept long after its search. */
+function withOrigin(record: CatalogRecord, { folder, item }: Origin): CatalogRecord {
+  return {
+    ...record,
+    id: item.id,
+    collection: item.collection,
+    offset: offsetOf(item),
+    // Worked out when read, because a search holds far more records than are ever opened.
+    get assets() {
+      return filesIn(folder);
+    },
+  };
 }
 
 /** The item as the main catalog would list it: named after the product without its baseline, and dated by the start of the sensing run. */

@@ -30,14 +30,16 @@ afterEach(() => {
   network.restore();
 });
 
-async function search(bbox = PAIPORTA, window = WINDOW, ctx = createMockContext()) {
+const search = async (...args: Parameters<typeof answerTo>) => (await answerTo(...args)).items;
+
+async function answerTo(bbox = PAIPORTA, window = WINDOW, ctx = createMockContext()) {
   const area = areaOf(bbox, { widthKm: 2.1, heightKm: 2.7 });
   const { error, value } = await runToEnd(async () => {
     using budget = startCallBudget(new AbortController().signal);
     return await searchItems('sentinel-2-c1-l2a', area, window, budget, ctx);
   });
-  if (error !== undefined) throw error;
-  return value ?? [];
+  if (!value) throw error;
+  return value;
 }
 
 interface SentSearch {
@@ -149,6 +151,50 @@ describe('pages', () => {
     network.on(EARTH_SEARCH, pageOf(1000, 0));
     expect(await search()).toHaveLength(1000);
     expect(searchesSent()).toHaveLength(1);
+  });
+
+  describe('of 10,000 items', () => {
+    /** Ten full pages, one item an hour back from 2026-12-23. The last page can be changed. */
+    const serveTenPages = (next?: string, change: (items: Item[]) => void = () => undefined) => {
+      const template = earthItem('firstCollection');
+      const pages = Array.from({ length: 10 }, (_, page): Reply => {
+        const features = Array.from({ length: 1000 }, (_, index): Item => {
+          const hours = page * 1000 + index;
+          const time = Date.parse('2026-12-23T00:00:00Z') - hours * 3_600_000;
+          const datetime = new Date(time).toISOString();
+          return { ...template, properties: { ...template.properties, datetime } };
+        });
+        if (page === 9) change(features);
+        const link = { rel: 'next', body: { next: page < 9 ? `after-${page}` : next } };
+        return json({ features, links: [link] });
+      });
+      network.on(EARTH_SEARCH, ...(pages as [Reply, ...Reply[]]));
+    };
+
+    it('are the most read, and the answer says where it stopped', async () => {
+      serveTenPages('after-9');
+      const { items, stoppedAt } = await answerTo();
+      expect(searchesSent()).toHaveLength(10);
+      expect(items).toHaveLength(10_000);
+      // 9,999 hours are 416 days and 15 hours.
+      expect(stoppedAt).toBe('2025-11-01T09:00:00.000Z');
+    });
+
+    it('stop at the oldest one that has a time', async () => {
+      const change = (items: Item[]) => {
+        items[999]!.properties.datetime = null;
+        items[998]!.properties.datetime = 'autumn';
+      };
+      serveTenPages('after-9', change);
+      expect((await answerTo()).stoppedAt).toBe('2025-11-01T11:00:00.000Z');
+    });
+
+    it('are all there is when no more follow', async () => {
+      serveTenPages();
+      const answer = await answerTo();
+      expect(answer.items).toHaveLength(10_000);
+      expect(answer).not.toHaveProperty('stoppedAt');
+    });
   });
 
   it('fail as a whole when a later one fails, because the rest would pass for all there is', async () => {

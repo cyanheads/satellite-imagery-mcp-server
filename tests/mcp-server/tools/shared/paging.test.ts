@@ -6,7 +6,7 @@
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
 import { createMockContext } from '@cyanheads/mcp-ts-core/testing';
 import { encodeCursor } from '@cyanheads/mcp-ts-core/utils';
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   inOrder,
   listName,
@@ -73,6 +73,53 @@ describe('a cursor', () => {
   ])('with %s is refused as one of another list', async (_, state) => {
     const failure = await failureOf(() => readCursor(encodeCursor(state), LIST, ctx));
     expect(failure.data).toEqual({ reason: 'cursor_mismatch' });
+  });
+
+  describe('on the evening of 2026-12-23', () => {
+    beforeEach(() => {
+      vi.useFakeTimers({ now: new Date('2026-12-23T18:00:00Z') });
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+    const PLACE = { list: LIST, after: [-5, 'a'], offset: 10, limit: 10 };
+    const longId = (length: number) => 'a'.repeat(length);
+
+    it.each([
+      ['the most entries passed', { offset: 1_000_000 }],
+      ['the first day with images', { lastDay: '1982-08-01' }],
+      ['today', { lastDay: '2026-12-23' }],
+      ['the longest ID', { after: [-5, longId(200)] }],
+    ])('may hold %s', (_, facts) => {
+      const cursor = encodeCursor({ ...PLACE, ...facts });
+      expect(readCursor(cursor, LIST, ctx)).toMatchObject(facts);
+    });
+
+    it.each([
+      ['more entries passed than any list has', { offset: 1_000_001 }],
+      ['as many as a number can count', { offset: Number.MAX_SAFE_INTEGER }],
+      ['a day before the first image', { lastDay: '1982-07-31' }],
+      ['tomorrow', { lastDay: '2026-12-24' }],
+      ['an ID that is too long', { after: [-5, longId(201)] }],
+      ['an ID alone', { after: ['a'] }],
+      ['a number alone', { after: [-5] }],
+      ['a number for the ID', { after: [-5, 7] }],
+      ['text for the number', { after: ['-5', 'a'] }],
+      ['the parts the other way round', { after: ['a', -5] }],
+      ['a number too many', { after: [3, -5, 'a'] }],
+      ['an ID too many', { after: [-5, 'a', 'b'] }],
+    ])('with %s is refused as one of another list', async (_, facts) => {
+      const cursor = encodeCursor({ ...PLACE, ...facts });
+      const failure = await failureOf(() => readCursor(cursor, LIST, ctx));
+      expect(failure.data).toEqual({ reason: 'cursor_mismatch' });
+    });
+
+    it('holds two numbers in a list that has two', async () => {
+      const cursor = encodeCursor({ ...PLACE, after: [3, -5, 'a'] });
+      expect(readCursor(cursor, LIST, ctx, 2)).toMatchObject({ after: [3, -5, 'a'] });
+      const failure = await failureOf(() => readCursor(encodeCursor(PLACE), LIST, ctx, 2));
+      expect(failure.data).toEqual({ reason: 'cursor_mismatch' });
+    });
   });
 
   it.each(['abc', '%%%', '2', 'eyJvZmZzZXQiOjEwLCJsaW1pd'])(

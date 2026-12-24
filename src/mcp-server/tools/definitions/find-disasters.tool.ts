@@ -9,7 +9,7 @@ import { areaInput } from '@/mcp-server/tools/shared/area-input.js';
 import { applyCap } from '@/mcp-server/tools/shared/caps.js';
 import { parseWindow } from '@/mcp-server/tools/shared/dates.js';
 import { fieldLine, formatArea, renderNotice } from '@/mcp-server/tools/shared/format.js';
-import { blank } from '@/mcp-server/tools/shared/inputs.js';
+import { blank, CursorSchema, DateTextSchema } from '@/mcp-server/tools/shared/inputs.js';
 import {
   AreaSchema,
   areaOutput,
@@ -80,7 +80,7 @@ export const findDisastersTool = tool('imagery_find_disasters', {
   annotations: { readOnlyHint: true, openWorldHint: true },
   auth: ['tool:imagery_find_disasters:read'],
   input: z.object({
-    query: blank(z.string().max(200).optional()).describe(
+    query: blank(z.string().max(LIMITS.maxQueryChars).optional()).describe(
       'Words in the event name, date, or description, such as "Spain flood" or "earthquake 2026". Every word must match. Publishers rarely name towns, so search for a town with place.',
     ),
     ...areaInput,
@@ -93,10 +93,10 @@ export const findDisastersTool = tool('imagery_find_disasters', {
     geometry: areaInput.geometry.describe(
       `GeoJSON Polygon or MultiPolygon in longitude, latitude order, of any size and up to ${LIMITS.geometryPositions} positions. Events with images inside it are listed.`,
     ),
-    since: blank(z.string().optional()).describe(
+    since: blank(DateTextSchema.optional()).describe(
       'Leave out events that were over before this day, month, or year. An event lasts until its date or its last image, whichever is later.',
     ),
-    until: blank(z.string().optional()).describe(
+    until: blank(DateTextSchema.optional()).describe(
       'Leave out events that began after this day, month, or year. Where the publisher names only a month, the month before it counts too.',
     ),
     publisher: blank(
@@ -106,7 +106,7 @@ export const findDisastersTool = tool('imagery_find_disasters', {
     limit: blank(z.number().int().min(1).default(LIMITS.defaultEventsPerPage)).describe(
       `Events per page. Default ${LIMITS.defaultEventsPerPage}; a larger value than ${LIMITS.maxEventsPerPage} is lowered to ${LIMITS.maxEventsPerPage} and says so.`,
     ),
-    cursor: blank(z.string().optional()).describe(
+    cursor: blank(CursorSchema.optional()).describe(
       'next_cursor from the previous page, with the same inputs. limit may change.',
     ),
   }),

@@ -14,6 +14,7 @@ import type {
   CatalogRecord,
   DateWindow,
   Pass,
+  Position,
   ResolvedArea,
   SceneSource,
   SentinelFallback,
@@ -33,6 +34,8 @@ import { runToEnd } from '../../helpers/clock.js';
 import { failureOf, thrownBy } from '../../helpers/failure.js';
 import { FakeNetwork, json, status } from '../../helpers/fake-network.js';
 import { useFreshClock } from '../../helpers/fresh-clock.js';
+import { wavyRing } from '../../helpers/outlines.js';
+import { seededRandom } from '../../helpers/random.js';
 
 const PAIPORTA = areaOf([-0.4259, 39.4128, -0.4017, 39.4367], { widthKm: 2.1, heightKm: 2.7 });
 const SEATTLE = areaOf([-122.35, 47.6, -122.3, 47.62], { widthKm: 3.8, heightKm: 2.2 });
@@ -184,6 +187,15 @@ describe('a search', () => {
     await vi.advanceTimersByTimeAsync(2 * 60_000);
     await search(PAIPORTA, { landsat: AUTUMN });
     expect(network.sent).toHaveLength(2);
+  });
+
+  it('is asked for again when its records are more than the cache holds', async () => {
+    // With each 30 positions counted as a record, one more than the 50,000 kept.
+    const ring = Array.from({ length: 1_500_000 }, () => [0, 0]);
+    const heavy = recordedItem('landsat', { geometry: { type: 'Polygon', coordinates: [ring] } });
+    network.on(PLANETARY, json({ features: [heavy], links: [] }), catalogOf(valencia()));
+    expect((await search(PAIPORTA, { landsat: AUTUMN })).passes).toEqual([]);
+    expect((await search(PAIPORTA, { landsat: AUTUMN })).passes).toHaveLength(1);
   });
 
   it('leaves out a scene whose box holds the area and whose outline does not', async () => {
@@ -340,6 +352,81 @@ describe('the cap on records', () => {
   });
 });
 
+describe('a long list', () => {
+  /** 3,000 radar passes an hour apart, on ten orbits in turn. */
+  const manyPasses = (): Item[] =>
+    Array.from({ length: 3000 }, (_, index) => {
+      const datetime = new Date(Date.parse('2026-12-22T18:00:00Z') - index * 3_600_000);
+      const stamp = datetime.toISOString().replace(/[-:]/g, '').slice(0, 15);
+      return recordedItem('sentinel1', {
+        id: `S1A_IW_GRDH_1SDV_${stamp}_${stamp}_056357_06E766_rtc`,
+        properties: { datetime: datetime.toISOString(), 'sat:relative_orbit': (index % 10) + 1 },
+      });
+    });
+  const window = new Map<SceneSource, DateWindow>([['sentinel-1', { to: '2026-12-23' }]]);
+
+  /** Real timers, and the search held in the cache, so that nothing but the list takes time. */
+  beforeEach(async () => {
+    vi.useRealTimers();
+    serve(...manyPasses());
+    using budget = startCallBudget(new AbortController().signal);
+    await catalog.search(PAIPORTA, window, budget, ctx);
+    network.sent.length = 0;
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('lets other work run while it is put together', async () => {
+    using budget = startCallBudget(new AbortController().signal);
+    const order: string[] = [];
+    setImmediate(() => order.push('other work'));
+    const { passes } = await catalog.search(PAIPORTA, window, budget, ctx);
+    order.push('the list');
+    expect(passes).toHaveLength(3000);
+    expect(order).toEqual(['other work', 'the list']);
+    expect(network.sent).toEqual([]);
+  });
+
+  it('counts as long when it holds few scenes with outlines of many corners', async () => {
+    const outline = wavyRing(seededRandom(3), [-0.41, 39.42], 0.5, 500);
+    const drones = Array.from({ length: 40 }, (_, index) =>
+      recordedItem('drone', {
+        id: index.toString(16).padStart(24, '0'),
+        bbox: [-0.91, 38.92, 0.09, 39.92],
+        geometry: { type: 'Polygon', coordinates: [outline] },
+      }),
+    );
+    serve(...drones);
+    const ever = new Map<SceneSource, DateWindow>([['openaerialmap', { to: '2026-12-23' }]]);
+    using budget = startCallBudget(new AbortController().signal);
+    await catalog.search(PAIPORTA, ever, budget, ctx);
+    const order: string[] = [];
+    setImmediate(() => order.push('other work'));
+    const { passes } = await catalog.search(PAIPORTA, ever, budget, ctx);
+    order.push('the list');
+    expect(passes).toHaveLength(40);
+    expect(order).toEqual(['other work', 'the list']);
+  });
+
+  it('ends with the call, for the reason the call ended', async () => {
+    const caller = new AbortController();
+    using cancelled = startCallBudget(caller.signal);
+    const left = new Error('The client left.');
+    setImmediate(() => caller.abort(left));
+    expect(await thrownBy(() => catalog.search(PAIPORTA, window, cancelled, ctx))).toBe(left);
+
+    using late = startCallBudget(new AbortController().signal);
+    const now = performance.now();
+    // The clock passes the limit of the call before its timer fires.
+    setImmediate(() => vi.spyOn(performance, 'now').mockReturnValue(now + 60_000));
+    const error = await thrownBy(() => catalog.search(PAIPORTA, window, late, ctx));
+    expect(error).toBe(late.signal.reason);
+    expect(error).toMatchObject({ name: 'TimeoutError' });
+  });
+});
+
 describe('sources that do not answer', () => {
   it('are named, and the others are listed', async () => {
     serve(...valencia());
@@ -387,12 +474,12 @@ describe('sources that do not answer', () => {
 
 describe('Sentinel-2 without Planetary Computer', () => {
   const asked: DateWindow[] = [];
-  const answer = (records: readonly CatalogRecord[]) => {
+  const answer = (records: readonly CatalogRecord[], completeBackTo?: string) => {
     asked.length = 0;
     const fallback: Pick<SentinelFallback, 'search'> = {
       search: async (_area, window) => {
         asked.push(window);
-        return [...records];
+        return { records: [...records], ...(completeBackTo && { completeBackTo }) };
       },
     };
     setServices({ fallback } as unknown as Services);
@@ -411,6 +498,44 @@ describe('Sentinel-2 without Planetary Computer', () => {
       { sceneId: 'sentinel-2/S2B_20241031T105109_R051', servedBy: 'earth_search' },
     ]);
     expect(asked).toEqual([{ from: '2024-10-31', to: '2024-11-01' }]);
+  });
+
+  it('is listed from the day on that Earth Search read whole, and names that day', async () => {
+    const tile = (day: string) => {
+      const stamp = day.replaceAll('-', '');
+      return recordedItem('sentinel2Tile30', {
+        id: `S2B_MSIL2A_${stamp}T105109_R051_T30SYJ_${stamp}T133016`,
+        properties: { datetime: `${day}T10:51:09Z` },
+      });
+    };
+    answer(recordsFrom(['2024-10-31', '2024-10-21', '2024-10-11'].map(tile)), '2024-10-21');
+    const found = await search(PAIPORTA, { 'sentinel-2': AUTUMN });
+    expect(idsOf(found.passes)).toEqual([
+      'sentinel-2/S2B_20241031T105109_R051',
+      'sentinel-2/S2B_20241021T105109_R051',
+    ]);
+    expect(found.completeBackTo).toBe('2024-10-21');
+  });
+
+  it('is asked for once for two shapes in one box, because the search takes the box', async () => {
+    const window = { from: '2024-10-31', to: '2024-10-31' };
+    const [west, south, east, north] = PAIPORTA.bbox;
+    const halves = [
+      [west, south],
+      [east, north],
+    ].map(([longitude = 0, latitude = 0]): ResolvedArea => {
+      const triangle: Position[] = [
+        [west, north],
+        [longitude, latitude],
+        [east, south],
+        [west, north],
+      ];
+      return { ...PAIPORTA, geometry: [triangle] };
+    });
+    for (const half of halves) {
+      expect((await search(half, { 'sentinel-2': window })).passes).toHaveLength(1);
+    }
+    expect(asked).toHaveLength(1);
   });
 
   it('resolves a scene ID there too', async () => {

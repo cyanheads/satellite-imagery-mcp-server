@@ -1,5 +1,5 @@
 /**
- * @fileoverview A cache for upstream answers, bounded by entries and age, in which equal lookups in flight share one request.
+ * @fileoverview A cache for upstream answers, bounded by entries, age, and weight, in which equal lookups in flight share one request.
  * @module services/shared/cache
  */
 
@@ -11,6 +11,15 @@ export interface SharedCacheOptions<V> {
   maxAgeMs: number | ((value: V) => number);
   /** Values kept. The least recently used one makes room. */
   maxEntries: number;
+  /** What a value weighs, and what all values kept weigh together at most. A value above that total is handed out and not kept. For values of very different sizes. */
+  weight?: { readonly of: (value: V) => number; readonly total: number };
+}
+
+/** One value held. */
+interface Entry<V> {
+  readonly expiresAt: number;
+  readonly value: V;
+  readonly weight: number;
 }
 
 /** One lookup in flight and the calls that wait for it. */
@@ -25,9 +34,11 @@ interface Flight<V> {
 
 /** Keeps answers by key and joins equal lookups that run at the same time. Only answers are kept: a failed or abandoned lookup leaves nothing behind. */
 export class SharedCache<V extends NonNullable<unknown>> {
-  readonly #entries = new Map<string, { expiresAt: number; value: V }>();
+  readonly #entries = new Map<string, Entry<V>>();
   readonly #flights = new Map<string, Flight<V>>();
   readonly #options: SharedCacheOptions<V>;
+  /** Weight of all entries. */
+  #weight = 0;
 
   constructor(options: SharedCacheOptions<V>) {
     this.#options = options;
@@ -37,10 +48,10 @@ export class SharedCache<V extends NonNullable<unknown>> {
   get(key: string): V | undefined {
     const entry = this.#entries.get(key);
     if (!entry) return;
-    this.#entries.delete(key);
+    this.#drop(key);
     if (entry.expiresAt <= Date.now()) return;
-    // Set again, so the map's order is the order of last use.
-    this.#entries.set(key, entry);
+    // Added again, so the map's order is the order of last use.
+    this.#add(key, entry);
     return entry.value;
   }
 
@@ -74,6 +85,7 @@ export class SharedCache<V extends NonNullable<unknown>> {
   /** Drops every value held. Lookups in flight go on. */
   clear(): void {
     this.#entries.clear();
+    this.#weight = 0;
   }
 
   /** Waits for a flight until it settles or the call's own budget ends. */
@@ -129,13 +141,29 @@ export class SharedCache<V extends NonNullable<unknown>> {
   }
 
   #store(key: string, value: V): void {
-    const { maxAgeMs, maxEntries } = this.#options;
-    const ageMs = typeof maxAgeMs === 'function' ? maxAgeMs(value) : maxAgeMs;
-    this.#entries.delete(key);
-    this.#entries.set(key, { value, expiresAt: Date.now() + ageMs });
-    for (const leastRecent of this.#entries.keys()) {
-      if (this.#entries.size <= maxEntries) break;
-      this.#entries.delete(leastRecent);
+    const { maxAgeMs, maxEntries, weight = { of: () => 0, total: 0 } } = this.#options;
+    const now = Date.now();
+    this.#drop(key);
+    for (const [other, { expiresAt }] of this.#entries) {
+      if (expiresAt <= now) this.#drop(other);
     }
+    const added = weight.of(value);
+    if (added > weight.total) return;
+    const ageMs = typeof maxAgeMs === 'function' ? maxAgeMs(value) : maxAgeMs;
+    this.#add(key, { value, weight: added, expiresAt: now + ageMs });
+    for (const leastRecent of this.#entries.keys()) {
+      if (this.#entries.size <= maxEntries && this.#weight <= weight.total) break;
+      this.#drop(leastRecent);
+    }
+  }
+
+  #add(key: string, entry: Entry<V>): void {
+    this.#entries.set(key, entry);
+    this.#weight += entry.weight;
+  }
+
+  #drop(key: string): void {
+    this.#weight -= this.#entries.get(key)?.weight ?? 0;
+    this.#entries.delete(key);
   }
 }

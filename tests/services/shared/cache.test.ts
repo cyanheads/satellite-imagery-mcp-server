@@ -63,12 +63,89 @@ describe('SharedCache age and size', () => {
     expect([cache.get('a'), cache.get('b'), cache.get('c')]).toEqual(['a', undefined, 'c']);
   });
 
+  it('drops values past their age before one that is still good', async () => {
+    const maxAgeMs = (value: string) => (value === 'short' ? 10 : 1000);
+    const cache = new SharedCache<string>({ maxAgeMs, maxEntries: 2 });
+    using budget = startCallBudget(never);
+    await cache.getOrLoad('a', budget, async () => 'long');
+    await cache.getOrLoad('b', budget, async () => 'short');
+    vi.advanceTimersByTime(10);
+    await cache.getOrLoad('c', budget, async () => 'long');
+    // The one of `b` was used later than the one of `a`, and is over.
+    expect([cache.get('a'), cache.get('b'), cache.get('c')]).toEqual(['long', undefined, 'long']);
+  });
+
   it('forgets every value on clear', async () => {
     const cache = new SharedCache<string>({ maxAgeMs: 1000, maxEntries: 2 });
     using budget = startCallBudget(never);
     await cache.getOrLoad('a', budget, async () => 'a');
     cache.clear();
     expect(cache.get('a')).toBeUndefined();
+  });
+});
+
+describe('SharedCache weight', () => {
+  /** Values that weigh their length, 10 together at most. */
+  function weighed() {
+    const weight = { of: (text: string) => text.length, total: 10 };
+    const cache = new SharedCache<string>({ maxAgeMs: 1000, maxEntries: 20, weight });
+    return {
+      cache,
+      held: (...keys: string[]) => keys.filter((key) => cache.get(key) !== undefined),
+      keep: async (key: string, length: number) => {
+        using budget = startCallBudget(never);
+        return await cache.getOrLoad(key, budget, async () => 'x'.repeat(length));
+      },
+    };
+  }
+
+  it('is held up to the total, and the value not used for longest makes room', async () => {
+    const { held, keep } = weighed();
+    for (const key of ['a', 'b']) await keep(key, 5);
+    expect(held('b', 'a')).toEqual(['b', 'a']);
+    await keep('c', 1);
+    expect(held('a', 'b', 'c')).toEqual(['a', 'c']);
+  });
+
+  it('makes room for one heavy value with as many light ones as it takes', async () => {
+    const { held, keep } = weighed();
+    for (const key of ['a', 'b', 'c', 'd']) await keep(key, 2);
+    await keep('e', 7);
+    expect(held('a', 'b', 'c', 'd', 'e')).toEqual(['d', 'e']);
+  });
+
+  it('above the total hands the value out without keeping it, and leaves the others', async () => {
+    const { held, keep } = weighed();
+    await keep('a', 5);
+    await expect(keep('b', 11)).resolves.toBe('xxxxxxxxxxx');
+    expect(held('a', 'b')).toEqual(['a']);
+    await keep('c', 10);
+    expect(held('a', 'c')).toEqual(['c']);
+  });
+
+  it('of a value that is gone counts no more', async () => {
+    const { cache, held, keep } = weighed();
+    // Gone by a read after its time, by a write after its time, and by `clear`.
+    for (const end of [() => cache.get('a'), () => undefined, () => cache.clear()]) {
+      await keep('a', 6);
+      vi.advanceTimersByTime(1000);
+      end();
+      await keep('b', 5);
+      await keep('c', 5);
+      expect(held('a', 'b', 'c')).toEqual(['b', 'c']);
+      cache.clear();
+    }
+  });
+
+  it('of a value that replaces another counts once', async () => {
+    const { held, keep } = weighed();
+    await keep('a', 5);
+    vi.advanceTimersByTime(500);
+    await keep('b', 4);
+    vi.advanceTimersByTime(500);
+    // `a` is over and is loaded again.
+    await keep('a', 6);
+    expect(held('a', 'b')).toEqual(['a', 'b']);
   });
 });
 

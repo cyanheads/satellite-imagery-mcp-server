@@ -4,7 +4,7 @@
  */
 
 import { validationError } from '@cyanheads/mcp-ts-core/errors';
-import { DATES } from '@/services/reference/reference-tables.js';
+import { DATES, LIMITS } from '@/services/reference/reference-tables.js';
 import { normalizeText } from '@/services/shared/text.js';
 import { DAY_MS, today as todayUtc } from '@/services/shared/time.js';
 import type { DateWindow } from '@/services/types.js';
@@ -63,7 +63,7 @@ const MAX_OFFSET_MINUTES = 14 * 60;
  * @throws `invalid_date`
  */
 export function parseDate(field: string, text: string, takes = ANY_DATE): DateSpan {
-  const written = normalizeText(text);
+  const written = shortText(field, text);
   const span = readSpan(field, written);
   if (span) return span;
   throw invalidDate(
@@ -80,7 +80,7 @@ export function parseDate(field: string, text: string, takes = ANY_DATE): DateSp
  * @throws `invalid_date`
  */
 export function parseDateOrRange(field: string, text: string): DateSpan {
-  const written = normalizeText(text);
+  const written = shortText(field, text);
   const span = readSpan(field, written);
   if (span) return span;
   const range = splitRange(field, written);
@@ -106,7 +106,7 @@ export function parseWindow(first: DateField, last: DateField): DateWindow {
   const [lastField, lastText] = last;
   const to = lastText === undefined ? todayUtc() : parseDate(lastField, lastText).to;
   if (firstText === undefined) return { to };
-  const written = normalizeText(firstText);
+  const written = shortText(firstField, firstText);
   if (!readSpan(firstField, written) && splitRange(firstField, written)) {
     throw invalidDate(
       firstField,
@@ -144,6 +144,15 @@ export function daysFrom({ from, to }: Pick<DateSpan, 'from' | 'to'>, day: strin
 /** Days from one day to another, negative when the second is earlier. */
 export function daysBetween(from: string, to: string): number {
   return Math.round((Date.parse(to) - Date.parse(from)) / DAY_MS);
+}
+
+/** The text of a date in one spelling. An input that also takes a scene ID can hold more than a date does. */
+function shortText(field: string, text: string): string {
+  if (text.length <= LIMITS.maxDateChars) return normalizeText(text);
+  throw invalidDate(
+    field,
+    `${field} has ${text.length} characters, and a date has ${LIMITS.maxDateChars} at most.`,
+  );
 }
 
 /** One date without a range. `undefined` when the text has another form. */

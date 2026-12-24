@@ -165,6 +165,14 @@ describe('boxInput', () => {
     expect(input).toMatchObject({ bbox: PAIPORTA });
   });
 
+  it('reads text of up to 200 characters', async () => {
+    const box = '-0.46,39.36,-0.3,39.46';
+    const { input } = await readAs(fields, { bbox: box.padStart(200) });
+    expect(input).toMatchObject({ bbox: PAIPORTA });
+    const { refusal } = await readAs(fields, { bbox: box.padStart(201) });
+    expect(refusal).toContain('Takes four numbers in decimal degrees');
+  });
+
   it.each([
     ['three numbers', '-0.46,39.36,-0.3'],
     ['five numbers', '1,2,3,4,5'],

@@ -410,13 +410,13 @@ export interface SentinelFallback {
     budget: CallBudget,
     ctx: Context,
   ): Promise<CatalogRecord[]>;
-  /** Records over the area in the window. The catalog service groups them into passes. */
+  /** Records over the area in the window, and the first UTC day they are complete from when the search stopped at the record cap. The catalog service groups them into passes. */
   search(
     area: ResolvedArea,
     window: DateWindow,
     budget: CallBudget,
     ctx: Context,
-  ): Promise<CatalogRecord[]>;
+  ): Promise<{ readonly completeBackTo?: string; readonly records: CatalogRecord[] }>;
 }
 
 // --- Choosing a pass ---

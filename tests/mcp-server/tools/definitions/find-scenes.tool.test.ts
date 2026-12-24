@@ -5,7 +5,8 @@
 
 import type { z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
-import { runToolContract } from '@cyanheads/mcp-ts-core/testing';
+import { createMockContext, runToolContract } from '@cyanheads/mcp-ts-core/testing';
+import { decodeCursor, encodeCursor, type PaginationState } from '@cyanheads/mcp-ts-core/utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { findScenesTool } from '@/mcp-server/tools/definitions/find-scenes.tool.js';
 import { disposeServices, initServices } from '@/services/init-services.js';
@@ -512,6 +513,33 @@ describe('a walk through the pages', () => {
   it('refuses a cursor that cannot be read', async () => {
     serveScenes(network, five());
     expect((await fails({ cursor: 'page-2' })).data.reason).toBe('invalid_cursor');
+  });
+
+  // A pass is placed by its time, or by its cloud or its distance and then by its time.
+  it.each([
+    ['newest', {}, 1],
+    ['clearest', { sort: 'clearest' }, 2],
+    ['near a date', { near_date: '2026-12-18' }, 2],
+  ])('refuses a cursor with changed parts in the order %s', async (_, order, numbers) => {
+    serveScenes(network, five());
+    const args = { ...LANDSAT, ...order, limit: 1 };
+    const { result } = await list(args);
+    const place = decodeCursor(result.next_cursor ?? '', createMockContext()) as PaginationState & {
+      after: unknown[];
+    };
+    expect(place.after).toHaveLength(numbers + 1);
+    for (const change of [
+      { offset: Number.MAX_SAFE_INTEGER },
+      { after: place.after.slice(1) },
+      { lastDay: '9999-12-31' },
+    ]) {
+      const failure = await fails({ ...args, cursor: encodeCursor({ ...place, ...change }) });
+      expect(failure).toMatchObject({
+        code: JsonRpcErrorCode.ValidationError,
+        data: { reason: 'cursor_mismatch' },
+      });
+      expect(failure.text).toContain('leave cursor out to start again');
+    }
   });
 });
 

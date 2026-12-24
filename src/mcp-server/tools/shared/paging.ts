@@ -11,6 +11,8 @@ import {
   validationError,
 } from '@cyanheads/mcp-ts-core/errors';
 import { decodeCursor, encodeCursor } from '@cyanheads/mcp-ts-core/utils';
+import { DATES, LIMITS } from '@/services/reference/reference-tables.js';
+import { today } from '@/services/shared/time.js';
 
 /** Place of an entry in its list. Keys are compared part by part, smaller first, and their last part is an ID, so that no two entries share one. */
 export type SortKey = readonly (number | string)[];
@@ -44,11 +46,16 @@ export const INVALID_CURSOR = {
   thrownBy: 'service',
 } as const satisfies ErrorContract;
 
+const IdSchema = z.string().max(LIMITS.maxSceneIdChars);
+
 const PlaceSchema = z.object({
   list: z.string(),
-  after: z.array(z.union([z.number(), z.string()])).min(1),
-  lastDay: z.iso.date().optional(),
-  offset: z.number(),
+  after: z.union([z.tuple([z.number(), IdSchema]), z.tuple([z.number(), z.number(), IdSchema])]),
+  lastDay: z.iso
+    .date()
+    .refine((day) => day >= DATES.earliestDay && day <= today())
+    .optional(),
+  offset: z.number().int().min(0).max(LIMITS.maxCursorOffset),
 });
 
 /**
@@ -61,17 +68,19 @@ export function listName(inputs: readonly unknown[]): string {
 
 /**
  * Reads a cursor. `undefined` without one, which stands for the start of the list.
- * @throws `cursor_mismatch` when it belongs to another list
+ * @param numbers Numbers in front of the ID in the sort keys of the list.
+ * @throws `cursor_mismatch` when it belongs to another list, or holds a place that no list has
  * @throws `invalid_cursor`, from the framework, when it is damaged
  */
 export function readCursor(
   cursor: string | undefined,
   list: string,
   ctx: Context,
+  numbers: 1 | 2 = 1,
 ): ListPlace | undefined {
   if (cursor === undefined) return;
-  const place = PlaceSchema.safeParse(decodeCursor(cursor, ctx));
-  if (place.success && place.data.list === list) return place.data;
+  const { data: place } = PlaceSchema.safeParse(decodeCursor(cursor, ctx));
+  if (place?.list === list && place.after.length === numbers + 1) return place;
   throw validationError('The cursor belongs to a list with other inputs.', {
     reason: CURSOR_MISMATCH.reason,
   });

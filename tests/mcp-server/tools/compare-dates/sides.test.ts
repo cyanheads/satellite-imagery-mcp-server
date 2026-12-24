@@ -86,6 +86,12 @@ describe('a side', () => {
     expect(readSide('after', text)).toEqual({ by: 'date', span: { kind, from, to } });
   });
 
+  it('that is no scene ID and too long for a date is refused without being repeated', async () => {
+    const failure = await failureOf(() => readSide('before', '2024-10/'.repeat(25)));
+    expect(failure.message).toBe('before has 200 characters, and a date has 100 at most.');
+    expect(failure.data).toEqual({ reason: 'invalid_date', field: 'before' });
+  });
+
   it('of another form is refused by name', async () => {
     const failure = await failureOf(() => readSide('before', 'last spring'));
     expect(failure.data).toMatchObject({ reason: 'invalid_date', field: 'before' });

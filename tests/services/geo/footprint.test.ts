@@ -14,6 +14,8 @@ import {
 } from '@/services/geo/footprint.js';
 import type { Bbox, MultiPolygonRings, Position } from '@/services/types.js';
 import { areaOf } from '../../helpers/areas.js';
+import { countingReads, meetSomewhere, wavyRing } from '../../helpers/outlines.js';
+import { seededRandom } from '../../helpers/random.js';
 
 const SIZE = { widthKm: 10, heightKm: 10 };
 const boxed = (...bbox: Bbox) => areaOf(bbox, SIZE);
@@ -205,6 +207,60 @@ describe('touching an area', () => {
     expect(touchesArea(boxed(178, -16.6, 178.5, -16.5))(footprint)).toBe(false);
     expect(touchesArea(boxed(-178.5, -16.6, -178, -16.5))(footprint)).toBe(false);
   });
+
+  it.each<[where: string, longitude: number]>([
+    ['away from the 180° meridian', 10],
+    ['at the 180° meridian', 180],
+  ])('%s is what comparing every edge with every other one gives', (_, longitude) => {
+    const random = seededRandom(20_261_224);
+    const between = (from: number, to: number) => from + random() * (to - from);
+    const outlineAround = (reach: number, most: number): MultiPolygonRings => {
+      const center: Position = [longitude + between(-reach, reach), between(49, 51)];
+      const size = between(0.05, 1);
+      const outer = wavyRing(random, center, size, Math.round(between(3, most)));
+      // Every third outline has a hole, and every third a second part.
+      const kind = Math.floor(between(0, 3));
+      if (kind === 1) return [outer, wavyRing(random, center, size * 0.4, 7)];
+      if (kind === 2) return [outer, wavyRing(random, [center[0] + 2, center[1]], size, 9)];
+      return [outer];
+    };
+    const answers = Array.from({ length: 300 }, () => {
+      const geometry = outlineAround(0.8, 300);
+      const footprint = outlineAround(1.5, 40);
+      const turns = longitude === 180 ? Math.floor(between(-1, 2)) * 360 : 0;
+      const stored = footprint.map((one) => one.map(([x, y]): Position => [x + turns, y]));
+      const expected = meetSomewhere(geometry, stored);
+      expect(touchesArea(shaped(geometry, 0, 0, 1, 1))(stored)).toBe(expected);
+      return expected;
+    });
+    // Both answers come often.
+    expect(answers.filter(Boolean).length).toBeGreaterThan(60);
+    expect(answers.filter((answer) => !answer).length).toBeGreaterThan(60);
+  });
+
+  it('reads the outline of the area once, however many scenes run around it or beside it', () => {
+    const { reads, ring: counted } = countingReads(
+      wavyRing(seededRandom(1), [10.5, 50.5], 0.4, 2000),
+    );
+    const touches = touchesArea(shaped([counted], 10.1, 50.1, 10.9, 50.9));
+    const before = reads();
+    // It runs along two sides of the area, so the two boxes meet and the outlines do not.
+    const beside: Position[] = [
+      [9, 49],
+      [12, 49],
+      [12, 52],
+      [11.5, 52],
+      [11.5, 49.5],
+      [9, 49.5],
+      [9, 49],
+    ];
+    for (let scene = 0; scene < 100; scene++) {
+      expect(touches([ring(9, 49, 12, 52)])).toBe(true);
+      expect(touches([beside])).toBe(false);
+    }
+    // Far fewer than the 2,001 positions for each of the 200 scenes: only where the ring begins is compared.
+    expect(reads() - before).toBeLessThanOrEqual(200 * 20);
+  });
 });
 
 describe('the shares of an area', () => {
@@ -244,5 +300,15 @@ describe('the shares of an area', () => {
     const geometry = [ring(-180, -17, -179, -15)];
     const area = shaped(geometry, 179, -17, -179, -15);
     expect(suppliedShares([[ring(180, -17, 180.5, -15)], geometry], area)).toEqual([0.5, 0.5]);
+  });
+
+  it('read the geometry of the area for the first pass alone', () => {
+    const { reads, ring: counted } = countingReads(ring(0, 0, 4, 8));
+    const target = shaped([counted], 0, 0, 8, 8);
+    const scene = [[ring(0, 0, 2, 8)]];
+    expect(suppliedShares(scene, target)).toEqual([0.5]);
+    const before = reads();
+    for (let pass = 0; pass < 50; pass++) expect(suppliedShares(scene, target)).toEqual([0.5]);
+    expect(reads()).toBe(before);
   });
 });

@@ -11,7 +11,8 @@ import {
   originalOf,
   publishersOfCopies,
 } from '@/services/catalog/oam-copies.js';
-import { groupPasses, PASS_GAP_MS, passDay } from '@/services/catalog/pass-grouping.js';
+import { PASS_GAP_MS, passDay, passesFrom } from '@/services/catalog/pass-grouping.js';
+import { positionsIn, weightOf } from '@/services/catalog/record-weight.js';
 import { parseSceneId, type SceneReference } from '@/services/catalog/scene-id.js';
 import { searchBoxes, touchesArea } from '@/services/geo/footprint.js';
 import {
@@ -43,6 +44,9 @@ import type {
 /** Records read to find the newest pass of a source that passes every few days. No pass over the largest area holds as many. */
 const NEWEST_RECORDS = 100;
 
+/** Positions of outlines worked on before other work gets a turn. */
+const POSITIONS_AT_A_TIME = 2000;
+
 /** Records of one search. */
 interface Found {
   /** First UTC day the records are complete from, when the search stopped at the cap. */
@@ -70,7 +74,11 @@ interface Listing {
 
 /** Lists passes from Planetary Computer and HOT, and Sentinel-2 from Earth Search while Planetary Computer does not answer. */
 export class StacCatalogService implements CatalogService {
-  readonly #searches = new SharedCache<Found>({ maxAgeMs: 10 * MINUTE_MS, maxEntries: 200 });
+  readonly #searches = new SharedCache<Found>({
+    maxAgeMs: 10 * MINUTE_MS,
+    maxEntries: 200,
+    weight: { of: ({ records }) => weightOf(records), total: 50_000 },
+  });
   /** License of the OpenAerialMap collection. Empty text stands for none declared. */
   readonly #license = new SharedCache<string>({ maxAgeMs: DAY_MS, maxEntries: 1 });
 
@@ -176,7 +184,7 @@ export class StacCatalogService implements CatalogService {
     const [source] = request.sources;
     const onItsCatalog = async () => {
       const found = await this.#find(request, area, budget, ctx);
-      const listing = listingOf(found, request, area);
+      const listing = await listingOf(found, request, area, budget);
       return source === 'openaerialmap' && !request.itemId
         ? await this.#withoutCopies(listing, found, area, budget, ctx)
         : listing;
@@ -184,7 +192,7 @@ export class StacCatalogService implements CatalogService {
     if (source !== 'sentinel-2') return onItsCatalog();
     return withEarthSearchFallback(onItsCatalog, async () => {
       const found = await this.#findOnEarthSearch(request, area, budget, ctx);
-      return listingOf(found, request, area, 'earth_search');
+      return await listingOf(found, request, area, budget, 'earth_search');
     });
   }
 
@@ -240,10 +248,10 @@ export class StacCatalogService implements CatalogService {
     const from = maxItems ? addDays(window.to, -LIMITS.defaultListDays) : window.from;
     const wider = { to: addDays(window.to, 1), ...(from && { from }) };
     return this.#searches.getOrLoad(
-      JSON.stringify(['earth_search', wider, area.parts, area.geometry]),
+      JSON.stringify(['earth_search', wider, area.parts]),
       budget,
       async (shared) => ({
-        records: await getServices().fallback.search(area, wider, shared, ctx),
+        ...(await getServices().fallback.search(area, wider, shared, ctx)),
         named: new Map(),
       }),
     );
@@ -311,30 +319,55 @@ function requestById({ day, itemId, source }: SceneReference): Request {
   return { sources: [source], window: day ? { from: day, to: day } : { to: today() } };
 }
 
-function listingOf(
+/**
+ * The passes of a request among the records found. A long list gives way to other work, also when its records came from the cache.
+ * @throws the budget's abort reason when the call ends meanwhile
+ */
+async function listingOf(
   { completeBackTo, records }: Found,
   { itemId, sources, window }: Request,
   area: ResolvedArea,
+  budget: CallBudget,
   servedBy?: ServedBy,
-): Listing {
+): Promise<Listing> {
   const touches = touchesArea(area);
-  const passes = sources.flatMap((source) => {
+  const touching: CatalogRecord[] = [];
+  for await (const record of inTurns(records, positionsIn, budget)) {
+    if (touches(record.footprint)) touching.push(record);
+  }
+  const passes: Pass[] = [];
+  for (const source of sources) {
     const { catalog, collection } = SOURCES[source];
-    const own = records.filter(
-      (record) =>
-        (servedBy === 'earth_search' || record.collection === collection) &&
-        touches(record.footprint),
+    const own = touching.filter(
+      (record) => servedBy === 'earth_search' || record.collection === collection,
     );
-    return groupPasses(own, source, servedBy ?? catalog, area);
-  });
-  return {
-    passes: passes.filter(
-      (pass) =>
-        (itemId || !window || isWithin(pass, window)) &&
-        (!completeBackTo || passDay(pass) >= completeBackTo),
-    ),
-    ...(completeBackTo && { completeBackTo }),
-  };
+    const grouped = passesFrom(own, source, servedBy ?? catalog, area);
+    const sizeOf = (pass: Pass) => pass.records.reduce((sum, one) => sum + positionsIn(one), 0);
+    for await (const pass of inTurns(grouped, sizeOf, budget)) {
+      const isAsked = itemId || !window || isWithin(pass, window);
+      if (isAsked && (!completeBackTo || passDay(pass) >= completeBackTo)) passes.push(pass);
+    }
+  }
+  return { passes, ...(completeBackTo && { completeBackTo }) };
+}
+
+/** The entries one by one. Other work gets a turn each time `POSITIONS_AT_A_TIME` positions were passed. */
+async function* inTurns<T>(
+  entries: Iterable<T>,
+  sizeOf: (entry: T) => number,
+  budget: CallBudget,
+): AsyncGenerator<T, void> {
+  let positions = 0;
+  for (const entry of entries) {
+    yield entry;
+    positions += sizeOf(entry);
+    if (positions < POSITIONS_AT_A_TIME) continue;
+    positions = 0;
+    await new Promise((resolve) => setImmediate(resolve));
+    // Reading the time left fires a clock that is due.
+    budget.remainingMs();
+    budget.signal.throwIfAborted();
+  }
 }
 
 /** Passes of a regular source last seconds and go by the day in their ID. The others can span days, all of which must lie in the window unless it takes them `partly`. */

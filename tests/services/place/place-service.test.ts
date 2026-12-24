@@ -95,6 +95,26 @@ describe('the answer', () => {
     ]);
   });
 
+  it.each([
+    ['\u200fירושלים\u200e, \u{e0041}Israel\n', 'town\u202e', 'ירושלים, Israel', 'town'],
+    ['می\u200cخوش', 'village', 'می\u200cخوش', 'village'],
+  ])(
+    'gives name and kind on one line, without what cannot be seen: %j',
+    async (display_name, addresstype, label, type) => {
+      network.on(GEOCODER, json([match(display_name, [35, 31, 35.2, 31.2], { addresstype })]));
+      await expect(search(label)).resolves.toMatchObject([{ label, type }]);
+    },
+  );
+
+  it('leaves out a match whose name cannot be seen', async () => {
+    network.on(
+      GEOCODER,
+      json([match('\u200b', [1, 1, 2, 2]), match('Delta', [3, 3, 4, 4], { importance: 0.4 })]),
+    );
+    const found = await search('x');
+    expect(found.map(({ label }) => label)).toEqual(['Delta']);
+  });
+
   it('puts the most important match first and lets it stand for its box', async () => {
     const box = [10, 50, 10.2, 50.2] as const;
     network.on(
@@ -202,6 +222,17 @@ describe('what is kept', () => {
     expect(network.sent).toHaveLength(1);
     vi.setSystemTime(Date.now() + 1);
     await expect(search('x')).resolves.toHaveLength(1);
+  });
+
+  it('asks again for a name whose outlines are more than the cache holds', async () => {
+    // With each 30 positions counted as a match, one more than the 20,000 kept.
+    const ring = Array.from({ length: 600_000 }, () => [10, 44]);
+    const geojson = { type: 'Polygon', coordinates: [ring] };
+    network.on(GEOCODER, json([match('large', [10, 44, 14, 46], { geojson })]));
+    for (const _ of [1, 2]) {
+      expect((await runToEnd(() => search('x'))).value).toHaveLength(1);
+    }
+    expect(network.sent).toHaveLength(2);
   });
 
   it('keeps no failure', async () => {

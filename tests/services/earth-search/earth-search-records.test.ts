@@ -11,6 +11,7 @@ import type { Bbox, CatalogRecord } from '@/services/types.js';
 import { areaOf } from '../../helpers/areas.js';
 import { type Item, recordsFrom as mainRecordsFrom, recordedItem } from '../../helpers/catalog.js';
 import { type EarthItem, earthItem } from '../../helpers/earth-search.js';
+import { collectGarbage } from '../../helpers/garbage.js';
 
 /** Records of the items of the first and the second collection. */
 const records = (first: Item[], second: Item[] = []): CatalogRecord[] =>
@@ -150,6 +151,20 @@ describe('a record', () => {
     expect(record?.bbox).toEqual([west, south, east, north]);
     expect(record).not.toHaveProperty('cloudPercent');
   });
+});
+
+it('a record that is kept holds on to its own item alone', async () => {
+  const items = Array.from({ length: 200 }, (_, index) => {
+    const product = `S2A_MSIL2A_20241026T105131_N0511_R051_T30SYJ_20241026T15${String(index).padStart(4, '0')}.SAFE`;
+    return renamed('firstCollection', product, { id: `item ${index}` });
+  });
+  const others = items.slice(1).map((item) => new WeakRef(item));
+  const [kept] = records(items.splice(0));
+  await collectGarbage();
+  expect(kept?.id).toBe('item 0');
+  // A collector may overlook some of what nobody holds.
+  expect(others.filter((other) => other.deref()).length).toBeLessThan(20);
+  expect(kept?.assets.size).toBe(14);
 });
 
 describe('an item is left out', () => {

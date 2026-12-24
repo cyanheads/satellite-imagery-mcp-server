@@ -226,6 +226,32 @@ describe('parseDateOrRange', () => {
   });
 });
 
+describe('a text longer than a date', () => {
+  const RANGE = '2024-10-01 to 2024-10-20';
+  const long = RANGE.padStart(101);
+
+  it('may hold 100 characters', () => {
+    expect(parseDateOrRange('before', RANGE.padStart(100))).toEqual({
+      kind: 'range',
+      from: '2024-10-01',
+      to: '2024-10-20',
+    });
+  });
+
+  it.each([
+    ['parseDate', () => parseDate('field', long)],
+    ['parseDateOrRange', () => parseDateOrRange('field', long)],
+    ['the start of parseWindow', () => parseWindow(['field', long], ['end', undefined])],
+    ['the end of parseWindow', () => parseWindow(['start', undefined], ['field', long])],
+  ])('is refused by %s without being repeated', async (_, read) => {
+    await expect(failureOf(read)).resolves.toMatchObject({
+      code: JsonRpcErrorCode.ValidationError,
+      message: 'field has 101 characters, and a date has 100 at most.',
+      data: { reason: 'invalid_date', field: 'field' },
+    });
+  });
+});
+
 describe('parseWindow', () => {
   const windowOf = (start?: string, end?: string) => parseWindow(['start', start], ['end', end]);
 

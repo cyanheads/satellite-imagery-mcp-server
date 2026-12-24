@@ -31,7 +31,7 @@ import {
   renderNotice,
 } from '@/mcp-server/tools/shared/format.js';
 import { unlessTimeIsUp } from '@/mcp-server/tools/shared/in-turn.js';
-import { blank } from '@/mcp-server/tools/shared/inputs.js';
+import { blank, DateTextSchema } from '@/mcp-server/tools/shared/inputs.js';
 import { areaNotes, measuredArea } from '@/mcp-server/tools/shared/measured-area.js';
 import { newestPasses } from '@/mcp-server/tools/shared/newest-passes.js';
 import {
@@ -160,18 +160,16 @@ export const measureAreaTool = tool('imagery_measure_area', {
       .describe(
         'vegetation: greenness index (NDVI). open_water: square kilometers of open water. snow: square kilometers of snow and ice.',
       ),
-    start: z
-      .string()
-      .describe(
-        'First day (YYYY-MM-DD), month (YYYY-MM), or year (YYYY). With every: year only its year counts.',
-      ),
-    end: blank(z.string().optional()).describe(
+    start: DateTextSchema.describe(
+      'First day (YYYY-MM-DD), month (YYYY-MM), or year (YYYY). With every: year only its year counts.',
+    ),
+    end: blank(DateTextSchema.optional()).describe(
       'Last day, month, or year. Default today. With every: year only its year counts.',
     ),
     every: blank(z.enum(['pass', 'month', 'year']).default('month')).describe(
       'One row per satellite pass, per month (default), or per year.',
     ),
-    season: blank(z.string().optional()).describe(
+    season: blank(z.string().max(LIMITS.maxSeasonChars).optional()).describe(
       "Months to use with every: year, as numbers or English names, such as 7, 7-8, 12-2, or jul-aug. Without it a year's row can come from any month. A season that crosses New Year belongs to the year it ends in.",
     ),
     min_clear_percent: blank(

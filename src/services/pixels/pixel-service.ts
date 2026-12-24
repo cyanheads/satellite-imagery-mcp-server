@@ -5,6 +5,7 @@
 
 import { createHash } from 'node:crypto';
 import type { Context } from '@cyanheads/mcp-ts-core';
+import { weightOf } from '@/services/catalog/record-weight.js';
 import { checkGrid, type Grid, insideOf, pictureGrid } from '@/services/geo/grid.js';
 import { countArea } from '@/services/pixels/area-check.js';
 import { classSourceOf, isClear, pixelStates } from '@/services/pixels/class-layers.js';
@@ -39,7 +40,11 @@ const PICTURES = { maxAgeMs: 15 * 60_000, maxEntries: 16 } as const;
 
 /** Reads crops from the two services that cut them, and Sentinel-2 from Earth Search while Planetary Computer does not answer. */
 export class CropPixelService implements PixelService {
-  readonly #checks = new SharedCache<AreaCheck>({ maxAgeMs: DAY_MS, maxEntries: 2000 });
+  readonly #checks = new SharedCache<AreaCheck>({
+    maxAgeMs: DAY_MS,
+    maxEntries: 2000,
+    weight: { of: ({ suppliers }) => weightOf(suppliers), total: 20_000 },
+  });
   readonly #pictures = new SharedCache<RenderedImage>(PICTURES);
   readonly #staticTiles = new StaticTiles();
 

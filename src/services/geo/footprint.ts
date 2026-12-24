@@ -4,6 +4,7 @@
  */
 
 import { boxesMeet, roundBox, unwrapBox } from '@/services/geo/box.js';
+import { EdgeIndex, isInBox, isInside } from '@/services/geo/ring-edges.js';
 import type { Bbox, MultiPolygonRings, Position, ResolvedArea } from '@/services/types.js';
 
 /** Longest side of a scene in kilometers, rounded up. It bounds how far an outline can run past the 180° meridian. */
@@ -76,11 +77,20 @@ export function touchesArea(
   area: Pick<ResolvedArea, 'bbox' | 'geometry'>,
 ): (footprint: MultiPolygonRings) => boolean {
   const target = area.geometry ?? [ringOfBox(area.bbox)];
-  const middle = middleOf(target);
   const extent = extentOf(target);
+  const middle = middleOf(target);
+  const starts = startsOf(target);
+  const edges = new EdgeIndex(target, extent);
   return (footprint) => {
     const outline = alignTo(middle, footprint);
-    return boxesMeet(extent, extentOf(outline)) && polygonsMeet(outline, target);
+    const around = extentOf(outline);
+    if (!boxesMeet(extent, around)) return false;
+    // Without a crossing of edges a ring lies wholly inside or outside the other outline, so one corner of it settles the question.
+    return (
+      starts.some((start) => isInBox(start, around) && isInside(start, outline)) ||
+      startsOf(outline).some((start) => edges.holds(start)) ||
+      edges.meets(outline)
+    );
   };
 }
 
@@ -92,23 +102,56 @@ export function suppliedShares(
   footprints: readonly MultiPolygonRings[],
   area: ResolvedArea,
 ): number[] {
-  const [west, south, east, north] = unwrapBox(area.bbox);
-  const outlines = footprints.map((footprint) => alignTo((west + east) / 2, footprint));
+  const [west, , east] = unwrapBox(area.bbox);
+  const outlines = footprints.map((footprint) => {
+    const rings = alignTo((west + east) / 2, footprint);
+    return { around: extentOf(rings), rings };
+  });
   const counts = outlines.map(() => 0);
-  let points = 0;
-  for (let row = 0; row < LATTICE_SIDE; row++) {
-    for (let column = 0; column < LATTICE_SIDE; column++) {
-      const point: Position = [
-        west + ((column + 0.5) / LATTICE_SIDE) * (east - west),
-        south + ((row + 0.5) / LATTICE_SIDE) * (north - south),
-      ];
-      if (area.geometry && !isInside(point, alignTo(point[0], area.geometry))) continue;
-      points++;
-      const supplier = outlines.findIndex((outline) => isInside(point, outline));
-      if (supplier >= 0) counts[supplier] = (counts[supplier] ?? 0) + 1;
-    }
+  const points = pointsIn(area);
+  for (const point of points) {
+    const supplier = outlines.findIndex(
+      ({ around, rings }) => isInBox(point, around) && isInside(point, rings),
+    );
+    if (supplier >= 0) counts[supplier] = (counts[supplier] ?? 0) + 1;
   }
-  return counts.map((count) => (points === 0 ? 0 : count / points));
+  return counts.map((count) => (points.length === 0 ? 0 : count / points.length));
+}
+
+/** Points of the lattice inside each area. They are the same for every pass over it. */
+const LATTICES = new WeakMap<ResolvedArea, readonly Position[]>();
+
+function pointsIn(area: ResolvedArea): readonly Position[] {
+  const known = LATTICES.get(area);
+  if (known) return known;
+  const [west, south, east, north] = unwrapBox(area.bbox);
+  const lattice = Array.from({ length: LATTICE_SIDE ** 2 }, (_, index): Position => {
+    const column = index % LATTICE_SIDE;
+    const row = Math.floor(index / LATTICE_SIDE);
+    return [
+      west + ((column + 0.5) / LATTICE_SIDE) * (east - west),
+      south + ((row + 0.5) / LATTICE_SIDE) * (north - south),
+    ];
+  });
+  const points = area.geometry ? lattice.filter(insideOf(area.geometry)) : lattice;
+  LATTICES.set(area, points);
+  return points;
+}
+
+/** Returns a test that tells whether a point lies inside a geometry, in whichever turn of the globe either is written. */
+function insideOf(geometry: MultiPolygonRings): (point: Position) => boolean {
+  const middle = middleOf(geometry);
+  const byTurns = new Map<number, EdgeIndex>();
+  return (point) => {
+    const turns = turnsTo(point[0], middle);
+    let edges = byTurns.get(turns);
+    if (!edges) {
+      const rings = geometry.map((ring) => shiftRing(ring, turns));
+      edges = new EdgeIndex(rings, extentOf(rings));
+      byTurns.set(turns, edges);
+    }
+    return edges.holds(point);
+  };
 }
 
 /** Every array of positions, however deep it lies. Polygons and multipolygons differ only in depth. */
@@ -175,60 +218,9 @@ function extentOf(rings: MultiPolygonRings): Bbox {
   return [west, south, east, north];
 }
 
-/** Without a crossing of edges a ring lies wholly inside or outside the other polygon, so one vertex of it settles the question. */
-function polygonsMeet(a: MultiPolygonRings, b: MultiPolygonRings): boolean {
-  const startsInside = (rings: MultiPolygonRings, other: MultiPolygonRings) =>
-    rings.some(([start]) => start !== undefined && isInside(start, other));
-  return startsInside(b, a) || startsInside(a, b) || edgesMeet(a, b);
-}
-
-/** Even-odd rule over all rings. */
-function isInside([x, y]: Position, rings: MultiPolygonRings): boolean {
-  let inside = false;
-  for (const ring of rings) {
-    let from = ring.at(-1);
-    for (const to of ring) {
-      if (from && from[1] > y !== to[1] > y) {
-        const crossing = from[0] + ((y - from[1]) / (to[1] - from[1])) * (to[0] - from[0]);
-        if (crossing > x) inside = !inside;
-      }
-      from = to;
-    }
-  }
-  return inside;
-}
-
-function edgesMeet(a: MultiPolygonRings, b: MultiPolygonRings): boolean {
-  return a.some((ring) =>
-    ring.some((end, index) => {
-      const start = ring[index - 1];
-      return start !== undefined && b.some((other) => edgeMeetsRing(start, end, other));
-    }),
-  );
-}
-
-function edgeMeetsRing(start: Position, end: Position, ring: readonly Position[]): boolean {
-  return ring.some((to, index) => {
-    const from = ring[index - 1];
-    return from !== undefined && segmentsMeet(start, end, from, to);
-  });
-}
-
-/** Touching counts, so that an area equal to an outline still meets it. */
-function segmentsMeet(a: Position, b: Position, c: Position, d: Position): boolean {
-  return (
-    Math.max(a[0], b[0]) >= Math.min(c[0], d[0]) &&
-    Math.max(c[0], d[0]) >= Math.min(a[0], b[0]) &&
-    Math.max(a[1], b[1]) >= Math.min(c[1], d[1]) &&
-    Math.max(c[1], d[1]) >= Math.min(a[1], b[1]) &&
-    sideOf(a, b, c) * sideOf(a, b, d) <= 0 &&
-    sideOf(c, d, a) * sideOf(c, d, b) <= 0
-  );
-}
-
-/** Positive when a point lies left of the line from `a` to `b`, negative when it lies right. */
-function sideOf(a: Position, b: Position, point: Position): number {
-  return (b[0] - a[0]) * (point[1] - a[1]) - (b[1] - a[1]) * (point[0] - a[0]);
+/** The first corner of every ring. */
+function startsOf(rings: MultiPolygonRings): Position[] {
+  return rings.flatMap(([start]) => (start ? [start] : []));
 }
 
 function wrap(longitude: number): number {

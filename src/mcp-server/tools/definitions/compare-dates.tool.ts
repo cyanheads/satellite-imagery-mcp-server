@@ -45,7 +45,13 @@ import {
 import { areaInput } from '@/mcp-server/tools/shared/area-input.js';
 import { applyCap } from '@/mcp-server/tools/shared/caps.js';
 import { fieldLine, formatArea, renderNotice } from '@/mcp-server/tools/shared/format.js';
-import { blank, SourceChoiceSchema, ViewSchema } from '@/mcp-server/tools/shared/inputs.js';
+import {
+  blank,
+  DateTextSchema,
+  SceneIdSchema,
+  SourceChoiceSchema,
+  ViewSchema,
+} from '@/mcp-server/tools/shared/inputs.js';
 import { areaNotes } from '@/mcp-server/tools/shared/measured-area.js';
 import {
   AREA_ERRORS,
@@ -81,13 +87,14 @@ export const compareDatesTool = tool('imagery_compare_dates', {
   auth: ['tool:imagery_compare_dates:read'],
   input: z.object({
     ...areaInput,
-    event_date: blank(z.string().optional()).describe(
+    event_date: blank(DateTextSchema.optional()).describe(
       'Day (YYYY-MM-DD) or month (YYYY-MM) of the event, UTC. Fills each side that before or after does not name. No pass of that day, or of any day of that month, is picked, so give the day when it is known.',
     ),
-    before: blank(z.string().optional()).describe(
+    // Each side takes a date or a scene ID, and a scene ID is the longer of the two.
+    before: blank(SceneIdSchema.optional()).describe(
       'The earlier side: a day, a month, a year, a range such as 2024-10-01/2024-10-20, or a scene_id. A day takes the nearest usable pass within search_days, earlier or later; a month, a year, or a range takes only passes inside it.',
     ),
-    after: blank(z.string().optional()).describe(
+    after: blank(SceneIdSchema.optional()).describe(
       'The later side, in the same forms as before, or latest.',
     ),
     search_days: blank(z.number().int().min(1).default(LIMITS.defaultCompareSearchDays)).describe(

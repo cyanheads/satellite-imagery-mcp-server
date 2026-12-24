@@ -51,7 +51,7 @@ export async function findInPeriod(
   // The box and not the name of a place, so that a caller can go on with the box the first page returned.
   const { bbox, geometry } = area;
   const list = listName(['imagery_find_scenes', bbox, geometry, request.identity, maxAreaCloud]);
-  const place = readCursor(cursor, list, ctx);
+  const place = readCursor(cursor, list, ctx, request.keyNumbers);
   const { bySource, period } = request.windowsUntil(place?.lastDay);
   const search = await getServices().catalog.search(area, bySource, budget, ctx);
   const passes = inOrder(search.passes, request.keyOf, place?.after);

@@ -26,7 +26,7 @@ import {
   FIRST_FILES,
   SECOND_FILES,
 } from '../../helpers/earth-search.js';
-import { FakeNetwork, type Reply, silent, status } from '../../helpers/fake-network.js';
+import { FakeNetwork, json, type Reply, silent, status } from '../../helpers/fake-network.js';
 import { type OpenTile, openTiles } from '../../helpers/open-tiles.js';
 
 const ctx = createMockContext();
@@ -92,12 +92,30 @@ describe('a search', () => {
       EARTH_SEARCH,
       earthSearchOf(earthItem('firstCollection'), earthItem('secondCollection'), other),
     );
-    expect(idsOf(await search())).toEqual([
+    const answer = await search();
+    expect(idsOf(answer.records)).toEqual([
       'S2A_T30SYJ_20241026T105409_L2A',
       'S2A_31SBD_20241026_0_L2A',
     ]);
+    expect(answer).not.toHaveProperty('completeBackTo');
     const asked = network.sent.map(({ json }) => (json as { collections: string[] }).collections);
     expect(asked).toEqual([['sentinel-2-c1-l2a'], ['sentinel-2-l2a']]);
+  });
+
+  it('that stops in both collections is complete from the day after the later stop', async () => {
+    /** Full pages of items of one time, without an end. */
+    const endless = (datetime: string): Reply =>
+      json({
+        features: Array.from({ length: 1000 }, () =>
+          earthItem('firstCollection', { properties: { datetime } }),
+        ),
+        links: [{ rel: 'next', body: { next: 'more' } }],
+      });
+    network.on(
+      EARTH_SEARCH,
+      byCollection(endless('2020-02-29T11:00:15.452000Z'), endless('2019-07-01T11:00:15Z')),
+    );
+    expect((await search()).completeBackTo).toBe('2020-03-01');
   });
 
   it.each([
@@ -201,6 +219,18 @@ describe('the records of a pass', () => {
     await vi.advanceTimersByTimeAsync(2 * 60_000);
     await recordsOf(pass);
     expect(network.sent).toHaveLength(6);
+  });
+
+  it('are searched for again when the day has more than the cache holds', async () => {
+    const { bbox } = earthItem('firstCollection');
+    // With each 30 positions counted as a record, one more than the 10,000 kept.
+    const ring = Array.from({ length: 300_000 }, () => bbox?.slice(0, 2));
+    const geometry = { type: 'Polygon', coordinates: [ring] };
+    network.on(EARTH_SEARCH, earthSearchOf(earthItem('firstCollection', { geometry })));
+    const pass = mainPass(AREA, PASS);
+    await recordsOf(pass);
+    await recordsOf(pass);
+    expect(network.sent).toHaveLength(4);
   });
 });
 

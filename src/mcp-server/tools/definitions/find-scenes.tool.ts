@@ -28,7 +28,13 @@ import {
   nestedLines,
   renderNotice,
 } from '@/mcp-server/tools/shared/format.js';
-import { blank, SceneSourceSchema } from '@/mcp-server/tools/shared/inputs.js';
+import {
+  blank,
+  CursorSchema,
+  DateTextSchema,
+  SceneIdSchema,
+  SceneSourceSchema,
+} from '@/mcp-server/tools/shared/inputs.js';
 import {
   AREA_ERRORS,
   AreaSchema,
@@ -58,11 +64,13 @@ export const findScenesTool = tool('imagery_find_scenes', {
   auth: ['tool:imagery_find_scenes:read'],
   input: z.object({
     ...areaInput,
-    start: blank(z.string().optional()).describe(
+    start: blank(DateTextSchema.optional()).describe(
       `First day, month, or year. Default ${LIMITS.defaultListDays} days before end for sentinel-2, landsat, and sentinel-1, and no limit for the other sources, which hold few images.`,
     ),
-    end: blank(z.string().optional()).describe('Last day, month, or year. Default today.'),
-    sources: blank(z.array(blank(SceneSourceSchema, SOURCE_ALIASES)).optional()).describe(
+    end: blank(DateTextSchema.optional()).describe('Last day, month, or year. Default today.'),
+    sources: blank(
+      z.array(blank(SceneSourceSchema, SOURCE_ALIASES)).max(SCENE_SOURCES.length).optional(),
+    ).describe(
       'Sources to list: sentinel-2, landsat, sentinel-1, naip, vantor, maxar, planet, openaerialmap. Default all but sentinel-1. For disaster images, name vantor, maxar, and planet.',
     ),
     max_area_cloud: blank(z.number().min(0).max(100).optional()).describe(
@@ -71,10 +79,10 @@ export const findScenesTool = tool('imagery_find_scenes', {
     sort: blank(z.enum(['newest', 'clearest']).default('newest')).describe(
       "newest (default), or clearest: the pages run from the provider's lowest cloud figure up, and each page is then ordered by the clear ground measured over the area.",
     ),
-    near_date: blank(z.string().optional()).describe(
+    near_date: blank(DateTextSchema.optional()).describe(
       `A day as YYYY-MM-DD. Lists the passes nearest to it first, in place of sort. Without start and end, the period is ${LIMITS.defaultListDays} days either side of it for sentinel-2, landsat, and sentinel-1, and has no limit for the other sources.`,
     ),
-    scene_ids: blank(z.array(z.string()).max(LIMITS.maxSceneIds).optional()).describe(
+    scene_ids: blank(z.array(SceneIdSchema).max(LIMITS.maxSceneIds).optional()).describe(
       'List exactly these passes over the area, on one page. Replaces the dates, sources, cloud filter, order, limit, and cursor.',
     ),
     include_files: blank(z.boolean().default(false)).describe(
@@ -83,7 +91,7 @@ export const findScenesTool = tool('imagery_find_scenes', {
     limit: blank(z.number().int().min(1).default(LIMITS.defaultScenesPerPage)).describe(
       `Passes per page. Default ${LIMITS.defaultScenesPerPage}; a larger value than ${LIMITS.maxScenesPerPage} is lowered to ${LIMITS.maxScenesPerPage} and says so.`,
     ),
-    cursor: blank(z.string().optional()).describe(
+    cursor: blank(CursorSchema.optional()).describe(
       'next_cursor from the previous page, with the same inputs. limit and include_files may change.',
     ),
   }),

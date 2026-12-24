@@ -5,6 +5,7 @@
 
 import { z } from '@cyanheads/mcp-ts-core';
 import { filledList } from '@/mcp-server/tools/shared/inputs.js';
+import { LIMITS } from '@/services/reference/reference-tables.js';
 import { normalizeText } from '@/services/shared/text.js';
 
 /**
@@ -29,7 +30,7 @@ function yearsOf(value: unknown, most: number): unknown {
     const years = filledList(value);
     return years && [...new Set(years)];
   }
-  if (typeof value !== 'string') return value;
+  if (typeof value !== 'string' || value.length > LIMITS.maxListChars) return value;
   const text = normalizeText(value).replace(/^\[ ?| ?\]$/g, '');
   if (text === '') return;
   const parts = text.split(/ ?[,;] ?| and /).map((part) => {

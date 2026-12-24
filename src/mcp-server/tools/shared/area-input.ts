@@ -27,7 +27,7 @@ const GeometrySchema = z.preprocess(
 
 /** Fields to spread into the input of a tool. They are all optional here: the area resolver checks that exactly one form was given. */
 export const areaInput = {
-  place: blank(z.string().max(200).optional()).describe(
+  place: blank(z.string().max(LIMITS.maxPlaceChars).optional()).describe(
     `Name of a place on Earth, such as "Paiporta, Spain" or "Lake Mead". Add a state or country when the name is common. Give exactly one of place, bbox, latitude with longitude, or geometry. A place over ${LIMITS.maxSideKm} km a side is cut to a square of ${LIMITS.cutPlaceSideKm} km around its center, and area.adjusted says so.`,
   ),
   bbox: boxInput().describe(

@@ -58,6 +58,13 @@ describe('yearsInput', () => {
     expect(error?.issues[0]?.message).toContain('The land cover maps cover 2017 to 2023.');
   });
 
+  it('reads text of up to 200 characters', async () => {
+    const { input } = await readAs(fields, { years: '2017, 2020'.padStart(200) });
+    expect(input?.years).toEqual([2017, 2020]);
+    const { refusal } = await readAs(fields, { years: '2017, 2020'.padStart(201) });
+    expect(refusal).toContain('Takes years as a list');
+  });
+
   it.each(['latest', 'all', '17, 23', '2023-2017', '2017,', { from: 2017, to: 2023 }])(
     'shows for %j how a list is written',
     async (years) => {

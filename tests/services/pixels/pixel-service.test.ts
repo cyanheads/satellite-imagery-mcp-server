@@ -277,6 +277,19 @@ describe('a check', () => {
     expect(network.sent).toHaveLength(1);
   });
 
+  it('is made again when the records it names are more than the cache holds', async () => {
+    cuts(() => 4);
+    const [record] = sentinel2().records;
+    const corner = record?.footprint[0]?.[0];
+    if (!record || !corner) throw new Error('The recorded item has an outline.');
+    // With each 30 positions counted as a record, one more than the 20,000 kept.
+    const footprint = [Array.from({ length: 600_000 }, () => corner)];
+    const pass = { ...sentinel2(), records: [{ ...record, footprint }] };
+    await check(pass);
+    await check(pass);
+    expect(network.sent).toHaveLength(2);
+  });
+
   it('that is held is used while Sentinel-2 is sent to Earth Search', async () => {
     cuts(() => 4);
     const pass = sentinel2();

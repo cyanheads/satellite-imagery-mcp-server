@@ -33,6 +33,8 @@ export interface ListInputs {
 export interface ListRequest {
   /** What tells this list from others, for its cursors. The dates stay as written, because a period that ends today moves on overnight. */
   readonly identity: readonly unknown[];
+  /** Numbers in front of the ID in a key: the time of the pass alone, or its cloud or its distance too. */
+  readonly keyNumbers: 1 | 2;
   readonly keyOf: (pass: Pass) => SortKey;
   /** The day given as `near_date`. */
   readonly nearest?: DateSpan | undefined;
@@ -66,6 +68,7 @@ export function readListRequest(inputs: ListInputs): ListRequest {
     anchor && start === undefined && end === undefined ? daysAround(anchor) : undefined;
   return {
     identity: [sources, start, end, anchor?.from ?? order],
+    keyNumbers: anchor || order === 'clearest' ? 2 : 1,
     keyOf: sortKeyOf(anchor, order),
     nearest,
     sources,

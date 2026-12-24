@@ -5,13 +5,15 @@
 
 import { type Context, z } from '@cyanheads/mcp-ts-core';
 import { getServerConfig } from '@/config/server-config.js';
+import { weightOf } from '@/services/catalog/record-weight.js';
+import { footprintOf } from '@/services/geo/footprint.js';
 import { boxSidesKm } from '@/services/geo/grid.js';
 import { holdsName } from '@/services/place/place-choice.js';
 import { LIMITS } from '@/services/reference/reference-tables.js';
 import { SharedCache } from '@/services/shared/cache.js';
 import type { CallBudget } from '@/services/shared/call-budget.js';
 import { geocoderUpstream, getJson } from '@/services/shared/http.js';
-import { normalizeText } from '@/services/shared/text.js';
+import { cleanLine, normalizeText } from '@/services/shared/text.js';
 import type { Bbox, PlaceMatch, PlaceService } from '@/services/types.js';
 
 const MATCHES_ASKED = 5;
@@ -50,6 +52,7 @@ export class NominatimPlaceService implements PlaceService {
   readonly #names = new SharedCache<PlaceMatch[]>({
     maxEntries: NAMES_KEPT,
     maxAgeMs: (matches) => (matches.length > 0 ? FOUND_MS : NOT_FOUND_MS),
+    weight: { of: weightOfMatches, total: 20_000 },
   });
 
   /**
@@ -77,9 +80,16 @@ export class NominatimPlaceService implements PlaceService {
         shared,
         ctx,
       );
-      return distinct(namedAlike(answer.map(toPlace), name));
+      return distinct(namedAlike(answer.flatMap(toPlace), name));
     });
   }
+}
+
+/** Matches count like catalog records, because the outline of a country can have thousands of positions. */
+function weightOfMatches(matches: readonly PlaceMatch[]): number {
+  return weightOf(
+    matches.map(({ outline }) => ({ footprint: footprintOf(outline?.coordinates ?? []) ?? [] })),
+  );
 }
 
 /** Without the matches of another name. The geocoder ends its answer for Bali with Paris, which is more important. When its first match has another name too, the place has several, as Munich and München, and all stay. */
@@ -90,14 +100,17 @@ function namedAlike(places: PlaceMatch[], name: string): PlaceMatch[] {
     : places;
 }
 
-function toPlace(match: z.infer<typeof AnswerSchema>[number]): PlaceMatch {
+/** The match as this server uses it. None for a name that can't be shown. */
+function toPlace(match: z.infer<typeof AnswerSchema>[number]): PlaceMatch | [] {
+  const label = cleanLine(match.display_name);
+  if (!label) return [];
   const [south, north, west, east] = match.boundingbox;
   const bbox: Bbox = [west, south, east, north];
   const { heightKm, widthKm } = boxSidesKm(bbox);
   const isLarge = Math.max(heightKm, widthKm) > LIMITS.maxSideKm;
   return {
-    label: match.display_name,
-    type: match.addresstype ?? match.type,
+    label,
+    type: cleanLine(match.addresstype ?? match.type) ?? '',
     importance: match.importance,
     bbox,
     center: [match.lon, match.lat],

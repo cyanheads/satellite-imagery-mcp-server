@@ -12,6 +12,7 @@ import { useFreshClock } from '../helpers/fresh-clock.js';
 import { type ListedTool, listedTools } from '../helpers/listed-tools.js';
 import { serveNothing } from '../helpers/nothing-found.js';
 import { callTool } from '../helpers/tool-call.js';
+import type { FieldSchema } from '../helpers/tool-input.js';
 
 const definitions: readonly AnyToolDefinition[] = allToolDefinitions;
 
@@ -39,6 +40,20 @@ const DEFAULTS: Readonly<Record<string, Readonly<Record<string, unknown>>>> = {
 };
 const NAMES = Object.keys(DEFAULTS);
 const AREA_FIELDS = ['place', 'bbox', 'latitude', 'longitude', 'size_km', 'geometry'];
+
+/** Every part of a JSON Schema that is of a type, with its path. It looks inside lists and objects too. */
+function partsOfType(
+  type: 'array' | 'string',
+  schema: unknown,
+  path: string,
+): [path: string, schema: FieldSchema][] {
+  if (typeof schema !== 'object' || schema === null) return [];
+  const inside = Object.entries(schema).flatMap(([key, value]) =>
+    partsOfType(type, value, `${path}.${key}`),
+  );
+  const isOfType = 'type' in schema && [schema.type].flat().includes(type);
+  return isOfType ? [[path, schema as FieldSchema], ...inside] : inside;
+}
 
 describe('the list of tools', () => {
   let listed: ListedTool[];
@@ -71,6 +86,26 @@ describe('the list of tools', () => {
       .filter(([, schema]) => 'default' in schema)
       .map(([field, schema]) => [field, schema.default]);
     expect(Object.fromEntries(defaults)).toEqual(DEFAULTS[name]);
+  });
+
+  it.each(NAMES)('states the longest text of every string that %s takes', (name) => {
+    const { properties } = tool(name).inputSchema;
+    const strings = partsOfType('string', properties, name);
+    expect(strings.length, 'strings and enums found').toBeGreaterThan(0);
+    const open = strings.filter(
+      ([, schema]) => !schema.enum && !Number.isInteger(schema.maxLength),
+    );
+    expect(open.map(([path]) => path)).toEqual([]);
+  });
+
+  it('states the most entries of every list, but for the positions of a geometry', () => {
+    const lists = listed.flatMap(({ inputSchema, name }) =>
+      partsOfType('array', inputSchema.properties, name),
+    );
+    expect(lists.length).toBeGreaterThan(0);
+    const open = lists.filter(([, schema]) => !Number.isInteger(schema.maxItems));
+    // The area resolver counts those.
+    expect(open.filter(([path]) => !path.endsWith('.geometry.properties.coordinates'))).toEqual([]);
   });
 
   it('asks for no field but the measure with its first day, and the topic', () => {

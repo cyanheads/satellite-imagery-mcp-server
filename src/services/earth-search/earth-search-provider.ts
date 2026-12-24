@@ -5,6 +5,7 @@
 
 import type { Context } from '@cyanheads/mcp-ts-core';
 import { groupPasses, passDay } from '@/services/catalog/pass-grouping.js';
+import { weightOf } from '@/services/catalog/record-weight.js';
 import { searchItems } from '@/services/earth-search/earth-search-items.js';
 import { recordsFrom } from '@/services/earth-search/earth-search-records.js';
 import {
@@ -18,7 +19,7 @@ import { emptyBands } from '@/services/pixels/layer-values.js';
 import { EARTH_SEARCH_COLLECTIONS, LIMITS } from '@/services/reference/reference-tables.js';
 import { SharedCache } from '@/services/shared/cache.js';
 import { type CallBudget, untilOneFails } from '@/services/shared/call-budget.js';
-import { addDays, MINUTE_MS } from '@/services/shared/time.js';
+import { addDays, dayOf, MINUTE_MS } from '@/services/shared/time.js';
 import type {
   CatalogRecord,
   DateWindow,
@@ -38,6 +39,7 @@ export class EarthSearchProvider implements SentinelFallback {
   readonly #days = new SharedCache<CatalogRecord[]>({
     maxAgeMs: 10 * MINUTE_MS,
     maxEntries: 200,
+    weight: { of: weightOf, total: 10_000 },
   });
 
   /** @throws `source_unavailable`, also when one of the two collections alone fails, because the answer would then pass for complete */
@@ -46,7 +48,7 @@ export class EarthSearchProvider implements SentinelFallback {
     window: DateWindow,
     budget: CallBudget,
     ctx: Context,
-  ): Promise<CatalogRecord[]> {
+  ): ReturnType<SentinelFallback['search']> {
     const answers = await untilOneFails(budget, (shared) =>
       Promise.all(
         EARTH_SEARCH_COLLECTIONS.map((collection) =>
@@ -54,7 +56,15 @@ export class EarthSearchProvider implements SentinelFallback {
         ),
       ),
     );
-    return recordsFrom(answers);
+    const stoppedAt = answers
+      .flatMap((answer) => answer.stoppedAt ?? [])
+      .sort()
+      .at(-1);
+    return {
+      records: recordsFrom(answers.map(({ items }) => items)),
+      // The day a search stopped in may lack tiles, so the answer is whole from the next one.
+      ...(stoppedAt && { completeBackTo: addDays(dayOf(stoppedAt), 1) }),
+    };
   }
 
   /**
@@ -70,8 +80,10 @@ export class EarthSearchProvider implements SentinelFallback {
     const day = passDay(pass);
     // Tiles are dated by their own time, which can be half an hour after the start of the run that names the pass, and so on the next day.
     const window = { from: day, to: addDays(day, 1) };
-    const listed = await this.#days.getOrLoad(JSON.stringify([day, area.parts]), budget, (shared) =>
-      this.search(area, window, shared, ctx),
+    const listed = await this.#days.getOrLoad(
+      JSON.stringify([day, area.parts]),
+      budget,
+      async (shared) => (await this.search(area, window, shared, ctx)).records,
     );
     const same = groupPasses(listed, 'sentinel-2', 'earth_search', area).find(
       ({ sceneId }) => sceneId === pass.sceneId,

@@ -5,7 +5,11 @@
 
 import { type Context, z } from '@cyanheads/mcp-ts-core';
 import { boxPolygon } from '@/services/geo/footprint.js';
-import { API_URLS, type EARTH_SEARCH_COLLECTIONS } from '@/services/reference/reference-tables.js';
+import {
+  API_URLS,
+  type EARTH_SEARCH_COLLECTIONS,
+  LIMITS,
+} from '@/services/reference/reference-tables.js';
 import type { CallBudget } from '@/services/shared/call-budget.js';
 import { getJson, upstreamFor } from '@/services/shared/http.js';
 import type { DateWindow, ResolvedArea } from '@/services/types.js';
@@ -75,6 +79,7 @@ const ItemSchema = z.object({
     visual: z.object({ href: z.string() }),
   }),
   properties: z.object({
+    datetime: z.iso.datetime().optional().catch(undefined),
     'earthsearch:boa_offset_applied': z.boolean().optional().catch(undefined),
     'eo:cloud_cover': z.number().optional().catch(undefined),
     's2:datastrip_id': text,
@@ -93,8 +98,15 @@ const PageSchema = z.object({
   ),
 });
 
+/** Answer to one search, newest item first. */
+export interface EarthSearchAnswer {
+  readonly items: readonly EarthSearchItem[];
+  /** Time of the oldest item that has one, when more items follow. */
+  readonly stoppedAt?: string;
+}
+
 /**
- * Every item of a collection over the area in the window, newest first.
+ * Items of a collection over the area in the window, read page by page until the last one or `LIMITS.searchRecords`.
  * @throws what `getJson` throws
  */
 export async function searchItems(
@@ -103,9 +115,10 @@ export async function searchItems(
   window: DateWindow,
   budget: CallBudget,
   ctx: Context,
-): Promise<EarthSearchItem[]> {
+): Promise<EarthSearchAnswer> {
   const url = API_URLS.earthSearch;
   const items: EarthSearchItem[] = [];
+  let read = 0;
   let unreadable = 0;
   let next: string | undefined;
   do {
@@ -130,12 +143,13 @@ export async function searchItems(
       if (item.success) items.push(item.data);
       else unreadable++;
     }
+    read += page.features.length;
     // The last page also carries a link to a next one.
     next =
       page.features.length === PAGE_SIZE
         ? page.links.find(({ rel }) => rel === 'next')?.body?.next
         : undefined;
-  } while (next);
+  } while (next && read < LIMITS.searchRecords);
 
   if (unreadable > 0) {
     ctx.log.debug('Earth Search items without the fields read were left out', {
@@ -143,5 +157,6 @@ export async function searchItems(
       unreadable,
     });
   }
-  return items;
+  const oldest = items.findLast(({ properties }) => properties.datetime)?.properties.datetime;
+  return { items, ...(next && oldest && { stoppedAt: oldest }) };
 }

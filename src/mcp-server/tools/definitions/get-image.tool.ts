@@ -29,7 +29,13 @@ import {
   formatPicture,
   renderNotice,
 } from '@/mcp-server/tools/shared/format.js';
-import { blank, SourceChoiceSchema, ViewSchema } from '@/mcp-server/tools/shared/inputs.js';
+import {
+  blank,
+  DateTextSchema,
+  SceneIdSchema,
+  SourceChoiceSchema,
+  ViewSchema,
+} from '@/mcp-server/tools/shared/inputs.js';
 import { newestPasses } from '@/mcp-server/tools/shared/newest-passes.js';
 import {
   AREA_ERRORS,
@@ -81,13 +87,13 @@ export const getImageTool = tool('imagery_get_image', {
   auth: ['tool:imagery_get_image:read'],
   input: z.object({
     ...areaInput,
-    date: blank(z.string().default('latest')).describe(
+    date: blank(DateTextSchema.default('latest')).describe(
       'latest (default), a day as YYYY-MM-DD, a month as YYYY-MM, or a year as YYYY. A day returns the nearest usable pass, before or after it; a month or year prefers passes inside it.',
     ),
     search_days: blank(z.number().int().min(1).default(LIMITS.defaultImageSearchDays)).describe(
       `How far to look in sentinel-2, landsat, and sentinel-1: back from today for latest, either side of a date. Default ${LIMITS.defaultImageSearchDays}; a larger value than ${LIMITS.maxSearchDays} is lowered to ${LIMITS.maxSearchDays} and says so. The other sources hold few images, so they are searched 3 years either side of a date, and back to their newest image for latest.`,
     ),
-    scene_id: blank(z.string().optional()).describe(
+    scene_id: blank(SceneIdSchema.optional()).describe(
       'A pass from imagery_find_scenes or an earlier result. Replaces date, search_days, and source, and is shown whatever its cloud.',
     ),
     view: blank(ViewSchema.optional(), VIEW_ALIASES).describe(

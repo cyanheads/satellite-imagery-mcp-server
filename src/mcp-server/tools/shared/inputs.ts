@@ -4,8 +4,22 @@
  */
 
 import { z } from '@cyanheads/mcp-ts-core';
-import { SCENE_SOURCES, SOURCE_CHOICES, VIEWS } from '@/services/reference/reference-tables.js';
+import {
+  LIMITS,
+  SCENE_SOURCES,
+  SOURCE_CHOICES,
+  VIEWS,
+} from '@/services/reference/reference-tables.js';
 import { normalizeText } from '@/services/shared/text.js';
+
+/** A day, a month, a year, or a range of them as text. Wrap it with `blank`, and read it with `parseDate` or one of its kin. */
+export const DateTextSchema = z.string().max(LIMITS.maxDateChars);
+
+/** A scene ID as text. Wrap it with `blank`. */
+export const SceneIdSchema = z.string().max(LIMITS.maxSceneIdChars);
+
+/** The place in a list to go on from. Wrap it with `blank`, and read it with `readCursor`. */
+export const CursorSchema = z.string().max(LIMITS.maxCursorChars);
 
 /** Values of a `source` input. Wrap it with `blank` and `SOURCE_ALIASES`. */
 export const SourceChoiceSchema = z.enum(SOURCE_CHOICES);
@@ -58,7 +72,7 @@ function boxOf(value: unknown): unknown {
     const edges = new Map(Object.entries(value));
     return EDGES.every((edge) => edges.has(edge)) ? EDGES.map((edge) => edges.get(edge)) : value;
   }
-  if (typeof value !== 'string') return value;
+  if (typeof value !== 'string' || value.length > LIMITS.maxListChars) return value;
   const text = normalizeText(value);
   if (text === '') return;
   const inside = text.replace(/^[[(] ?/, '').replace(/ ?[\])]$/, '');

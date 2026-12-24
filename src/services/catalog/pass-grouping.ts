@@ -24,6 +24,16 @@ export function groupPasses(
   servedBy: ServedBy,
   area: ResolvedArea,
 ): Pass[] {
+  return [...passesFrom(records, source, servedBy, area)];
+}
+
+/** What `groupPasses` gives, each pass made when it is asked for, so that a caller can let other work run between two of them. */
+export function* passesFrom(
+  records: readonly CatalogRecord[],
+  source: SceneSource,
+  servedBy: ServedBy,
+  area: ResolvedArea,
+): Generator<Pass, void> {
   const groups = new Map<string, CatalogRecord[]>();
   for (const record of records) {
     const key = groupKey(source, record);
@@ -33,9 +43,11 @@ export function groupPasses(
   }
   // Only these two sources use one key again on every return to the track.
   const returns = source === 'landsat' || source === 'sentinel-1';
-  return [...groups.values()]
-    .flatMap((group) => (returns ? splitByTime(group) : [group]))
-    .map((group) => passOf(latestCopies(group), source, servedBy, area));
+  for (const group of groups.values()) {
+    for (const own of returns ? splitByTime(group) : [group]) {
+      yield passOf(latestCopies(own), source, servedBy, area);
+    }
+  }
 }
 
 /** Day of a pass as its ID gives it, as YYYY-MM-DD. Sentinel-2 passes go by the start of the sensing run, which every service states alike. */

@@ -87,6 +87,8 @@ In every list input, `bbox` and `years` included, blank entries are dropped, and
 
 `normalizeText(value)` runs on `place`, `query`, dates, boxes, and scene IDs: Unicode NFC, curly quotes to straight quotes, every dash character to `-`, zero-width marks dropped, runs of whitespace to one space, trim.
 
+Every string input states its longest length in `tools/list` (see Limits). `DateTextSchema`, `SceneIdSchema`, and `CursorSchema` are strings with the length of what they hold. `before` and `after` take a date or a scene ID, so they have the length of a scene ID, and the date reader refuses a longer date itself, as `invalid_date`. Text for `bbox` or `years` beyond 200 characters is not read and is refused like any other form. No refusal for length repeats the text.
+
 ### Area fields
 
 Spread into every tool that takes an area (`...areaInput`).
@@ -329,9 +331,9 @@ Descriptions, the texts of fields, and recovery texts are in the definition file
 ```ts
 input: z.object({
   ...areaInput,
-  date: blank(z.string().default('latest')),
+  date: blank(DateTextSchema.default('latest')),
   search_days: blank(z.number().int().min(1).default(30)),
-  scene_id: blank(z.string().optional()),
+  scene_id: blank(SceneIdSchema.optional()),
   view: blank(ViewSchema.optional(), VIEW_ALIASES),
   source: blank(SourceChoiceSchema.default('auto'), SOURCE_ALIASES),
   max_area_cloud: blank(z.number().min(0).max(100).default(20)),
@@ -440,9 +442,9 @@ The radar advice is `set view to radar to see through cloud` with `source: auto`
 ```ts
 input: z.object({
   ...areaInput,
-  event_date: blank(z.string().optional()),
-  before: blank(z.string().optional()),
-  after: blank(z.string().optional()),
+  event_date: blank(DateTextSchema.optional()),
+  before: blank(SceneIdSchema.optional()),
+  after: blank(SceneIdSchema.optional()),
   search_days: blank(z.number().int().min(1).default(45)),
   view: blank(ViewSchema.optional(), VIEW_ALIASES),
   source: blank(SourceChoiceSchema.default('auto'), SOURCE_ALIASES),
@@ -564,10 +566,10 @@ Both pictures use one grid, sized by the sharper of the two sensors.
 input: z.object({
   ...areaInput,
   measure: z.enum(['vegetation', 'open_water', 'snow']),
-  start: z.string(),
-  end: blank(z.string().optional()),
+  start: DateTextSchema,
+  end: blank(DateTextSchema.optional()),
   every: blank(z.enum(['pass', 'month', 'year']).default('month')),
-  season: blank(z.string().optional()),
+  season: blank(z.string().max(200).optional()),
   min_clear_percent: blank(z.number().min(1).max(100).default(80)),
   source: blank(z.enum(['auto', 'sentinel-2', 'landsat']).default('auto'), SOURCE_ALIASES),
   max_points: blank(z.number().int().min(1).default(6)),
@@ -685,16 +687,16 @@ output: z.object({
 ```ts
 input: z.object({
   ...areaInput,
-  start: blank(z.string().optional()),
-  end: blank(z.string().optional()),
-  sources: blank(z.array(blank(SceneSourceSchema, SOURCE_ALIASES)).optional()),
+  start: blank(DateTextSchema.optional()),
+  end: blank(DateTextSchema.optional()),
+  sources: blank(z.array(blank(SceneSourceSchema, SOURCE_ALIASES)).max(8).optional()),
   max_area_cloud: blank(z.number().min(0).max(100).optional()),
   sort: blank(z.enum(['newest', 'clearest']).default('newest')),
-  near_date: blank(z.string().optional()),
-  scene_ids: blank(z.array(z.string()).max(50).optional()),
+  near_date: blank(DateTextSchema.optional()),
+  scene_ids: blank(z.array(SceneIdSchema).max(50).optional()),
   include_files: blank(z.boolean().default(false)),
   limit: blank(z.number().int().min(1).default(10)),
-  cursor: blank(z.string().optional()),
+  cursor: blank(CursorSchema.optional()),
 })
 ```
 
@@ -721,7 +723,7 @@ output: z.object({
 
 `FileSchema`: `asset` (string, for example `B04` or `visual`), `title` (string, optional), `url` (string), `m_per_px` (number, optional), `width_px` and `height_px` (integers, optional), `size_bytes` (integer, optional), `tile` (string, the tile or item the file belongs to: the publisher's own file ID, such as the NAIP quarter quad `ca_m_3912112_sw_10_060_20200709`), `taken_at` (string, UTC time of that tile), `open_with` (string, optional: "Open this URL first; its JSON answer holds a link to the file that works for a short time. Absent when url opens directly.").
 
-**Paging.** The passes are put in order before any check. The cursor holds the sort key of the last pass taken, the last day of the first page, and a digest of the inputs that decide what is listed, so a pass published between two pages shifts nothing and a walk over midnight keeps its period. `near_date: latest` is the same order as `sort: newest`, so it holds over midnight too. `near_date` without `start` and `end` searches 60 days on both sides of that day. Without `sources` every source but `sentinel-1` is listed. The digest covers the resolved box and not the name of the place, so a caller can go on with the `bbox` the first page returned. A page takes passes from there until `limit` rows are kept or 3 × `limit` passes are read. `clearest` orders the passes by the provider's cloud figure, reads one page of them, and sorts the page by cover times clear share; passes without a cloud figure come last. `next_cursor` is present while passes remain. Continuation is the framework's `encodeCursor` and `decodeCursor`; a digest that does not match fails as `cursor_mismatch`.
+**Paging.** The passes are put in order before any check. The cursor holds the sort key of the last pass taken, the last day of the first page, and a digest of the inputs that decide what is listed, so a pass published between two pages shifts nothing and a walk over midnight keeps its period. `near_date: latest` is the same order as `sort: newest`, so it holds over midnight too. `near_date` without `start` and `end` searches 60 days on both sides of that day. Without `sources` every source but `sentinel-1` is listed. The digest covers the resolved box and not the name of the place, so a caller can go on with the `bbox` the first page returned. A page takes passes from there until `limit` rows are kept or 3 × `limit` passes are read. `clearest` orders the passes by the provider's cloud figure, reads one page of them, and sorts the page by cover times clear share; passes without a cloud figure come last. `next_cursor` is present while passes remain. Continuation is the framework's `encodeCursor` and `decodeCursor`; a digest that does not match fails as `cursor_mismatch`, and so does a place that no list has: another count of numbers in the sort key than the order has, a last day before 1982-08-01 or after today, or more than 1,000,000 entries passed.
 
 **Files.** Sentinel-2: `visual`, the bands B01 to B12, and SCL. Landsat: the reflectance bands and `qa_pixel`. Sentinel-1: `vv`, `vh`. NAIP: `image`. High-resolution sources: every image asset. Planetary Computer files carry `open_with: https://planetarycomputer.microsoft.com/api/sas/v1/sign?href={encoded url}`; that URL gives the person who opens it a token of their own. Files of the other sources open directly.
 
@@ -752,11 +754,11 @@ output: z.object({
 input: z.object({
   query: blank(z.string().max(200).optional()),
   ...areaInput,   // optional here: at most one form, of any size
-  since: blank(z.string().optional()),
-  until: blank(z.string().optional()),
+  since: blank(DateTextSchema.optional()),
+  until: blank(DateTextSchema.optional()),
   publisher: blank(z.enum(['vantor', 'maxar', 'planet']).optional()),
   limit: blank(z.number().int().min(1).default(10)),
-  cursor: blank(z.string().optional()),
+  cursor: blank(CursorSchema.optional()),
 })
 ```
 
@@ -793,7 +795,7 @@ output: z.object({
 
 **Large places.** The search reads no pixels, so its area has no upper size. A place over 110 km on a side is searched by its outline from the geocoder, simplified to about 5 km, and never cut to a square around its center: boxes of countries with far territories run around the globe, and coastal events lie far from any center.
 
-**Areas.** Overlapping boxes of an event are joined while the joined box stays within 110 km a side. A box that is longer on its own, as a satellite strip can be, is cut into equal parts that fit.
+**Areas.** Overlapping boxes of an event are joined while the joined box stays within 110 km a side. A box that is longer on its own, as a satellite strip can be, is cut into equal parts that fit. A box over 1,000 km on a side is a placeholder and is left out before that. An event has at most 2,000 parts.
 
 **Notice fragments:** zero hits with `query`: `No released event matches every word. Without "{words}", {n} events match: {event_ids}. Use fewer words, or give place or bbox instead of query.` The middle sentence names the smallest groups of words that keep events out, three at most, and the IDs when there are three or fewer. Words that match while the other filters don't: `{n} events match the words of query, but they do not fit the {filters} given. Leave that out to see them.` Zero hits without a query: `No event was released for this area and period. imagery_compare_dates covers any land at 10 m.` A publisher missing: `The {publisher} catalog could not be read, so its events are not listed; call again in a few minutes.`
 
@@ -1028,12 +1030,16 @@ What the interfaces rest on:
 - `User-Agent` is `satellite-imagery-mcp-server/{version} (+https://github.com/cyanheads/satellite-imagery-mcp-server)`.
 - JSON answers are parsed with Zod schemas that keep only the fields used. Unknown fields are ignored; fields the catalogs leave out are optional.
 - A NumPy body whose header, type, or shape does not match the request is a failed attempt, thrown as `ServiceUnavailable`. So are an HTML body where JSON was asked for, and a JPEG that does not start with `FF D8` or end with `FF D9`.
+- A body is read piece by piece up to a bound, counted after decompression: 50 MB of JSON, 16 MB for a JPEG, the length asked for in a byte range, and the size its header states for an array. A longer body is a failed source and is not asked for again.
 - The server does not call the sign endpoint.
 
 | Failure | Becomes |
 |:--------|:--------|
 | The 50 s clock fired (`budget.expired`), whatever the error says | The tool's partial result, or `deadline_exceeded`. Never a source failure, and never a switch to Earth Search |
 | 5xx, 408, 429, a timeout, a network failure, or `retry_deadline_exceeded` | Earth Search for Sentinel-2, otherwise `source_unavailable` with the upstream's `retryAfter` |
+| 3xx | Never followed. Asked for again, then `source_unavailable` or `geocoder_unavailable` with the status |
+| A body past its bound | The same reasons, without another attempt |
+| An upload whose array holds more than three bands and the mask in bytes | `image_not_found`, from its header alone |
 | 404 on a crop | `unknown_scene` when the caller gave the `scene_id`, otherwise the pass is `read_failed` |
 | Any other 4xx, or JSON that fails its schema | `InternalError` with the host and status, not retried. The request was built here, so it is never reported as the caller's input or credentials |
 | `pacer_shed` or any failure of the geocoder | `geocoder_unavailable`, with `retryAfter` when known |
@@ -1046,15 +1052,18 @@ What the interfaces rest on:
 
 - One module-level pacer for the whole process, in place of the host pacer: `createPacer({ name: 'nominatim', limits: [{ requests: 1, perMs: 1000 }], minStartGapMs: 1000, maxConcurrent: 1, maxQueueDepth: 10, cooldown: { baseMs: 5000, maxMs: 60000 } })`, with `maxWaitMs: 10000` per lookup. The same pacer applies when the endpoint is switched.
 - `GET {IMAGERY_GEOCODER_URL}/search?q=&format=jsonv2&limit=5&polygon_geojson=1&polygon_threshold=0.05` with `Accept-Language: en`. The outline is kept for places over 110 km on a side.
-- Results are cached for 30 days, at most 1,000 names, keyed by the normalized name in lowercase. "No match" is cached for one hour. Two lookups of one name in flight share one request.
-- Matches with the same box are one match. `label` is `display_name`; `type` is `addresstype`.
+- Results are cached for 30 days, at most 1,000 names and 20,000 matches, keyed by the normalized name in lowercase. Every 30 positions of an outline count as another match, as for catalog records. "No match" is cached for one hour. Two lookups of one name in flight share one request.
+- Matches with the same box are one match. `label` is `display_name`; `type` is `addresstype`; both on one line, without characters that are not drawn. A match without a visible name is left out.
 
 ### `CatalogService`
 
 - Planetary Computer: `POST /stac/v1/search`, `limit: 2000`, with `fields`, `sortby` on `datetime`, following `next` links for up to 5 pages (10,000 records).
 - HOT: `GET /stac/search` with `limit: 1000`, following `next` links to the same record total. One search names the collections of Vantor, Maxar, and Planet when they share a window; OpenAerialMap is searched alone, because its copies are told by the publishers' list. An area at the 180° meridian is searched in both forms of its longitudes, each with the whole record limit.
-- Searches are cached for 10 minutes, at most 200 entries. Area checks are cached for 24 hours, at most 2,000 entries, keyed by scene, box, and geometry digest. Finished pictures are kept for 15 minutes, at most 16 of up to 2 MB, keyed by scene, grid, and view.
+- Searches are cached for 10 minutes, at most 200 entries and 50,000 records. Area checks are cached for 24 hours, at most 2,000 entries that name 20,000 records, keyed by scene, box, and geometry digest. A record takes about 2 KB, and every 30 positions of its outline count as another one (`record-weight.ts`), because an upload can have thousands. An answer larger than the whole cache is returned and not kept. Finished pictures are kept for 15 minutes, at most 16 of up to 2 MB, keyed by scene, grid, and view.
 - Searches of different sources run side by side. One source failing leaves the others in the answer; an input error from any source fails the call.
+- Whether an outline touches the area is decided by an index of the area's edges in 64 rows of latitude (`ring-edges.ts`). The points on which shares of an area are counted are worked out once per area.
+- Putting a list together gives way to other work each time 2,000 positions of outlines were compared, also when the records came from the cache, and stops when the call ends.
+- Titles, producers, licenses, satellites, shown IDs, and file names of releases and uploads are put on one line, without characters that are not drawn, and are never shortened.
 
 ### `PixelService`
 
@@ -1070,7 +1079,7 @@ What the interfaces rest on:
 
 **What the caller sees.** `scene_id` values are the same in both services. `scene.served_by` is `earth_search`, `image.source_urls` lists the files read, and the notice says the copy was used. `imagery_find_scenes` with `include_files` lists the open Earth Search files, which need no signing.
 
-**How.** `POST /v1/search` on `sentinel-2-c1-l2a`, then `sentinel-2-l2a` for tiles the first does not have. `s2:product_uri` gives satellite, sensing start, and relative orbit. The search pages to its end without a record limit, and the lookup of the newest pass goes back 60 days. `geotiff` parses each file from a source that sends byte ranges through the shared HTTP helper, with its pacer, timeouts, and the budget's signal. For each band:
+**How.** `POST /v1/search` on `sentinel-2-c1-l2a`, then `sentinel-2-l2a` for tiles the first does not have. `s2:product_uri` gives satellite, sensing start, and relative orbit. The search reads up to 10,000 items of each collection, newest first; the two mostly list the same products, so it reaches as far back as Planetary Computer's. When it stops there, the answer is complete from the day after the later of the two stops, and the caller is told as for the main catalog. The lookup of the newest pass goes back 60 days. The records of one day over an area are kept for 10 minutes, at most 200 entries and 10,000 records. `geotiff` parses each file from a source that sends byte ranges through the shared HTTP helper, with its pacer, timeouts, and the budget's signal. A file may hold 16 images. A tile may take 4 MB, packed or unpacked, and only deflate is read. For each band:
 
 1. Take the coarsest overview whose pixel is not larger than the output pixel.
 2. Read the window that holds the output grid.
@@ -1115,7 +1124,11 @@ Landsat, radar, NAIP, land cover, and the surface water record have no open seco
 | `max_points` | 12, default 6 |
 | `limit` | 50, default 10 (`imagery_find_scenes`); 100, default 10 (`imagery_find_disasters`) |
 | `scene_ids` | 50, all on one page |
-| Catalog search | 10,000 records per search box; Earth Search has no limit of its own |
+| `sources` | 8, one for each source |
+| Text | 200 characters for `place`, `query`, `season`, and a scene ID; 100 for a date; 1,000 for `cursor`; 200 for `bbox` or `years` given as text |
+| Catalog search | 10,000 records per search box; in Earth Search 10,000 per collection |
+| Body of an answer | 50 MB of JSON, 16 MB for a JPEG; an array has the size of its request, and a byte range the length asked for |
+| Event boxes | 1,000 km a side, 2,000 parts an event |
 | Call deadline | 50 s |
 | Picking stops | 30 s (`imagery_get_image`), 25 s (`imagery_compare_dates`) |
 | Requests at once per upstream host | 6, for the whole process |
@@ -1139,7 +1152,7 @@ These fit inside the 50 s: Earth Search takes over from a silent Planetary Compu
 
 | Env Var | Required | Description |
 |:--------|:---------|:------------|
-| `IMAGERY_GEOCODER_URL` | No | Base URL of a Nominatim-compatible geocoder. Default `https://nominatim.openstreetmap.org`. Parsed as an absolute `http` or `https` URL; blank means the default |
+| `IMAGERY_GEOCODER_URL` | No | Base URL of a Nominatim-compatible geocoder. Default `https://nominatim.openstreetmap.org`. Parsed as an absolute `http` or `https` URL; blank means the default. Redirects are not followed, so it has to be the final address |
 | `IMAGERY_CLAMP_LIMITS` | No | `true` (default) lowers a count above its cap and says so. `false` rejects it. Parsed with `z.stringbool()` |
 
 Both go in `server.json`, `manifest.json` (`mcp_config.env` and `user_config`), `.claude-plugin/plugin.json` (`userConfig` and `env`), `.codex-plugin/mcp.json` (`env_vars`), and `.env.example`.
