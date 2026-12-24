@@ -890,6 +890,23 @@ export const LIMITS = {
   cutPlaceSideKm: 40,
   geometryPositions: 5000,
 
+  /** Characters of a place name. */
+  maxPlaceChars: 200,
+  /** Characters of the words to search events for. */
+  maxQueryChars: 200,
+  /** Characters of a date or a range of dates. A range of two times with offsets takes about 70. */
+  maxDateChars: 100,
+  /** Characters of a season. The names of all twelve months take about 100. */
+  maxSeasonChars: 200,
+  /** Characters of a scene ID. The longest ones listed have 62. */
+  maxSceneIdChars: 200,
+  /** Characters of a cursor. One that names the longest scene ID has about 250. */
+  maxCursorChars: 1000,
+  /** Entries that a cursor can have passed. No list has as many. */
+  maxCursorOffset: 1_000_000,
+  /** Characters of a short list given as text, such as the four numbers of a box. */
+  maxListChars: 200,
+
   minPicturePx: 64,
   maxPicturePx: 2048,
   defaultPicturePx: 1024,
@@ -928,6 +945,10 @@ export const LIMITS = {
   maxScenesPerPage: 50,
   defaultScenesPerPage: 10,
   maxSceneIds: 50,
+  /** A box of a disaster event with a longer side is a placeholder and no image footprint: the largest image of the three publishers covers 250 km. */
+  eventBoxKm: 1000,
+  /** Parts that the boxes of one event are cut into to fit `maxSideKm`. The event with the most images has 238 boxes. */
+  eventParts: 2000,
   maxEventsPerPage: 100,
   defaultEventsPerPage: 10,
   maxSharper: 5,
@@ -962,4 +983,14 @@ export const READ_TIMEOUTS = {
   check: { attemptMs: 8000, ladderMs: 12_000 },
   read: { attemptMs: 20_000, ladderMs: 25_000 },
   geocode: { attemptMs: 8000, ladderMs: 12_000 },
+} as const;
+
+/** Longest body read of an answer, by its kind, in bytes after unpacking. A byte range and an array of known shape have the length that was asked for instead. */
+export const BODY_LIMITS = {
+  /** Five times the longest page of a catalog: 1,000 uploads with detailed outlines take 9.5 MB. */
+  jsonBytes: 50_000_000,
+  /** A JPEG file. The pixels of the largest picture take 12.6 MB before they are packed. */
+  pictureBytes: 16_000_000,
+  /** Layers of a picture read as an array, one byte a value: red, green, blue, and the mask. */
+  pictureLayers: 4,
 } as const;

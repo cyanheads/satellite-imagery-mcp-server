@@ -7,7 +7,7 @@ import { type Context, z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode, McpError, serviceUnavailable } from '@cyanheads/mcp-ts-core/errors';
 import { runDetached } from '@cyanheads/mcp-ts-core/utils';
 import { eventSpan } from '@/services/disasters/event-dates.js';
-import { cleanText, eventName } from '@/services/disasters/event-text.js';
+import { eventName } from '@/services/disasters/event-text.js';
 import { photographedAreas } from '@/services/disasters/photographed-areas.js';
 import { ringOfBox, touchesArea } from '@/services/geo/footprint.js';
 import {
@@ -23,7 +23,7 @@ import { SharedCache } from '@/services/shared/cache.js';
 import { type CallBudget, startCallBudget } from '@/services/shared/call-budget.js';
 import { failureReason, getJson, upstreamFor } from '@/services/shared/http.js';
 import { nextToken } from '@/services/shared/stac-client.js';
-import { compareText } from '@/services/shared/text.js';
+import { cleanLine, cleanText, compareText } from '@/services/shared/text.js';
 import { DAY_MS, isDay, MINUTE_MS } from '@/services/shared/time.js';
 import type {
   Bbox,
@@ -62,7 +62,7 @@ const box = z.tuple([z.number(), z.number(), z.number(), z.number()]).optional()
 
 /** A catalog, or the document of one event. */
 const DocumentSchema = z.object({
-  id: z.string(),
+  id: z.string().transform(cleanLine).pipe(z.string()),
   title: text,
   description: text,
   license: text,
@@ -273,7 +273,7 @@ async function readCollections(
     const { extent, links = [] } = document;
     // The first box holds all the others.
     const [whole, ...single] = extent?.spatial?.bbox ?? [];
-    return toEvent({
+    const facts: EventFacts = {
       publisher,
       url,
       document,
@@ -281,7 +281,8 @@ async function readCollections(
       days: extent?.temporal?.interval[0]?.map(leadingDay) ?? [],
       eventDate: leadingDay(document['odp:event_date']),
       imageCount: links.filter(({ rel }) => rel === imageLink).length,
-    });
+    };
+    return toEvent(facts, ctx);
   });
 }
 
@@ -295,7 +296,7 @@ async function readPlanet(budget: CallBudget, ctx: Context): Promise<DisasterEve
     // Titles differ between the two catalogs at times. The folder of the files does not.
     const folder = new URL('.', url).href;
     const own = scenes.filter(({ assets }) => assets.visual.href.startsWith(folder));
-    return toEvent({
+    const facts: EventFacts = {
       publisher: 'planet',
       url,
       document,
@@ -305,7 +306,8 @@ async function readPlanet(budget: CallBudget, ctx: Context): Promise<DisasterEve
         leadingDay(end_datetime ?? datetime),
       ]),
       imageCount: new Set(own.map(({ id, properties }) => properties['pl:strip_id'] ?? id)).size,
-    });
+    };
+    return toEvent(facts, ctx);
   });
 }
 
@@ -383,21 +385,29 @@ async function mapSideBySide<T, R>(
 
 // --- Events ---
 
-function toEvent(facts: EventFacts): DisasterEvent {
+function toEvent(facts: EventFacts, ctx: Context): DisasterEvent {
   const { boxes, document, eventDate, imageCount, publisher, url } = facts;
   const { id } = document;
+  const eventId = `${publisher}/${id}`;
+  const { areas, leftOut } = photographedAreas(boxes);
+  if (leftOut > 0) {
+    ctx.log.warning(
+      'Boxes of a disaster event were left out: they are too long for an image, or too many',
+      { eventId, leftOut },
+    );
+  }
   const days = facts.days.filter((day) => day !== undefined).sort();
   const [first] = days;
   const last = days.at(-1);
   const years = new Set([first, last].map((day) => day?.slice(0, 4)));
   const description = cleanText(document.description);
   const declared = document.license ?? document.links?.find(({ rel }) => rel === 'license')?.title;
-  const license = cleanText(declared) ?? SOURCE_LICENSES[publisher];
+  const license = cleanLine(declared) ?? SOURCE_LICENSES[publisher];
   return {
-    eventId: `${publisher}/${id}`,
+    eventId,
     name: eventName(document.title, id),
     publisher,
-    areas: photographedAreas(boxes),
+    areas,
     license,
     nonCommercial: isNonCommercial(license),
     // Without a year the line reads "©  Planet Labs PBC", with two spaces.

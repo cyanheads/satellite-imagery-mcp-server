@@ -29,6 +29,7 @@ import {
   FakeNetwork,
   held,
   json,
+  longBody,
   silent,
   stallAfter,
   status,
@@ -445,6 +446,264 @@ describe('getBytes', () => {
     expect(error).toMatchObject({ data: { reason: 'source_unavailable' } });
     expect(network.sent).toHaveLength(5);
   });
+});
+
+describe('a redirect', () => {
+  const ELSEWHERE = 'example.org/moved';
+  const to = (code: number) => status(code, { Location: `https://${ELSEWHERE}` });
+  const moved = (code: number) => ({
+    code: JsonRpcErrorCode.ServiceUnavailable,
+    message: `The image source failed: planetarycomputer.microsoft.com answered HTTP ${code}.`,
+    data: { reason: 'source_unavailable', host: 'planetarycomputer.microsoft.com', status: code },
+  });
+
+  beforeEach(() => {
+    network.on(ELSEWHERE, json({ count: 9 }));
+  });
+
+  it.each([301, 302, 303, 307, 308])(
+    'with HTTP %i is not followed, and is a source that failed',
+    async (code) => {
+      network.on(SEARCH, to(code));
+      const { error } = await runToEnd(() => search());
+      expect(error).toMatchObject(moved(code));
+      expect(network.sentTo(ELSEWHERE)).toEqual([]);
+      expect(network.sentTo(SEARCH)).toHaveLength(3);
+    },
+  );
+
+  it('is not followed when it answers a later attempt', async () => {
+    network.on(SEARCH, status(503), to(302));
+    const { error } = await runToEnd(() => search({ body: { limit: 5 } }));
+    expect(error).toMatchObject(moved(302));
+    expect(network.sentTo(ELSEWHERE)).toEqual([]);
+  });
+
+  it('is asked for again like any answer that is not usable', async () => {
+    network.on(SEARCH, to(302), json({ count: 1 }));
+    const { value } = await runToEnd(() => search());
+    expect(value).toEqual({ count: 1 });
+    expect(network.sentTo(ELSEWHERE)).toEqual([]);
+  });
+
+  it('in place of a crop is a source that failed, not an image that is missing', async () => {
+    network.on(CROP, to(307));
+    const { error } = await runToEnd(() => read());
+    expect(error).toMatchObject(moved(307));
+    expect(network.sentTo(ELSEWHERE)).toEqual([]);
+  });
+
+  it('without an address is a source that failed too', async () => {
+    network.on(SEARCH, status(300));
+    const { error } = await runToEnd(() => search());
+    expect(error).toMatchObject(moved(300));
+  });
+
+  it('of the geocoder has the reason of a lookup', async () => {
+    network.on(GEOCODER, to(301));
+    const { error } = await runToEnd(() => lookUp());
+    expect(error).toMatchObject({
+      message: 'The place lookup failed: nominatim answered HTTP 301.',
+      data: { reason: 'geocoder_unavailable', status: 301 },
+    });
+    expect(network.sentTo(ELSEWHERE)).toEqual([]);
+  });
+});
+
+describe('the length of a body', () => {
+  const PIECE = 65_536;
+  /** One piece is on its way while another is looked at. */
+  const AHEAD = 2 * PIECE;
+  /** 2 layers of 3 rows and 4 columns, the last of them the mask. */
+  const small = { format: 'npy', layers: 2, height: 3, width: 4 } as const;
+  /** The same ground as a picture, whose number of layers is not known before. */
+  const picture = { format: 'npy', height: 3, width: 4 } as const;
+  const failed = {
+    code: JsonRpcErrorCode.ServiceUnavailable,
+    message: `The image source failed: planetarycomputer.microsoft.com gave no usable answer.`,
+    data: { reason: 'source_unavailable' },
+  };
+
+  it('of JSON is at most 50 MB, and a longer one is not asked for again', async () => {
+    const { reply, taken } = longBody(60_000_000);
+    network.on(SEARCH, reply);
+    const { error } = await runToEnd(() => search());
+    expect(error).toMatchObject(failed);
+    expect(network.sent).toHaveLength(1);
+    expect(taken()).toBeGreaterThan(50_000_000);
+    expect(taken()).toBeLessThanOrEqual(50_000_000 + AHEAD);
+  });
+
+  it('of JSON may be that of the largest pages of the catalogs, 10 MB', async () => {
+    const start = new TextEncoder().encode('{"count": 4}');
+    network.on(SEARCH, longBody(10_000_000, { start }).reply);
+    await expect(search()).resolves.toEqual({ count: 4 });
+  });
+
+  it('is refused by the length stated, before more than the first piece is read', async () => {
+    const { reply, taken } = longBody(60_000_000, { headers: { 'Content-Length': '60000000' } });
+    network.on(SEARCH, reply);
+    const { error } = await runToEnd(() => search());
+    expect(error).toMatchObject(failed);
+    expect(network.sent).toHaveLength(1);
+    expect(taken()).toBeLessThanOrEqual(PIECE);
+  });
+
+  it('is counted unpacked: the length stated for a packed body is another one', async () => {
+    const headers = { 'Content-Encoding': 'br', 'Content-Length': '60000000' };
+    const start = new TextEncoder().encode('{"count": 4}');
+    network.on(SEARCH, longBody(1000, { headers, start }).reply);
+    await expect(search()).resolves.toEqual({ count: 4 });
+
+    const long = longBody(60_000_000, {
+      headers: { 'Content-Encoding': 'br', 'Content-Length': '9000' },
+    });
+    network.on(SEARCH, long.reply);
+    const { error } = await runToEnd(() => search());
+    expect(error).toMatchObject(failed);
+    expect(long.taken()).toBeLessThanOrEqual(50_000_000 + AHEAD);
+  });
+
+  it('of the geocoder has the same bound and the reason of a lookup', async () => {
+    const { reply } = longBody(60_000_000);
+    network.on(GEOCODER, reply);
+    const { error } = await runToEnd(() => lookUp());
+    expect(error).toMatchObject({ data: { reason: 'geocoder_unavailable' } });
+    expect(network.sent).toHaveLength(1);
+  });
+
+  it('of a picture is at most 16 MB', async () => {
+    const { reply, taken } = longBody(20_000_000, { start: Uint8Array.of(0xff, 0xd8) });
+    network.on(CROP, reply);
+    const { error } = await runToEnd(() => read({ expect: { format: 'jpeg' } }));
+    expect(error).toMatchObject(failed);
+    expect(network.sent).toHaveLength(1);
+    expect(taken()).toBeLessThanOrEqual(16_000_000 + AHEAD);
+  });
+
+  it.each([
+    ['one byte more', 1],
+    ['many bytes more', 1_000_000],
+  ])('of a byte range is the one asked for, not %s', async (_, more) => {
+    const { reply, taken } = longBody(100 + more, { code: 206 });
+    network.on(CROP, reply);
+    const { error } = await runToEnd(() => read({ headers: { Range: 'bytes=50-149' } }));
+    expect(error).toMatchObject(failed);
+    expect(network.sent).toHaveLength(1);
+    expect(taken()).toBeLessThanOrEqual(AHEAD);
+  });
+
+  it('of a byte range is shorter where the file ends', async () => {
+    network.on(CROP, body(new Uint8Array(30), 206));
+    const headers = { Range: 'bytes=50-149' };
+    await expect(read({ headers })).resolves.toHaveLength(30);
+  });
+
+  it.each([
+    ['one byte', new Uint8Array(24), 25],
+    ['two bytes', new Uint16Array(24), 49],
+    ['four bytes', new Float32Array(24), 97],
+  ])(
+    'of an array of values of %s is the one its shape gives, not a byte more',
+    async (_, values, valueBytes) => {
+      const start = npyFile(values, [2, 3, 4]);
+      network.on(CROP, longBody(128 + valueBytes, { start }).reply);
+      const { error } = await runToEnd(() => read({ expect: small }));
+      expect(error).toMatchObject(failed);
+      expect(network.sent).toHaveLength(1);
+    },
+  );
+
+  it('of an array is read no further than its shape gives', async () => {
+    const start = npyFile(new Uint16Array(24), [2, 3, 4]);
+    const { reply, taken } = longBody(5_000_000, { start });
+    network.on(CROP, reply);
+    await runToEnd(() => read({ expect: small }));
+    expect(taken()).toBeLessThanOrEqual(start.length + AHEAD);
+  });
+
+  it.each([
+    ['has another shape', npyFile(new Uint16Array(24), [2, 4, 3])],
+    ['is no array', new TextEncoder().encode('<html>'.padEnd(200))],
+  ])('does not matter for a body that %s: its start tells, each time', async (_, start) => {
+    const { reply, taken } = longBody(5_000_000, { start });
+    network.on(CROP, reply);
+    const { error } = await runToEnd(() => read({ expect: small }));
+    expect(error).toMatchObject(failed);
+    expect(network.sent).toHaveLength(3);
+    expect(taken()).toBeLessThanOrEqual(3 * (start.length + AHEAD));
+  });
+
+  it('of an array does not depend on the pieces it arrives in', async () => {
+    const file = npyFile(
+      Uint16Array.from({ length: 24 }, (_, at) => 1000 * at),
+      [2, 3, 4],
+    );
+    const inPieces = () =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          start(stream) {
+            for (let at = 0; at < file.length; at += 7) stream.enqueue(file.slice(at, at + 7));
+            stream.close();
+          },
+        }),
+      );
+    network.on(CROP, inPieces);
+    await expect(read({ expect: small })).resolves.toEqual(file);
+  });
+
+  it('leaves the values where a typed array can view them, whatever buffer they arrive in', async () => {
+    const file = npyFile(
+      Uint16Array.from({ length: 24 }, (_, at) => 1000 * at),
+      [2, 3, 4],
+    );
+    // The body starts at byte 3 of a buffer that holds more than the body.
+    const shared = new Uint8Array(file.length + 10);
+    shared.set(file, 3);
+    const piece = shared.subarray(3, 3 + file.length);
+    const reply = () =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          start(stream) {
+            stream.enqueue(piece);
+            stream.close();
+          },
+        }),
+      );
+    network.on(CROP, reply);
+    const found = await read({ expect: small });
+    if (!found) throw new Error('The crop has a body.');
+    const values = new Uint16Array(found.buffer, found.byteOffset + 128, 24);
+    expect([values[0], values[1], values[23]]).toEqual([0, 1000, 23_000]);
+  });
+
+  it.each([1, 3])('of a picture as an array has room for %i bands and the mask', async (bands) => {
+    const file = npyFile(new Uint8Array((bands + 1) * 12), [bands + 1, 3, 4]);
+    network.on(CROP, body(file));
+    await expect(read({ expect: picture })).resolves.toEqual(file);
+  });
+
+  it.each([
+    ['four bands', new Uint8Array(60), 5],
+    ['values of two bytes', new Uint16Array(48), 4],
+    ['values of four bytes', new Float32Array(24), 2],
+  ])(
+    'of a picture with %s is longer than a picture has, so the image is not found',
+    async (_, values, layers) => {
+      const start = npyFile(values, [layers, 3, 4]);
+      const headers = { 'Content-Length': String(start.length) };
+      const { reply, taken } = longBody(5_000_000, { headers, start: start.slice(0, 128) });
+      network.on(CROP, reply);
+      const { error } = await runToEnd(() => read({ expect: picture }));
+      expect(error).toMatchObject({
+        code: JsonRpcErrorCode.NotFound,
+        message: 'The file of this image holds measured values, not a picture.',
+        data: { reason: 'image_not_found' },
+      });
+      expect(network.sent).toHaveLength(1);
+      expect(taken()).toBeLessThanOrEqual(128 + PIECE);
+    },
+  );
 });
 
 describe('geocoderUpstream', () => {

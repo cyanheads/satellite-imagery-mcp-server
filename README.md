@@ -175,7 +175,7 @@ It runs without any configuration. For Docker or a source build, see [Running th
 
 | Variable | Description | Default |
 |:---|:---|:---|
-| `IMAGERY_GEOCODER_URL` | Base URL of a Nominatim-compatible geocoder. | `https://nominatim.openstreetmap.org` |
+| `IMAGERY_GEOCODER_URL` | Base URL of a Nominatim-compatible geocoder. Give the final address: redirects are not followed. | `https://nominatim.openstreetmap.org` |
 | `IMAGERY_CLAMP_LIMITS` | `true` lowers a `limit`, `max_points`, `size_px`, or `search_days` above its cap and says so. `false` rejects the call. | `true` |
 | `MCP_TRANSPORT_TYPE` | Transport: `stdio` or `http`. | `stdio` |
 | `MCP_HTTP_PORT` | HTTP server port. | `3010` |

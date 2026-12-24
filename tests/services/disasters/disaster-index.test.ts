@@ -247,6 +247,36 @@ describe('the events', () => {
     });
   });
 
+  it('come with ID, name, and license on one line, without what cannot be seen', async () => {
+    servePublishers(
+      network,
+      withDocument(MELISSA, (document) => {
+        document.id = 'Hurricane-Mel\u202eissa\u{e0041}';
+        document.title = 'Hurricane\nMelissa\u2066';
+        document.license = 'CC-BY\u200b-NC-4.0\nas\u001b stated';
+      }),
+    );
+    const { events } = await read();
+    expect(events.find(({ eventId }) => eventId.startsWith('maxar/Hurricane-Mel'))).toMatchObject({
+      eventId: 'maxar/Hurricane-Melissa',
+      name: 'Hurricane Melissa',
+      license: 'CC-BY-NC-4.0 as stated',
+      nonCommercial: true,
+    });
+  });
+
+  it('without an ID that can be seen are left out', async () => {
+    servePublishers(
+      network,
+      withDocument(MELISSA, (document) => {
+        document.id = '\u200b';
+      }),
+    );
+    const { events, missing } = await read();
+    expect(missing).toEqual([]);
+    expect(idsOf(events).filter((id) => id.startsWith('maxar/'))).toHaveLength(5);
+  });
+
   it('survive fields of another type', async () => {
     servePublishers(
       network,
@@ -332,6 +362,94 @@ describe('the areas of an event', () => {
       expect(await areasOf(...(isSwapped ? boxes.toReversed() : boxes))).toEqual(boxes);
     },
   );
+
+  describe('with a box over 1,000 km on a side, which is no image', () => {
+    const image: Bbox = [-77.9, 18, -77.8, 18.1];
+
+    // One degree of latitude is 110.6 km here, and one of longitude 106 km at 18 degrees north.
+    it.each<[string, Bbox]>([
+      ['the globe', [-180, -90, 180, 90]],
+      ['half of it', [-90, -45, 90, 45]],
+      ['a strip 1,010 km long', [-77, 10, -76.9, 19.13]],
+      ['a strip 1,010 km wide', [-77, 18, -67.46, 18.1]],
+      ['a box across the 180° meridian', [170, -20, -170, -10]],
+    ])('keep the others: %s', async (_, box) => {
+      expect(await areasOf(box, image)).toEqual([image]);
+      network.sent.length = 0;
+      index = new PublisherDisasterIndex();
+      expect(await areasOf(image, box)).toEqual([image]);
+    });
+
+    it('are none when there is no other box, and the event stays', async () => {
+      expect(await areasOf([-180, -90, 180, 90], [-90, -45, 90, 45])).toEqual([]);
+      const { events } = await read();
+      expect(events.find(({ eventId }) => eventId.startsWith('maxar/Hurricane-Mel'))).toMatchObject(
+        { name: 'Hurricane Melissa October 2025', imageCount: 2 },
+      );
+    });
+
+    it('are none when the box around all images is the only one', async () => {
+      servePublishers(
+        network,
+        withDocument(MELISSA, (document) => {
+          document.extent = { spatial: { bbox: [[-85, 10, -60, 30]] } };
+        }),
+      );
+      const { events } = await read();
+      expect(
+        events.find(({ eventId }) => eventId.startsWith('maxar/Hurricane-Mel'))?.areas,
+      ).toEqual([]);
+    });
+  });
+
+  it('come from a strip just under 1,000 km too, cut into parts', async () => {
+    // 9 degrees of latitude are 995.6 km, which ten parts of 99.6 km fill.
+    const areas = await areasOf([-77, 10, -76.9, 19]);
+    expect(areas).toHaveLength(10);
+    expect(areas?.map(([, south]) => south).sort((a, b) => a - b)).toEqual([
+      10, 10.9, 11.8, 12.7, 13.6, 14.5, 15.4, 16.3, 17.2, 18.1,
+    ]);
+  });
+
+  it('are at most 2,000, from the first boxes the publisher lists', async () => {
+    // Boxes of about 5 km that don't meet, in rows of 100.
+    const boxes = Array.from({ length: 2005 }, (_, at): Bbox => {
+      const [west, south] = [-80 + (at % 100) / 10, 10 + Math.floor(at / 100) / 10];
+      return [west, south, west + 0.05, south + 0.05];
+    });
+    const areas = await areasOf(...boxes);
+    expect(areas).toHaveLength(2000);
+    // Box 2,001 would start the row at 12 degrees north.
+    expect(Math.max(...(areas ?? []).map(([, south]) => south))).toBe(11.9);
+  });
+
+  it('that lack boxes are noted in the log, with their number', async () => {
+    const ctx = createMockContext();
+    servePublishers(
+      network,
+      withDocument(MELISSA, (document) => {
+        document.extent = {
+          spatial: {
+            bbox: [
+              [-180, -90, 180, 90],
+              [-180, -90, 180, 90],
+              [-77.9, 18, -77.8, 18.1],
+            ],
+          },
+        };
+      }),
+    );
+    await read(undefined, ctx);
+    expect((ctx.log as MockContextLogger).calls).toContainEqual(
+      expect.objectContaining({
+        level: 'warning',
+        data: expect.objectContaining({
+          eventId: 'maxar/Hurricane-Melissa-Oct-2025',
+          leftOut: 1,
+        }),
+      }),
+    );
+  });
 
   it('skip a box that is no box', async () => {
     servePublishers(

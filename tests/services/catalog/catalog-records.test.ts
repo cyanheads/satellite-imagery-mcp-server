@@ -318,6 +318,20 @@ describe('disaster releases', () => {
     expect(recordFrom(recordedItem('vantor')).satellite).toBe('LG01');
   });
 
+  it('name satellite, strip, and tile without what cannot be seen', () => {
+    const planet = { platform: '25a8\u202e', constellation: 'planet\u200bscope\n' };
+    expect(
+      recordFrom(
+        recordedItem('planetSouth', { properties: { ...planet, 'pl:strip_id': '89\u{e0041}7' } }),
+      ),
+    ).toMatchObject({ satellite: 'planetscope 25a8', passId: '897' });
+    const maxar = { catalog_id: '10300101074E6F00\u2060', 'grid:code': 'MXRA-Z30-\u200b1' };
+    expect(recordFrom(recordedItem('maxar', { properties: maxar }))).toMatchObject({
+      passId: '10300101074E6F00',
+      tile: 'MXRA-Z30-1',
+    });
+  });
+
   it.each<RecordedItem>(['vantor', 'maxar', 'planetSouth'])(
     '%s without a picture or a pixel size is left out',
     (name) => {
@@ -374,6 +388,61 @@ describe('uploads', () => {
       'CC-BY-SA-4.0',
       'CC-BY-SA-4.0',
     ]);
+  });
+
+  it('carry the producer, the title, and the license on one line, without what cannot be seen', () => {
+    const properties = {
+      title: 'Msimbazi\nRiver\u202e Delta\u001b\u{e0041}',
+      'oam:producer_name': 'OMDTZ\u2066\r\nTanzania\u{e0042}',
+      license: 'CC-BY\u200b-NC-4.0\n',
+    };
+    const [record] = recordsFrom([recordedItem('drone', { properties })]);
+    expect(record).toMatchObject({
+      title: 'Msimbazi River Delta',
+      producer: 'OMDTZ Tanzania',
+      license: 'CC-BY-NC-4.0',
+    });
+  });
+
+  it('take the license of the collection in the same form, also in place of an invisible one', () => {
+    const item = recordedItem('drone', { properties: { license: '\u200b' } });
+    const [record] = recordsFrom([item], ' CC-BY\u2060-4.0 ');
+    expect(record?.license).toBe('CC-BY-4.0');
+  });
+
+  it('keep a title and a producer of any length whole', () => {
+    const title = 'Karhusaarensolmu '.repeat(500).trim();
+    const properties = { title, 'oam:producer_name': title };
+    expect(recordFrom(recordedItem('drone', { properties }))).toMatchObject({
+      title,
+      producer: title,
+    });
+  });
+
+  it('without a title or a producer that can be seen have none', () => {
+    const properties = { title: '\u200b\u202e', 'oam:producer_name': '\u3164' };
+    const record = recordFrom(recordedItem('drone', { properties }));
+    expect(record).not.toHaveProperty('title');
+    expect(record).not.toHaveProperty('producer');
+  });
+
+  it('list their files by a name and a title in the same form', () => {
+    const file = { href: VISUAL, type: 'image/tiff' };
+    const item = recordedItem('drone', {
+      assets: { visual: file, 'original\u202e\n2': { ...file, title: 'As\u{e0041}\nuploaded' } },
+    });
+    const { assets } = recordFrom(item);
+    expect([...assets.keys()]).toEqual(['visual', 'original 2']);
+    expect(assets.get('original 2')?.title).toBe('As uploaded');
+  });
+
+  it('go by their ID as it can be shown, and are asked for by the one of the catalog', () => {
+    const id = '67556e969da8040001df9950\u202e';
+    expect(recordFrom(recordedItem('drone', { id }))).toMatchObject({
+      id,
+      passId: '67556e969da8040001df9950',
+      tile: '67556e969da8040001df9950',
+    });
   });
 
   it('carry the producer and the title without spaces around them', () => {

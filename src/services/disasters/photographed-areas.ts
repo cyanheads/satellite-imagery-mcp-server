@@ -8,14 +8,25 @@ import { boxAreaKm2, boxSidesKm } from '@/services/geo/grid.js';
 import { LIMITS } from '@/services/reference/reference-tables.js';
 import type { Bbox } from '@/services/types.js';
 
-/** The boxes with overlapping ones joined, largest first. Every side fits the largest area a tool accepts: a longer box is cut, and two are joined only when the box around both still fits. */
-export function photographedAreas(boxes: readonly Bbox[]): Bbox[] {
-  const [reference] = boxes;
-  if (!reference) return [];
-  // Next to the 180° meridian all longitudes run on from the first box, so that boxes on its two sides can be joined.
-  const pieces = boxes.map((box) => unwrapped(box, reference[0])).flatMap(cutToFit);
+/**
+ * The boxes with overlapping ones joined, largest first. Every side fits the largest area a tool accepts: a longer box is cut, and two are joined only when the box around both still fits.
+ * Boxes too long for an image are left out before that, and so are the last ones of an event that would be cut into more than `LIMITS.eventParts`.
+ */
+export function photographedAreas(boxes: readonly Bbox[]): { areas: Bbox[]; leftOut: number } {
+  const footprints = boxes.filter((box) => fits(box, LIMITS.eventBoxKm));
+  const [reference] = footprints;
+  if (!reference) return { areas: [], leftOut: boxes.length };
+  const waiting: Bbox[] = [];
+  let used = 0;
+  for (const box of footprints) {
+    // Next to the 180° meridian all longitudes run on from the first box, so that boxes on its two sides can be joined.
+    const parts = cutToFit(unwrapped(box, reference[0]));
+    if (waiting.length + parts.length > LIMITS.eventParts) break;
+    waiting.push(...parts);
+    used++;
+  }
 
-  const waiting = pieces.sort(largestFirst);
+  waiting.sort(largestFirst);
   const joined: Bbox[] = [];
   for (let next = waiting.shift(); next; next = waiting.shift()) {
     const box = next;
@@ -26,7 +37,10 @@ export function photographedAreas(boxes: readonly Bbox[]): Bbox[] {
     if (partner) waiting.unshift(around(partner, box));
     else joined.push(box);
   }
-  return joined.sort(largestFirst).map((box) => toBox(...box));
+  return {
+    areas: joined.sort(largestFirst).map((box) => toBox(...box)),
+    leftOut: boxes.length - used,
+  };
 }
 
 /** The box in equal parts, along each side that is too long. */
@@ -44,9 +58,9 @@ function cutToFit(box: Bbox): Bbox[] {
   }).flatMap(cutToFit);
 }
 
-function fits(box: Bbox): boolean {
+function fits(box: Bbox, maxKm: number = LIMITS.maxSideKm): boolean {
   const { heightKm, widthKm } = boxSidesKm(box);
-  return Math.max(heightKm, widthKm) <= LIMITS.maxSideKm;
+  return Math.max(heightKm, widthKm) <= maxKm;
 }
 
 function around(a: Bbox, b: Bbox): Bbox {

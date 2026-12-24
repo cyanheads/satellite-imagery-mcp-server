@@ -4,7 +4,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { cleanText, eventName, matchEvents, nearMatches } from '@/services/disasters/event-text.js';
+import { eventName, matchEvents, nearMatches } from '@/services/disasters/event-text.js';
 import { eventOf } from '../../helpers/disasters.js';
 
 const EVENTS = [
@@ -317,22 +317,6 @@ describe('the words that keep events out', () => {
 
   it('are none that tell no event apart', () => {
     expect(near('images of the Paiporta flood in Spain')).toEqual([[['paiporta'], [SPAIN]]]);
-  });
-});
-
-describe('text of a publisher', () => {
-  it('keeps its paragraphs and loses what cannot be seen', () => {
-    expect(
-      cleanText(' Heavy  rains\r\n\r\n\r\n\r\nin\u00a0early\u200b 2026\u0007 \n caused '),
-    ).toBe('Heavy rains\n\nin early 2026\ncaused');
-  });
-
-  it('keeps the joiners that some scripts need', () => {
-    expect(cleanText('می\u200cخواهم')).toBe('می\u200cخواهم');
-  });
-
-  it.each([undefined, '', '  \n\t ', '\u200b'])('is absent when nothing is left of it', (text) => {
-    expect(cleanText(text)).toBeUndefined();
   });
 });
 

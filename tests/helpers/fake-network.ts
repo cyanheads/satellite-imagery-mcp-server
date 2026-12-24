@@ -158,6 +158,36 @@ export function stallAfter(bytes: number, content: string | Uint8Array): Reply {
     );
 }
 
+/** 200, or the status given, with a body of `bytes` bytes that starts with `start` and goes on with spaces, in pieces of 64 KB. `taken` tells how many bytes were read of it. */
+export function longBody(
+  bytes: number,
+  {
+    code = 200,
+    headers = {},
+    start = new Uint8Array(),
+  }: { code?: number; headers?: Record<string, string>; start?: Uint8Array } = {},
+): { reply: Reply; taken: () => number } {
+  const spaces = new Uint8Array(65_536).fill(0x20);
+  let taken = 0;
+  const reply = () => {
+    let sent = 0;
+    const stream = new ReadableStream<Uint8Array>(
+      {
+        pull(controller) {
+          const piece = sent < start.length ? start : spaces.subarray(0, bytes - sent);
+          controller.enqueue(piece.slice());
+          sent += piece.length;
+          taken += piece.length;
+          if (sent >= bytes) controller.close();
+        },
+      },
+      { highWaterMark: 0 },
+    );
+    return new Response(stream, { status: code, headers });
+  };
+  return { reply, taken: () => taken };
+}
+
 /** Another reply, some time later. */
 export function delayed(ms: number, reply: Reply): Reply {
   return async (request) => {

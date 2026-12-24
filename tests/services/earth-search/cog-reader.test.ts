@@ -117,6 +117,14 @@ describe('opening a file', () => {
     });
   });
 
+  it('reads up to 16 resolutions, one after the other', async () => {
+    serve(cogFile({ ...SMALL, levels: 16 }));
+    const { levels } = await open();
+    expect(levels).toHaveLength(16);
+    // 60 pixels halve to one after six steps.
+    expect(levels.map(({ widthPx }) => widthPx).slice(0, 7)).toEqual([60, 30, 15, 8, 4, 2, 1]);
+  });
+
   it('asks again for directories that lie past the first 16 KB', async () => {
     serve(cogFile({ ...SMALL, padding: { directories: 20_000 } }));
     const file = await open();
@@ -147,6 +155,35 @@ describe('a file or an answer that is not right', () => {
     await expect(open()).rejects.toMatchObject(unreadable);
   });
 
+  it('that lists more than 16 images is a source that failed', async () => {
+    serve(cogFile({ ...SMALL, levels: 17 }));
+    await expect(open()).rejects.toMatchObject(unreadable);
+  });
+
+  it('whose last directory names the first as the next is a source that failed', async () => {
+    const file = cogFile({ ...SMALL, levels: 2 });
+    const view = new DataView(file.buffer);
+    // A directory is a count, entries of 12 bytes, and the place of the next directory.
+    const nextOf = (directory: number) => directory + 2 + 12 * view.getUint16(directory, true);
+    const first = view.getUint32(4, true);
+    const second = view.getUint32(nextOf(first), true);
+    expect(view.getUint32(nextOf(second), true)).toBe(0);
+    view.setUint32(nextOf(second), first, true);
+    serve(file);
+    await expect(open()).rejects.toMatchObject(unreadable);
+  });
+
+  it('that names a tile longer than 4 MB is a source that failed, and the tile is not asked for', async () => {
+    const file = cogFile({ ...SMALL, levels: 1, sizePx: 16 });
+    // The entry for the lengths of the tiles: tag 325 of type 4 with one value.
+    const at = Buffer.from(file).indexOf(Buffer.from([0x45, 1, 4, 0, 1, 0, 0, 0]));
+    new DataView(file.buffer).setUint32(at + 8, 4_194_305, true);
+    serve(file);
+    const opened = await open();
+    await expect(tilesOf(opened, 0, [0])).rejects.toMatchObject(unreadable);
+    expect(network.sent).toEqual([]);
+  });
+
   it('that holds values of 32 bits is a source that failed', async () => {
     const file = cogFile({ ...SMALL, levels: 1 });
     // The entry for the bits: tag 258 of type 3 with one value.
@@ -174,6 +211,44 @@ describe('a file or an answer that is not right', () => {
     serve(file);
     const opened = await open();
     await expect(tilesOf(opened, 0, [0])).rejects.toMatchObject(unreadable);
+  });
+
+  it('with a tile that unpacks to more than its pixels take is given up at that size', async () => {
+    const content = { ...SMALL, levels: 1, sizePx: 16 };
+    const file = cogFile(content);
+    const values = Uint16Array.from({ length: 256 }, (_, at) => 100 * (at >> 4) + (at % 16));
+    // 16 by 16 pixels of two bytes take 512 bytes.
+    file.set(
+      deflateSync(new Uint8Array(513)),
+      Buffer.from(file).indexOf(deflateSync(new Uint8Array(values.buffer))),
+    );
+    serve(file);
+    const opened = await open();
+    await expect(tilesOf(opened, 0, [0])).rejects.toMatchObject({
+      ...unreadable,
+      cause: { code: 'ERR_BUFFER_TOO_LARGE' },
+    });
+  });
+
+  it.each<[string, readonly number[], number, string]>([
+    // 2,048 by 2,048 pixels of two bytes take 8 MB.
+    ['tiles whose pixels take over 4 MB', [322, 323], 2048, 'pixels'],
+    ['tiles packed in another way than deflate', [259], 5, 'packed'],
+  ])('with %s is a source that failed, and no tile is asked for', async (_, tags, value, why) => {
+    const file = cogFile({ ...SMALL, levels: 1 });
+    const view = new DataView(file.buffer);
+    const first = view.getUint32(4, true);
+    for (let entry = 0; entry < view.getUint16(first, true); entry++) {
+      const at = first + 2 + 12 * entry;
+      if (tags.includes(view.getUint16(at, true))) view.setUint16(at + 8, value, true);
+    }
+    serve(file);
+    const opened = await open();
+    await expect(tilesOf(opened, 0, [0])).rejects.toMatchObject({
+      ...unreadable,
+      cause: { message: expect.stringContaining(why) },
+    });
+    expect(network.sent).toEqual([]);
   });
 
   it('that ignores the byte range is asked for again, and then a source that failed', async () => {

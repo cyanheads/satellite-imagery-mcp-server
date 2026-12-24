@@ -3,9 +3,10 @@
  * @module services/earth-search/cog-reader
  */
 
+import { inflateSync } from 'node:zlib';
 import type { Context } from '@cyanheads/mcp-ts-core';
 import { McpError, serviceUnavailable } from '@cyanheads/mcp-ts-core/errors';
-import { GeoTIFF, type GeoTIFFImage, getDecoder } from 'geotiff';
+import { BaseDecoder, GeoTIFF, type GeoTIFFImage } from 'geotiff';
 import type { TileGround } from '@/services/earth-search/utm-lattice.js';
 import type { CallBudget } from '@/services/shared/call-budget.js';
 import { getBytes, type ReadKind, upstreamFor } from '@/services/shared/http.js';
@@ -14,8 +15,12 @@ import { getBytes, type ReadKind, upstreamFor } from '@/services/shared/http.js'
 const HEAD_BYTES = 16_384;
 /** Tiles this close together in the file come in one request. */
 const GAP_BYTES = 65_536;
-/** Longest range of one request, unless a single tile is longer. */
+/** Longest range of one request, and most bytes the pixels of one tile take. Those of a Sentinel-2 tile take 3 MB at most. */
 const RANGE_BYTES = 4_194_304;
+/** TIFF's number for deflate, which every Sentinel-2 file of both collections is packed with. */
+const DEFLATE = 8;
+/** Most images in one file: the full one and its overviews. The files of Sentinel-2 have four or five, and 10,980 pixels halve to a single one in 14 steps. */
+const MAX_IMAGES = 16;
 
 /** One resolution of a file: the full image, or an overview of it. */
 export interface CogLevel {
@@ -66,15 +71,13 @@ type ReadRange = (offset: number, length: number) => Promise<Uint8Array>;
 
 /**
  * Opens a file with one request.
- * @throws what `getBytes` throws, and `source_unavailable` when the body is no GeoTIFF in a UTM zone
+ * @throws what `getBytes` throws, and `source_unavailable` when the body is no GeoTIFF in a UTM zone or lists more images than an image has overviews
  */
 export function openCog(url: string, scope: ReadScope): Promise<Cog> {
   return asSource(url, scope, async () => {
     const file = await GeoTIFF.fromSource(new HeadSource(rangeReader(url, 'check', scope)));
-    const count = await file.getImageCount();
-    const images = await Promise.all(Array.from({ length: count }, (_, i) => file.getImage(i)));
+    const images = await imagesOf(file);
     const [full] = images;
-    if (!full) throw new Error('The file holds no image.');
     const [eastM = Number.NaN, northM = Number.NaN] = full.getOrigin();
     const [pixelM = Number.NaN] = full.getResolution();
     const [, half, number] =
@@ -106,6 +109,20 @@ export function openCog(url: string, scope: ReadScope): Promise<Cog> {
   });
 }
 
+/** The images of a file, followed from one directory to the next. The library's own count follows them without a limit. */
+async function imagesOf(file: GeoTIFF): Promise<[GeoTIFFImage, ...GeoTIFFImage[]]> {
+  let last = await file.getImage(0);
+  const images: [GeoTIFFImage, ...GeoTIFFImage[]] = [last];
+  while (last.getFileDirectory().nextIFDByteOffset !== 0) {
+    if (images.length === MAX_IMAGES) {
+      throw new Error(`The file lists more than ${MAX_IMAGES} images.`);
+    }
+    last = await file.getImage(images.length);
+    images.push(last);
+  }
+  return images;
+}
+
 /**
  * Reads tiles of a level and hands each one over as it arrives, in no set order. Tiles the file leaves empty are skipped.
  * @param indices Tiles counted from the upper left corner, row by row.
@@ -121,21 +138,23 @@ export async function readTiles(
   const stridePx = image.getTileWidth();
   const rowsPx = image.getTileHeight();
   const perRow = Math.ceil(widthPx / stridePx);
+  const tileBytes = (stridePx * rowsPx * samples * bitsPerSample) / 8;
   const read = rangeReader(url, scope.kind, scope);
   const { decoder, ranges } = await asSource(url, scope, async () => ({
-    decoder: await decoderOf(image),
+    decoder: await decoderOf(image, tileBytes),
     ranges: rangesOf(await Promise.all(indices.map((index) => locate(image, index)))),
   }));
   await Promise.all(
     ranges.map(async (range) => {
       const from = range[0]?.offset ?? 0;
       const last = range.at(-1) ?? { offset: 0, length: 0 };
-      const body = await read(from, last.offset + last.length - from);
+      const lengthBytes = last.offset + last.length - from;
+      const body = await asSource(url, scope, () => read(from, lengthBytes));
       for (const { index, length, offset } of range) {
         const values = await asSource(url, scope, async () => {
           const packed = body.slice(offset - from, offset - from + length);
           const bytes = await decoder.decode(packed.buffer);
-          if (bytes.byteLength !== (stridePx * rowsPx * samples * bitsPerSample) / 8) {
+          if (bytes.byteLength !== tileBytes) {
             throw new Error('A tile of the file has another size than stated.');
           }
           return bitsPerSample === 8 ? new Uint8Array(bytes) : new Uint16Array(bytes);
@@ -187,9 +206,15 @@ class HeadSource {
   }
 }
 
+/** Reads ranges of a file. The places and lengths of most ranges come from the file itself, so they have a limit. */
 function rangeReader(url: string, kind: ReadKind, { budget, ctx }: ReadScope): ReadRange {
   const upstream = upstreamFor(url);
   return async (offset, length) => {
+    if (length > RANGE_BYTES) {
+      throw new Error(
+        `The file names a part of ${length} bytes, over the ${RANGE_BYTES} of a request.`,
+      );
+    }
     const headers = { Range: `bytes=${offset}-${offset + length - 1}` };
     const body = await getBytes(upstream, { url, kind, headers }, budget, ctx);
     return body ?? new Uint8Array();
@@ -235,7 +260,22 @@ function rangesOf(tiles: readonly FileTile[]): FileTile[][] {
   return ranges;
 }
 
-async function decoderOf(image: GeoTIFFImage) {
+/** Unpacks tiles up to the bytes their pixels take. The library's own decoder has no limit. */
+class TileDecoder extends BaseDecoder {
+  readonly #tileBytes: number;
+
+  constructor(parameters: ConstructorParameters<typeof BaseDecoder>[0], tileBytes: number) {
+    super(parameters);
+    this.#tileBytes = tileBytes;
+  }
+
+  override decodeBlock(packed: ArrayBuffer): ArrayBufferLike {
+    // A copy, because the bytes can share a buffer with others.
+    return new Uint8Array(inflateSync(packed, { maxOutputLength: this.#tileBytes })).buffer;
+  }
+}
+
+async function decoderOf(image: GeoTIFFImage, tileBytes: number): Promise<TileDecoder> {
   const directory = image.getFileDirectory();
   const [compression, predictor, bitsPerSample, planarConfiguration] = await Promise.all([
     directory.loadValue('Compression'),
@@ -243,13 +283,18 @@ async function decoderOf(image: GeoTIFFImage) {
     directory.loadValue('BitsPerSample'),
     directory.loadValue('PlanarConfiguration'),
   ]);
-  return getDecoder(compression ?? 1, {
-    tileWidth: image.getTileWidth(),
-    tileHeight: image.getTileHeight(),
-    predictor: predictor ?? 1,
-    bitsPerSample: bitsPerSample ?? 1,
-    planarConfiguration: planarConfiguration ?? 1,
-  });
+  if (compression !== DEFLATE) throw new Error(`The file is packed in form ${compression}.`);
+  if (tileBytes > RANGE_BYTES) throw new Error(`The pixels of a tile take ${tileBytes} bytes.`);
+  return new TileDecoder(
+    {
+      tileWidth: image.getTileWidth(),
+      tileHeight: image.getTileHeight(),
+      predictor: predictor ?? 1,
+      bitsPerSample: bitsPerSample ?? 1,
+      planarConfiguration: planarConfiguration ?? 1,
+    },
+    tileBytes,
+  );
 }
 
 /** Runs work on the content of a file. What the library throws at a damaged file becomes a failed source; failures of a request and the end of the call pass unchanged. */

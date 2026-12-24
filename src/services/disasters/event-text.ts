@@ -1,10 +1,10 @@
 /**
- * @fileoverview Text rules of the disaster events: cleaning what publishers write, and finding the events that hold every word of a query.
+ * @fileoverview Text rules of the disaster events: naming an event, and finding the events that hold every word of a query.
  * @module services/disasters/event-text
  */
 
 import { dateNames } from '@/services/disasters/event-dates.js';
-import { normalizeText } from '@/services/shared/text.js';
+import { cleanLine, normalizeText } from '@/services/shared/text.js';
 import type { DisasterEvent } from '@/services/types.js';
 
 /** One word in the form both sides of a comparison have: lowercase, without accents and apostrophes. */
@@ -104,24 +104,12 @@ const ALSO_FINDS: ReadonlyMap<string, string> = new Map([
   ['eruption', 'volcano'],
 ]);
 
-/** Publisher text as it was written, paragraphs included, without control characters, invisible characters, and extra spaces. `undefined` when nothing is left. */
-export function cleanText(text: string | undefined): string | undefined {
-  const cleaned = text
-    ?.replace(/\r\n?/g, '\n')
-    .replace(/[^\S\n]+/g, ' ')
-    .replace(/[[\p{Cc}\p{Cf}]--[\n\p{Join_Control}]]/gv, '')
-    .replace(/ ?\n ?/g, '\n')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
-  return cleaned || undefined;
-}
-
 /**
  * Name of an event on one line. The ID stands in, with spaces for hyphens, when the title is empty or only repeats it.
  * @param id The event's ID in the publisher's catalog, such as `Floods-Spain-Oct24`.
  */
 export function eventName(title: string | undefined, id: string): string {
-  const name = cleanText(title)?.replace(/\n+/g, ' ').replace(TITLE_PREFIX, '');
+  const name = cleanLine(title)?.replace(TITLE_PREFIX, '');
   return name && name !== id ? name : id.replace(/[-_]+/g, ' ');
 }
 

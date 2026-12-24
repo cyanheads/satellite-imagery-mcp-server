@@ -1,5 +1,5 @@
 /**
- * @fileoverview The one way to an upstream service: pacing per host, retries inside a time limit, checks of the body, and one set of failures for callers to branch on.
+ * @fileoverview The one way to an upstream service: pacing per host, retries inside a time limit, a limit on the length of a body, checks of its form, and one set of failures for callers to branch on.
  * @module services/shared/http
  */
 
@@ -21,6 +21,7 @@ import {
 } from '@cyanheads/mcp-ts-core/utils';
 import {
   API_URLS,
+  BODY_LIMITS,
   EARTH_SEARCH_FILE_HOSTS,
   LIMITS,
   READ_TIMEOUTS,
@@ -42,7 +43,7 @@ export interface Upstream {
 /** Form a body must have. Any other body is a failed attempt and is asked for again. */
 export type ExpectedBody =
   | { format: 'jpeg' }
-  /** `layers` counts the mask layer that both renderers append. Without it an array of any number of layers passes. */
+  /** `layers` counts the mask layer that both renderers append. Without it the array is a picture, with three bands or one and the mask, one byte a value. */
   | { format: 'npy'; height: number; layers?: number; width: number };
 
 /** One request. */
@@ -80,6 +81,8 @@ const upstreams = new Map<string, Upstream>();
 const CLOCK_MARGIN_MS = 250;
 
 const BYTES_PER_VALUE = { '|u1': 1, '<u2': 2, '<f4': 4 } as const;
+/** First bytes of a NumPy file that hold its type and shape. The renderers fill the header up to this length. */
+const NUMPY_START_BYTES = 128;
 
 /** The upstream that serves a URL, with one queue per host for the whole process. Refuses a host this server does not use, because some URLs come from catalog answers. */
 export function upstreamFor(url: string): Upstream {
@@ -144,7 +147,8 @@ export function getJson<T>(
   ctx: Context,
 ): Promise<T> {
   return exchange(upstream, request, budget, ctx, async (response) => {
-    const parsed = schema.safeParse(parseJson(await response.text(), upstream.name));
+    const body = await readBody(response, BODY_LIMITS.jsonBytes, upstream.name);
+    const parsed = schema.safeParse(parseJson(new TextDecoder().decode(body), upstream.name));
     if (parsed.success) return parsed.data;
     throw internalError(
       `${upstream.name} answered with JSON of an unexpected shape.`,
@@ -160,7 +164,7 @@ export function getJson<T>(
 
 /**
  * Reads a body as bytes. `undefined` stands for 204, which a renderer answers when no image touches the box.
- * @throws what `getJson` throws, and `image_not_found` when a `check` or `read` answers 404
+ * @throws what `getJson` throws, and `image_not_found` when a `check` or `read` answers 404 or an array expected to be a picture is none
  */
 export function getBytes(
   upstream: Upstream,
@@ -168,19 +172,17 @@ export function getBytes(
   budget: CallBudget,
   ctx: Context,
 ): Promise<Uint8Array | undefined> {
-  const asksForRange = Object.keys(request.headers ?? {}).some(
-    (name) => name.toLowerCase() === 'range',
-  );
+  const { expect } = request;
+  const rangeBytes = askedBytes(request);
+  const mostBytes = rangeBytes ?? BODY_LIMITS.pictureBytes;
   return exchange(upstream, request, budget, ctx, async (response) => {
-    if (asksForRange && response.status !== 206) {
+    if (rangeBytes !== undefined && response.status !== 206) {
       await response.body?.cancel();
       throw serviceUnavailable(`${upstream.name} ignored the requested byte range.`);
     }
     if (response.status === 204) return;
-    const body = new Uint8Array(await response.arrayBuffer());
-    if (!hasForm(body, request.expect)) {
-      throw serviceUnavailable(`${upstream.name} answered with a body that is not what was asked.`);
-    }
+    const body = await readBody(response, mostBytes, upstream.name, expect);
+    if (!hasForm(body, expect)) throw wrongForm(upstream.name);
     return body;
   });
 }
@@ -193,6 +195,12 @@ export function failureReason(error: unknown): string | undefined {
 
 /** Reads the header of a NumPy file. `undefined` when it is not a whole three-dimensional array, in C order, of a type the renderers use. */
 export function readNumpyHeader(body: Uint8Array): NumpyHeader | undefined {
+  const header = startOfNumpy(body);
+  return header && body.length === numpyBytes(header) ? header : undefined;
+}
+
+/** The header of a NumPy file from the start of it, whatever follows. */
+function startOfNumpy(body: Uint8Array): NumpyHeader | undefined {
   const magic = [0x93, 0x4e, 0x55, 0x4d, 0x50, 0x59, 1, 0];
   if (magic.some((byte, index) => body[index] !== byte)) return;
   const dataOffset = 10 + (body[8] ?? 0) + (body[9] ?? 0) * 256;
@@ -204,10 +212,12 @@ export function readNumpyHeader(body: Uint8Array): NumpyHeader | undefined {
   if (!found) return;
   const type = found[1] as NumpyHeader['type'];
   const [layers, height, width] = found.slice(2).map(Number) as [number, number, number];
-  const valueBytes = layers * height * width * BYTES_PER_VALUE[type];
-  return body.length === dataOffset + valueBytes
-    ? { type, layers, height, width, dataOffset }
-    : undefined;
+  return { type, layers, height, width, dataOffset };
+}
+
+/** Length of the whole file. */
+function numpyBytes({ dataOffset, height, layers, type, width }: NumpyHeader): number {
+  return dataOffset + layers * height * width * BYTES_PER_VALUE[type];
 }
 
 /** Sends a request through the host's queue until one attempt, from the fetch to the end of `read`, succeeds or the time is used up. */
@@ -231,6 +241,8 @@ async function exchange<T>(
     },
     ...(sendsJson && { body: JSON.stringify(body) }),
     expectedStatuses: [404],
+    // The hosts are fixed, and a redirect can lead to any other.
+    redirect: 'manual' as const,
   };
 
   stopWhenOver(budget);
@@ -249,13 +261,98 @@ async function exchange<T>(
         deadlineMs: Math.min(ladderMs, budget.remainingMs() + CLOCK_MARGIN_MS),
         signal: budget.signal,
         // The default predicate also retries errors that are not an McpError. Here those are mistakes in this code.
-        isTransient: (error) => error instanceof McpError && defaultIsTransient(error),
+        isTransient: (error) =>
+          error instanceof McpError && (defaultIsTransient(error) || isRedirect(error)),
       },
     );
   } catch (error) {
     stopWhenOver(budget);
     throw toFailure(error, upstream, kind);
   }
+}
+
+/**
+ * Reads a body in the pieces it arrives in, and stops as soon as it is longer than the limit. Bytes count as unpacked.
+ * @param mostBytes Limit for any body but an array, which gives its own length in its first bytes.
+ * @returns a copy with a buffer of its own, so that a typed array can view the values in place
+ */
+async function readBody(
+  response: Response,
+  mostBytes: number,
+  host: string,
+  expect?: ExpectedBody,
+): Promise<Uint8Array<ArrayBuffer>> {
+  let most = expect?.format === 'npy' ? undefined : mostBytes;
+  // For a packed body the header states the packed length.
+  const isPacked = response.headers.has('content-encoding');
+  const statedBytes = isPacked ? 0 : Number(response.headers.get('content-length')) || 0;
+  const pieces: Uint8Array[] = [];
+  let length = 0;
+  const isTooLong = () => most !== undefined && Math.max(length, statedBytes) > most;
+  if (isTooLong()) {
+    await response.body?.cancel();
+    throw tooLong(host);
+  }
+  for await (const piece of response.body ?? []) {
+    pieces.push(piece);
+    length += piece.length;
+    if (expect?.format === 'npy' && length >= NUMPY_START_BYTES) {
+      most ??= arrayBytes(joined(pieces, length), expect, host);
+    }
+    if (isTooLong()) throw tooLong(host);
+  }
+  return joined(pieces, length);
+}
+
+/**
+ * Length of an array, from its own header.
+ * @throws a failed attempt when it is no array of the shape asked for, and `image_not_found` when it holds more than a picture does
+ */
+function arrayBytes(
+  start: Uint8Array,
+  expect: ExpectedBody & { format: 'npy' },
+  host: string,
+): number {
+  const header = startOfNumpy(start);
+  if (!header || !hasShape(header, expect)) throw wrongForm(host);
+  const bytes = numpyBytes(header);
+  const { dataOffset, height, width } = header;
+  const pictureBytes = dataOffset + BODY_LIMITS.pictureLayers * height * width;
+  if (expect.layers === undefined && bytes > pictureBytes) {
+    throw notFound('The file of this image holds measured values, not a picture.', {
+      reason: 'image_not_found',
+    });
+  }
+  return bytes;
+}
+
+function joined(pieces: readonly Uint8Array[], length: number): Uint8Array<ArrayBuffer> {
+  const whole = new Uint8Array(length);
+  let at = 0;
+  for (const piece of pieces) {
+    whole.set(piece, at);
+    at += piece.length;
+  }
+  return whole;
+}
+
+/** Bytes asked for with a `Range` header of the form `bytes=0-99`. `undefined` without one. */
+function askedBytes({ headers }: UpstreamRequest): number | undefined {
+  const range = new Headers(headers).get('range');
+  if (range === null) return;
+  const [, first = 0, last = -1] = /^bytes=(\d+)-(\d+)$/.exec(range) ?? [];
+  return Number(last) - Number(first) + 1;
+}
+
+/** A failed attempt that is not worth another: the same request brings the same length. */
+function tooLong(host: string): McpError {
+  return serviceUnavailable(`${host} answered with a body longer than its limit.`, {
+    retryable: false,
+  });
+}
+
+function wrongForm(host: string): McpError {
+  return serviceUnavailable(`${host} answered with a body that is not what was asked.`);
 }
 
 /** Throws the budget's abort reason when the caller cancelled or the time is up. Reading the time left fires a clock that is due. */
@@ -289,13 +386,14 @@ function toFailure(error: unknown, upstream: Upstream, kind: ReadKind): unknown 
       options,
     );
   }
-  if (isSourceDown(error)) {
+  if (isSourceDown(error) || isRedirect(last)) {
     return serviceUnavailable(
       `The image source failed: ${describe(last, host, status)}.`,
       { reason: 'source_unavailable', ...facts },
       options,
     );
   }
+  if (failureReason(error) === 'image_not_found') return error;
   if (status === 404 && (kind === 'check' || kind === 'read')) {
     return notFound(
       `${host} does not have the image asked for.`,
@@ -311,6 +409,12 @@ function toFailure(error: unknown, upstream: Upstream, kind: ReadKind): unknown 
   );
 }
 
+/** True for an answer that points to another address. The service moved something, so it counts as down until it answers by itself. */
+function isRedirect({ data }: McpError): boolean {
+  const status = data?.status;
+  return typeof status === 'number' && status >= 300 && status < 400;
+}
+
 /** True for a server error, a rate limit, a timeout, a network failure, or a body in the wrong form. */
 function isSourceDown({ code }: McpError): boolean {
   return (
@@ -322,7 +426,7 @@ function isSourceDown({ code }: McpError): boolean {
 
 function describe(error: McpError, host: string, status: number | undefined): string {
   if (failureReason(error) === 'pacer_shed') return 'too many lookups are waiting';
-  if (status !== undefined && status >= 400) return `${host} answered HTTP ${status}`;
+  if (status !== undefined && status >= 300) return `${host} answered HTTP ${status}`;
   if (error.code === JsonRpcErrorCode.Timeout) return `${host} did not answer in time`;
   return `${host} gave no usable answer`;
 }
@@ -356,12 +460,15 @@ function hasForm(body: Uint8Array, expect: ExpectedBody | undefined): boolean {
       return body[0] === 0xff && body[1] === 0xd8 && body.at(-2) === 0xff && body.at(-1) === 0xd9;
     case 'npy': {
       const header = readNumpyHeader(body);
-      return (
-        header !== undefined &&
-        (expect.layers === undefined || header.layers === expect.layers) &&
-        header.height === expect.height &&
-        header.width === expect.width
-      );
+      return header !== undefined && hasShape(header, expect);
     }
   }
+}
+
+function hasShape(header: NumpyHeader, expect: ExpectedBody & { format: 'npy' }): boolean {
+  return (
+    (expect.layers === undefined || header.layers === expect.layers) &&
+    header.height === expect.height &&
+    header.width === expect.width
+  );
 }

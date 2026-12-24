@@ -7,6 +7,7 @@ import { boxOf, outlineOf } from '@/services/geo/footprint.js';
 import { boxSidesKm } from '@/services/geo/grid.js';
 import { LAYER_ASSETS, SENTINEL_2_OFFSET, SOURCES } from '@/services/reference/reference-tables.js';
 import type { StacAsset, StacItem } from '@/services/shared/stac-client.js';
+import { cleanLine } from '@/services/shared/text.js';
 import { dayFromStamp, isoFromStamp } from '@/services/shared/time.js';
 import type { Bbox, CatalogAsset, CatalogRecord, SceneSource } from '@/services/types.js';
 
@@ -328,32 +329,36 @@ function releaseRecord(
   const visual = assets?.visual;
   const nativeM =
     source === 'openaerialmap' ? groundPixelM(properties.gsd, common.bbox, visual) : properties.gsd;
-  if (!nativeM || !visual?.href) return;
-  const satellite = [source === 'planet' && properties.constellation, properties.platform]
-    .filter(Boolean)
-    .join(' ');
+  const shownId = cleanLine(id);
+  if (!nativeM || !visual?.href || !shownId) return;
+  const satellite = cleanLine(
+    [source === 'planet' && properties.constellation, properties.platform]
+      .filter(Boolean)
+      .join(' '),
+  );
   const passId = {
     vantor: properties.catalog_id,
     maxar: properties.catalog_id,
     planet: properties['pl:strip_id'],
     openaerialmap: undefined,
   }[source];
-  const title = properties.title?.trim();
-  const license = properties.license?.trim() || collectionLicense;
-  const producer = properties['oam:producer_name']?.trim();
+  const title = cleanLine(properties.title);
+  const license = cleanLine(properties.license) ?? cleanLine(collectionLicense);
+  const producer = cleanLine(properties['oam:producer_name']);
   return {
     ...common,
     ...cloudOf(properties['tile:clouds_percent'] ?? properties['eo:cloud_cover']),
     ...(satellite && { satellite }),
-    passId: passId ?? id,
-    tile: properties['grid:code'] ?? id,
+    passId: cleanLine(passId) ?? shownId,
+    tile: cleanLine(properties['grid:code']) ?? shownId,
     nativeM,
     ...(title && { title }),
     ...(license && { license }),
     ...(producer && { producer }),
     assets: new Map(
-      Object.entries(assets ?? {}).flatMap(([name, asset]) => {
-        if (!asset?.href || !asset.type?.startsWith('image/tiff')) return [];
+      Object.entries(assets ?? {}).flatMap(([written, asset]) => {
+        const name = cleanLine(written);
+        if (!name || !asset?.href || !asset.type?.startsWith('image/tiff')) return [];
         const mPerPx =
           utmPixelM(asset, properties['proj:code']) ??
           (source === 'openaerialmap' && asset === visual ? nativeM : undefined);
@@ -390,7 +395,8 @@ function landsatFiles(
 }
 
 function fileOf(asset: StacAsset, url: string): CatalogAsset {
-  const { 'file:size': sizeBytes, 'proj:shape': shape, title } = asset;
+  const { 'file:size': sizeBytes, 'proj:shape': shape } = asset;
+  const title = cleanLine(asset.title);
   return {
     url,
     ...(title && { title }),
