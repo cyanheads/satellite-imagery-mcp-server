@@ -13,6 +13,7 @@ import {
 } from '@/mcp-server/tools/compare-dates/pick-pair.js';
 import {
   type BothSides,
+  eventText,
   namedDays,
   SIDES,
   type Side,
@@ -29,6 +30,7 @@ import {
   type Fragments,
   isCloudJudged,
   listed,
+  missingReleasesNotice,
   outOfRangeNotice,
   radarAdvice,
   SCATTERED_GAPS,
@@ -36,12 +38,12 @@ import {
   unknownCloudNotice,
 } from '@/mcp-server/tools/shared/picture-notices.js';
 import type { Grid } from '@/services/geo/grid.js';
-import { LIMITS, SOURCES, THRESHOLDS } from '@/services/reference/reference-tables.js';
+import { isPublisher, LIMITS, SOURCES, THRESHOLDS } from '@/services/reference/reference-tables.js';
 import type { Outcome } from '@/services/selection/beside.js';
 import { reachDays } from '@/services/selection/search-scope.js';
 import { failureReason } from '@/services/shared/http.js';
 import { addDays, today as todayUtc } from '@/services/shared/time.js';
-import type { ChangeKind, Pass, SourceChoice } from '@/services/types.js';
+import type { ChangeKind, MissingRelease, Pass, SourceChoice } from '@/services/types.js';
 
 /** What the caller asked for, as far as the notice repeats it. */
 export interface PairAsked {
@@ -61,12 +63,18 @@ const SEASONAL_DAYS = 60;
 const MOST_COMPARED_PERCENT = 70;
 
 /** Says what the search and the choice of the passes left out. */
-export function pickNotices(pair: PickedPair, asked: PairAsked): Fragments {
+export function pickNotices(
+  pair: PickedPair,
+  asked: PairAsked,
+  missingReleases: readonly MissingRelease[] = [],
+): Fragments {
   const { after, before, completeBackTo, releasesPassedOver, searched } = pair;
   const passes = [before.pass, after.pass].filter((pass) => pass !== undefined);
   const [first, second] = passes.map(({ source }) => source);
+  const isSideMissing = before.status === 'none' || after.status === 'none';
   return [
     ...SIDES.flatMap((name) => sideNotices(name, pair, asked)),
+    isSideMissing ? missingReleasesNotice(missingReleases) : undefined,
     searched.length > 1 && passes.some(({ source }) => source === 'landsat')
       ? 'Sentinel-2 does not have a pass on both sides here, so Landsat at 30 m was used.'
       : undefined,
@@ -98,6 +106,7 @@ export function changeNotices(
   { compared_percent: compared, excluded, kind, reason, status }: ChangeOutput,
   pair: PickedPair,
   read: BothSides<Pass>,
+  { event, sides }: Pick<PairAsked, 'event' | 'sides'>,
 ): Fragments {
   const { after, before } = pair;
   if (compared === undefined || !before.pass || !after.pass) return [];
@@ -109,7 +118,7 @@ export function changeNotices(
   if (reason === 'steep_terrain') {
     const steep = excluded.find((one) => one.reason === 'steep_terrain')?.percent;
     return [
-      `Slopes over ${THRESHOLDS.maxSlopePercent}% fill ${steep}% of the area, and there radar cannot tell new water from terrain. Compare the two radar pictures, and call again with source sentinel-2, change none, and view left out for the first clear pass after the event.`,
+      `Slopes over ${THRESHOLDS.radarMaxSlopeDegrees} degrees fill ${steep}% of the area, and there radar cannot tell new water from terrain. Compare the two radar pictures, and call again with source sentinel-2, change none, and view left out for the first clear pass after the event.`,
     ];
   }
   if (status === 'not_measured') {
@@ -121,11 +130,15 @@ export function changeNotices(
       `Only ${compared}% of the area could be judged on both dates, so no change was measured. Left out: ${leftOut}.${advice}`,
     ];
   }
-  const daysApart = daysBetween(utcDay(before.pass.takenAt), utcDay(after.pass.takenAt));
+  const daysApart = calendarDaysApart(utcDay(before.pass.takenAt), utcDay(after.pass.takenAt));
   const isSeasonal = kind === 'burned_area' || kind === 'vegetation';
   return [
+    // A caller who named the later side chose how late it is.
+    kind === 'burned_area' && event && sides.after.by === 'event'
+      ? laterBurnNotice(event, after.pass)
+      : undefined,
     isSeasonal && daysApart > SEASONAL_DAYS
-      ? `The passes are ${daysApart} days apart, so seasonal change is part of the result.`
+      ? `The passes are ${daysApart} days apart in the calendar year, so seasonal change is part of the result.`
       : undefined,
     compared < MOST_COMPARED_PERCENT
       ? `The method could judge ${compared}% of the area; changed_km2 covers that part alone. Left out: ${leftOut}.`
@@ -138,6 +151,24 @@ export function changeNotices(
         : undefined,
     ]),
   ];
+}
+
+/** Shortest distance between two UTC days (YYYY-MM-DD) in the calendar year, wrapping across New Year. */
+function calendarDaysApart(first: string, second: string): number {
+  const [anchor, moved] = first.endsWith('-02-29') ? [first, second] : [second, first];
+  if (anchor.slice(5) === moved.slice(5)) return 0;
+  const year = Number(anchor.slice(0, 4));
+  const monthDay = moved.slice(5);
+  return Math.min(
+    ...[-1, 0, 1].map((offset) => Math.abs(daysBetween(anchor, `${year + offset}-${monthDay}`))),
+  );
+}
+
+/** Says that a fire can have burned on after the later pass, whose figure then is a part of the whole. A large fire can burn for months, so no pass is late enough to leave this out. */
+function laterBurnNotice({ to }: DateSpan, { takenAt }: Pass): string {
+  const day = utcDay(takenAt);
+  const days = daysBetween(to, day);
+  return `The pass after is from ${day}, ${days} ${days === 1 ? 'day' : 'days'} after event_date, and ground that burned later is not in changed_km2. If the fire went on, call again with after set to a day once it was out.`;
 }
 
 /** Says how much of a pass its source could not classify. The change takes that ground as clear. */
@@ -269,6 +300,11 @@ function missingNotices(
   const [first = 'sentinel-2'] = searched;
   const window = sideWindow(name, sides, event, reachDays(first, searchDays));
   if (!window) {
+    if (name === 'after' && event?.kind === 'month' && event.from < todayUtc()) {
+      return [
+        `The month ${eventText(event)} has not ended yet, so no day after it has passed. Give the event day as YYYY-MM-DD in event_date to look for passes after that day.`,
+      ];
+    }
     return [
       `No day ${name} ${event ? 'the event' : 'the other side'} has passed yet, so no pass exists. Call again in a few days.`,
     ];
@@ -280,6 +316,14 @@ function missingNotices(
 
   if (SOURCES[first].kind === 'occasional') {
     const names = listed(searched, 'conjunction');
+    if (searched.some(isPublisher)) {
+      return [
+        `The searched OpenAerialMap catalog holds no ${listed(searched, 'disjunction')} image ${isBesideEvent ? `${name} the event here` : `here ${daysSearched}`}.`,
+        outOfRange,
+        `Set source to ${choice === 'auto' ? 'another value' : 'auto'}, or call imagery_find_scenes with sources set to ${names} for the dates in the searched copy.`,
+        unread,
+      ];
+    }
     const [has, it] = searched.length > 1 ? ['have', 'they have'] : ['has', 'it has'];
     return [
       `${names} ${has} no image ${isBesideEvent ? `${name} the event here` : `here ${daysSearched}`}.`,
@@ -314,7 +358,7 @@ function looksAround(side: Side): boolean {
 }
 
 function unreadNotice(name: SideName, notChecked: number): string {
-  return `${notChecked} more passes for ${name} were not read; shorten search_days or name a day as ${name} to reach them.`;
+  return `${notChecked} more passes for ${name} were not read. Name another day as ${name} to reach them, or call imagery_find_scenes with max_area_cloud to list the clear ones.`;
 }
 
 /** Says that sharper images exist and why they are not shown, or that nobody could tell. */

@@ -36,6 +36,14 @@ export const SOURCE_CHOICES = ['auto', ...SCENE_SOURCES, 'disaster_release'] as 
 /** Publishers of disaster releases. `disaster_release` stands for these sources together. */
 export const PUBLISHERS = ['vantor', 'maxar', 'planet'] as const;
 
+/** True when a source is one of the disaster release publishers. */
+export function isPublisher(source: SceneSource): source is (typeof PUBLISHERS)[number] {
+  return (PUBLISHERS as readonly string[]).includes(source);
+}
+
+/** How much of a disaster event's imagery is searchable in the OpenAerialMap copy. */
+export const IMAGES_SEARCHABLE = ['all', 'some', 'none', 'unknown'] as const;
+
 /** Band combinations a picture can show. */
 export const VIEWS = ['natural', 'infrared', 'shortwave', 'radar'] as const;
 
@@ -186,8 +194,10 @@ export interface SourceFacts {
   readonly kind: 'regular' | 'occasional';
   /** Finest and coarsest ground size of one pixel in meters. */
   readonly pixelM: readonly [finest: number, coarsest: number];
-  /** Last month with images, as YYYY-MM. Absent while images are still added. */
+  /** Last month with images in the searched catalog, as YYYY-MM. Absent while images are still added. */
   readonly until?: string;
+  /** Copy that `until` applies to, when the publisher's own catalog runs past it. */
+  readonly untilScope?: string;
   readonly views: readonly View[];
 }
 
@@ -260,6 +270,7 @@ export const SOURCES: Readonly<Record<SceneSource, SourceFacts>> = {
     views: ['natural'],
     from: '2010-06',
     until: '2025-11',
+    untilScope: 'the searched OpenAerialMap copy',
     coverage: 'Places hit by disasters the publisher chose',
     cloud: "The provider's figure for the tiles in the area",
   },
@@ -459,8 +470,12 @@ export const THRESHOLDS = {
   radarSmoothingM: 50,
   /** Groups of newly dark pixels of this size or smaller are dropped. Diagonal neighbors count. */
   radarGroupPixels: 8,
-  /** Slopes above this are left out of the radar method, and open water on them needs more to count, in percent. */
-  maxSlopePercent: 5,
+  /** Slopes above this are left out of the radar method, in degrees. The script that UN-SPIDER publishes with its practice compares degrees, where the text of the practice says percent. */
+  radarMaxSlopeDegrees: 5,
+  /** Distance in meters to each side that the radar method takes a slope over. It is the pixel of the elevation model of that script. */
+  radarSlopeReachM: 90,
+  /** Open water on slopes above this needs more to count, in percent. */
+  waterMaxSlopePercent: 5,
   /** The sun reaches ground when the cosine of the angle between the sun and the line upright on the ground is above this. Below it, shade cannot be told from water. */
   litCosine: 0.3,
   /** Ground that holds water this many months a year or more is permanent water. */
@@ -515,7 +530,7 @@ const OPEN_WATER_INPUTS: MethodFacts['inputs'] = {
 };
 
 /** Which pixels are open water, for both tools that measure it. */
-const OPEN_WATER_RULE = `MNDWI above ${THRESHOLDS.waterIndex}, on ground with green reflectance under ${THRESHOLDS.waterMaxGreen} or classed as water by the source. Slopes over ${THRESHOLDS.maxSlopePercent}% count only where the JRC surface water record ever saw water, or where the source classes them as water and the sun reaches them. Also ground classed as water with SWIR 1 reflectance under ${THRESHOLDS.waterClassMaxShortwave} that is water in ${THRESHOLDS.usualWaterPercent}% or more of the record's observations, or open sea. Snow and ice never count.`;
+const OPEN_WATER_RULE = `MNDWI above ${THRESHOLDS.waterIndex}, on ground with green reflectance under ${THRESHOLDS.waterMaxGreen} or classed as water by the source. Slopes over ${THRESHOLDS.waterMaxSlopePercent}% count only where the JRC surface water record ever saw water, or where the source classes them as water and the sun reaches them. Also ground classed as water with SWIR 1 reflectance under ${THRESHOLDS.waterClassMaxShortwave} that is water in ${THRESHOLDS.usualWaterPercent}% or more of the record's observations, or open sea. Snow and ice never count.`;
 
 const OPEN_WATER_CAVEAT =
   'Misses muddy or shallow water, water under trees, and new water on shaded slopes. Dark lava and deep shadow on flat ground, as between tall buildings, can count as water. In a salt lake it can miss bright shallow water and count wet salt crust, and landsat can class a bright shore as cloud, shadow, or snow, which leaves it out. Look at a picture of the same pass there.';
@@ -561,7 +576,8 @@ export const CHANGE_METHODS: Readonly<Record<ChangeKind, MethodFacts>> = {
     formula: 'dNBR = NBR before - NBR after, with NBR = (NIR - SWIR 2) / (NIR + SWIR 2)',
     threshold: `dNBR above ${THRESHOLDS.burnBreaks[1]}, in the severity classes of the USGS table as published by UN-SPIDER, outside ground that was water on the earlier date and outside snow and ice on either date`,
     counted: 'Square kilometers of every class above the threshold',
-    caveat: 'Harvest and drying also lower the ratio.',
+    caveat:
+      'Harvest and drying also lower the ratio. Low burn severity is listed and not counted, and a fire size published as the ground inside an outer line also holds unburned patches, so it can be larger.',
     inputs: {
       'sentinel-2': {
         bands: 'NIR B8A, SWIR 2 B12',
@@ -596,11 +612,11 @@ export const CHANGE_METHODS: Readonly<Record<ChangeKind, MethodFacts>> = {
     description:
       'Ground newly dark to radar between the two dates, which works through cloud. UN-SPIDER recommended practice for Sentinel-1.',
     formula: `VH in decibels after / VH in decibels before, each averaged within ${THRESHOLDS.radarSmoothingM} m`,
-    threshold: `Ratio above ${THRESHOLDS.radarRatio}, in groups of more than ${THRESHOLDS.radarGroupPixels} pixels, outside ground that holds water ${THRESHOLDS.permanentWaterMonths} months a year or more and outside slopes above ${THRESHOLDS.maxSlopePercent}%`,
+    threshold: `Ratio above ${THRESHOLDS.radarRatio}, in groups of more than ${THRESHOLDS.radarGroupPixels} pixels, outside ground that holds water ${THRESHOLDS.permanentWaterMonths} months a year or more and outside slopes above ${THRESHOLDS.radarMaxSlopeDegrees} degrees, taken over ${2 * THRESHOLDS.radarSlopeReachM} m`,
     undated: 'JRC Global Surface Water for permanent water, Copernicus DEM GLO-30 for slopes',
     counted: 'Square kilometers newly dark to radar',
     caveat:
-      'Blind among buildings and dense trees; wind on open water and flooded rice fields look alike.',
+      'Blind among buildings and under dense trees: a flood there goes unseen, though the ground counts as judged. Fields flooded for rice and open water where the wind dropped turn dark as well.',
     inputs: { 'sentinel-1': { bands: 'vh', layers: ['vh'], pixelM: 10 } },
   },
 };
@@ -916,6 +932,8 @@ export const LIMITS = {
   maxSeasonChars: 200,
   /** Characters of a scene ID. The longest ones listed have 62. */
   maxSceneIdChars: 200,
+  /** Characters of an asset name in `assets`. Real keys are at most ~32. */
+  maxAssetChars: 100,
   /** Characters of a cursor. One that names the longest scene ID has about 250. */
   maxCursorChars: 1000,
   /** Entries that a cursor can have passed. No list has as many. */
@@ -961,6 +979,8 @@ export const LIMITS = {
   maxScenesPerPage: 50,
   defaultScenesPerPage: 10,
   maxSceneIds: 50,
+  /** Asset names accepted in one `assets` filter on `imagery_find_scenes`. */
+  maxAssets: 50,
   /** A box of a disaster event with a longer side is a placeholder and no image footprint: the largest image of the three publishers covers 250 km. */
   eventBoxKm: 1000,
   /** Parts that the boxes of one event are cut into to fit `maxSideKm`. The event with the most images has 238 boxes. */
@@ -980,6 +1000,8 @@ export const LIMITS = {
   callMs: 50_000,
   imagePickMs: 30_000,
   comparePickMs: 25_000,
+  /** Most time a completed picture or list waits for a side lookup (`sharper` or `latest_by_source`) to finish. */
+  besideWaitMs: 1000,
 
   /** Calls that work on rasters at once, for the whole process. */
   rasterCalls: 3,

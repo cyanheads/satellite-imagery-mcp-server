@@ -9,7 +9,8 @@ import { runDetached } from '@cyanheads/mcp-ts-core/utils';
 import { eventSpan } from '@/services/disasters/event-dates.js';
 import { eventName } from '@/services/disasters/event-text.js';
 import { photographedAreas } from '@/services/disasters/photographed-areas.js';
-import { ringOfBox, touchesArea } from '@/services/geo/footprint.js';
+import { roundBox } from '@/services/geo/box.js';
+import { boxPolygon, ringOfBox, touchesArea } from '@/services/geo/footprint.js';
 import {
   API_URLS,
   isNonCommercial,
@@ -20,7 +21,11 @@ import {
   sceneCredit,
 } from '@/services/reference/reference-tables.js';
 import { SharedCache } from '@/services/shared/cache.js';
-import { type CallBudget, startCallBudget } from '@/services/shared/call-budget.js';
+import {
+  type CallBudget,
+  startCallBudget,
+  throwIfCancelled,
+} from '@/services/shared/call-budget.js';
 import { failureReason, getJson, upstreamFor } from '@/services/shared/http.js';
 import { nextToken } from '@/services/shared/stac-client.js';
 import { cleanLine, cleanText, compareText } from '@/services/shared/text.js';
@@ -29,6 +34,8 @@ import type {
   Bbox,
   DisasterEvent,
   DisasterIndex,
+  ImagesSearchable,
+  MissingRelease,
   Publisher,
   ResolvedArea,
 } from '@/services/types.js';
@@ -40,6 +47,12 @@ const RETRY_MS = 10 * MINUTE_MS;
 const PUBLISHER_MS = 25_000;
 /** Scenes that one search of the HOT catalog returns. */
 const SCENES_PER_PAGE = 1000;
+/** Max concurrent Maxar availability probes against HOT, leaving slots on HOT's 6-slot pacer for live image searches. */
+const MAXAR_CHECKS_AT_ONCE = 3;
+/** Cached Maxar event-level availability entries. */
+const MAX_MAXAR_EVENT_CACHE = 500;
+/** Cached Maxar area-level availability entries. */
+const MAX_MAXAR_AREA_CACHE = 1000;
 
 /** Events of one publisher. */
 type Events = readonly DisasterEvent[];
@@ -52,6 +65,7 @@ interface EventFacts {
   document: EventDocument;
   eventDate?: string | undefined;
   imageCount: number;
+  imagesSearchable?: ImagesSearchable | undefined;
   publisher: Publisher;
   url: string;
 }
@@ -100,7 +114,7 @@ const SceneSchema = z.object({
   }),
 });
 
-type PlanetScene = z.infer<typeof SceneSchema>;
+type HotScene = z.infer<typeof SceneSchema>;
 
 const ScenePageSchema = z.object({
   /** A scene without an ID or a file belongs to no event, and does not fail the others. */
@@ -111,8 +125,8 @@ const ScenePageSchema = z.object({
     .catch(undefined),
 });
 
-/** Fields of `SceneSchema`. A minus sign leaves out what comes unasked. */
-const SCENE_FIELDS = [
+/** Fields of `SceneSchema` for Vantor availability reads. A minus sign leaves out what comes unasked. */
+const VANTOR_SCENE_FIELDS = [
   'id',
   'bbox',
   '-geometry',
@@ -121,7 +135,18 @@ const SCENE_FIELDS = [
   'properties.datetime',
   'properties.start_datetime',
   'properties.end_datetime',
-  'properties.pl:strip_id',
+];
+
+/** Fields of `SceneSchema` for Planet. */
+const PLANET_SCENE_FIELDS = [...VANTOR_SCENE_FIELDS, 'properties.pl:strip_id'];
+
+/** Fields of `SceneSchema` for Maxar lazy CQL2 probes. */
+const MAXAR_PROBE_FIELDS = [
+  'id',
+  'bbox',
+  'assets.visual.href',
+  'properties.datetime',
+  'properties.end_datetime',
 ];
 
 const READERS: Readonly<
@@ -137,18 +162,147 @@ export class PublisherDisasterIndex implements DisasterIndex {
   readonly #copies = new Map<Publisher, { dueAt: number; events: Events }>();
   /** Joins calls that wait for the same first copy. It holds nothing itself, because a copy outlives its due time. */
   readonly #firstReads = new SharedCache<Events>({ maxAgeMs: 0, maxEntries: PUBLISHERS.length });
+  /** Vantor scenes in HOT, kept for 24 hours with background refresh; failures are never cached. */
+  #vantorHotCopy: { dueAt: number; scenes: readonly HotScene[] } | undefined;
+  /** Joins concurrent first reads of Vantor's HOT scenes; holds nothing after settling so failures are never cached. */
+  readonly #vantorFirstRead = new SharedCache<readonly HotScene[]>({ maxAgeMs: 0, maxEntries: 1 });
+  /** Verified Maxar event-level availability in HOT, cached for 24 hours; failures are never cached. */
+  readonly #maxarEventStatus = new SharedCache<'all' | 'some' | 'none'>({
+    maxAgeMs: KEPT_MS,
+    maxEntries: MAX_MAXAR_EVENT_CACHE,
+  });
+  /** Verified presence of a Maxar event over one listed area box in HOT, cached for 24 hours; failures are never cached. */
+  readonly #maxarAreaPresent = new SharedCache<boolean>({
+    maxAgeMs: KEPT_MS,
+    maxEntries: MAX_MAXAR_AREA_CACHE,
+  });
 
   /**
-   * Every event known, latest image first.
+   * Every event known, latest image first. Reads Vantor's 1-page HOT collection in parallel with the publisher catalogs.
    * @throws `source_unavailable` when every publisher is missing
    */
   async events(
     budget: CallBudget,
     ctx: Context,
   ): Promise<{ events: Events; missing: readonly Publisher[] }> {
+    const [result, vantorHot] = await Promise.all([
+      this.#readPublishers(PUBLISHERS, budget, ctx),
+      this.#tryVantorHot(budget, ctx),
+    ]);
+    const events = result.events.map(
+      (event): DisasterEvent =>
+        event.publisher === 'vantor'
+          ? { ...event, imagesSearchable: vantorHot ? vantorStatus(event, vantorHot) : 'unknown' }
+          : event,
+    );
+    return { events, missing: result.missing };
+  }
+
+  /**
+   * Events of the named publishers alone, without reading catalogs of publishers not asked for or probing HOT.
+   * @throws `source_unavailable` when every asked publisher is missing
+   */
+  async eventsFor(
+    publishers: readonly Publisher[],
+    budget: CallBudget,
+    ctx: Context,
+  ): Promise<{ events: Events; missing: readonly Publisher[] }> {
+    const unique = [...new Set(publishers)];
+    if (unique.length === 0) return { events: [], missing: [] };
+    return await this.#readPublishers(unique, budget, ctx);
+  }
+
+  /**
+   * Resolves `imagesSearchable` for only the events given.
+   * Planet reuses its already-read HOT scenes (0 extra requests), Vantor reuses its cached 1-page HOT read (or retries if it had failed), and Maxar probes lazily at concurrency ≤ 3.
+   */
+  async availabilityOf(
+    events: readonly DisasterEvent[],
+    budget: CallBudget,
+    ctx: Context,
+  ): Promise<ReadonlyMap<string, ImagesSearchable>> {
+    const result = new Map<string, ImagesSearchable>();
+    const vantorEvents = events.filter(({ publisher }) => publisher === 'vantor');
+    const maxarEvents = events.filter(({ publisher }) => publisher === 'maxar');
+    for (const event of events) {
+      if (event.publisher === 'planet') {
+        result.set(event.eventId, event.imagesSearchable ?? 'unknown');
+      }
+    }
+    const [vantorHot, maxarStatuses] = await Promise.all([
+      vantorEvents.length > 0 ? this.#tryVantorHot(budget, ctx) : undefined,
+      maxarEvents.length > 0
+        ? mapSideBySide(
+            maxarEvents,
+            (event) => this.#maxarAvailability(event, budget, ctx),
+            MAXAR_CHECKS_AT_ONCE,
+          )
+        : [],
+    ]);
+    for (const event of vantorEvents) {
+      result.set(event.eventId, vantorHot ? vantorStatus(event, vantorHot) : 'unknown');
+    }
+    for (const [index, event] of maxarEvents.entries()) {
+      result.set(event.eventId, maxarStatuses[index] ?? 'unknown');
+    }
+    return result;
+  }
+
+  /**
+   * Listed events of `publishers` that cover `area` and are verified missing from HOT over a touching listed area.
+   * Skips Planet (whose listed areas are derived from HOT), reads only the asked publishers' catalogs, and makes zero HOT availability requests when no listed event covers `area`.
+   */
+  async missingAt(
+    area: Pick<ResolvedArea, 'bbox' | 'geometry'>,
+    publishers: readonly Publisher[],
+    budget: CallBudget,
+    ctx: Context,
+  ): Promise<readonly MissingRelease[]> {
+    const checkable = [...new Set(publishers)].filter((publisher) => publisher !== 'planet');
+    if (checkable.length === 0) return [];
+    let listedEvents: Events;
+    try {
+      ({ events: listedEvents } = await this.eventsFor(checkable, budget, ctx));
+    } catch (error) {
+      budget.signal.throwIfAborted();
+      if (failureReason(error) !== 'source_unavailable') throw error;
+      return [];
+    }
+    const touching = eventsTouching(area, listedEvents);
+    if (touching.length === 0) return [];
+
+    const touches = touchesArea(area);
+    const hasVantor = touching.some(({ publisher }) => publisher === 'vantor');
+    const vantorHot = hasVantor ? await this.#tryVantorHot(budget, ctx) : undefined;
+    const missing: MissingRelease[] = [];
+
+    for (const event of touching) {
+      const touchingBoxes = event.areas.filter((areaBox) => touches([ringOfBox(areaBox)]));
+      if (touchingBoxes.length === 0) continue;
+      const isMissing =
+        event.publisher === 'vantor'
+          ? vantorHot !== undefined && isVantorMissingOnAreas(event, vantorHot, touchingBoxes)
+          : event.publisher === 'maxar' &&
+            (await this.#isMaxarMissingOnAreas(event, touchingBoxes, budget, ctx));
+      if (isMissing) {
+        missing.push({
+          eventId: event.eventId,
+          catalogUrl: event.catalogUrl,
+          publisher: event.publisher,
+        });
+      }
+    }
+    return missing;
+  }
+
+  async #readPublishers(
+    publishers: readonly Publisher[],
+    budget: CallBudget,
+    ctx: Context,
+  ): Promise<{ events: Events; missing: readonly Publisher[] }> {
     const failures = new Map<Publisher, unknown>();
     const lists = await Promise.all(
-      PUBLISHERS.map(async (publisher) => {
+      publishers.map(async (publisher) => {
         try {
           return await this.#eventsOf(publisher, budget, ctx);
         } catch (error) {
@@ -160,7 +314,7 @@ export class PublisherDisasterIndex implements DisasterIndex {
         }
       }),
     );
-    if (failures.size === PUBLISHERS.length) {
+    if (failures.size === publishers.length) {
       const waits = [...failures.values()].flatMap((error) => retryAfterOf(error) ?? []);
       throw serviceUnavailable(
         'None of the disaster catalogs could be read.',
@@ -173,8 +327,118 @@ export class PublisherDisasterIndex implements DisasterIndex {
     }
     return {
       events: lists.flat().sort(latestFirst),
-      missing: PUBLISHERS.filter((publisher) => failures.has(publisher)),
+      missing: publishers.filter((publisher) => failures.has(publisher)),
     };
+  }
+
+  async #tryVantorHot(budget: CallBudget, ctx: Context): Promise<readonly HotScene[] | undefined> {
+    const copy = this.#vantorHotCopy;
+    if (copy) {
+      if (copy.dueAt <= Date.now()) {
+        copy.dueAt = Date.now() + RETRY_MS;
+        this.#refreshVantorHot(ctx);
+      }
+      return copy.scenes;
+    }
+    try {
+      return await this.#vantorFirstRead.getOrLoad('vantor', budget, async (shared) => {
+        const scenes = await readHotCollection(
+          SOURCES.vantor.collection,
+          VANTOR_SCENE_FIELDS,
+          shared,
+          ctx,
+        );
+        this.#vantorHotCopy = { scenes, dueAt: Date.now() + KEPT_MS };
+        return scenes;
+      });
+    } catch (error) {
+      throwIfCancelled(budget);
+      if (!budget.expired && !(error instanceof McpError)) throw error;
+      ctx.log.warning('Could not read Vantor availability from OpenAerialMap', { error });
+      return;
+    }
+  }
+
+  #refreshVantorHot(ctx: Context): void {
+    const { signal } = new AbortController();
+    runDetached(async () => {
+      using budget = startCallBudget(signal, PUBLISHER_MS);
+      return await readHotCollection(SOURCES.vantor.collection, VANTOR_SCENE_FIELDS, budget, ctx);
+    }).then(
+      (scenes) => {
+        this.#vantorHotCopy = { scenes, dueAt: Date.now() + KEPT_MS };
+      },
+      (error: unknown) =>
+        ctx.log.warning('Refreshing Vantor OpenAerialMap availability failed, keeping last copy', {
+          error,
+        }),
+    );
+  }
+
+  async #maxarAvailability(
+    event: DisasterEvent,
+    budget: CallBudget,
+    ctx: Context,
+  ): Promise<ImagesSearchable> {
+    const key = maxarEventKey(event);
+    try {
+      return await this.#maxarEventStatus.getOrLoad(key, budget, async (shared) => {
+        const latest = await probeMaxarHot(event.catalogUrl, undefined, shared, ctx);
+        if (!latest) return 'none';
+        const hotLast = leadingDay(latest.properties.end_datetime ?? latest.properties.datetime);
+        if (event.lastImageDate && hotLast && hotLast < event.lastImageDate) return 'some';
+        return 'all';
+      });
+    } catch (error) {
+      throwIfCancelled(budget);
+      if (!budget.expired && !(error instanceof McpError)) throw error;
+      ctx.log.warning('Could not verify Maxar availability in OpenAerialMap', {
+        eventId: event.eventId,
+        error,
+      });
+      return 'unknown';
+    }
+  }
+
+  async #isMaxarMissingOnAreas(
+    event: DisasterEvent,
+    touchingBoxes: readonly Bbox[],
+    budget: CallBudget,
+    ctx: Context,
+  ): Promise<boolean> {
+    if (this.#maxarEventStatus.get(maxarEventKey(event)) === 'none') return true;
+    const results = await mapSideBySide(
+      touchingBoxes,
+      (areaBox) => this.#isMaxarAreaPresent(event, areaBox, budget, ctx),
+      MAXAR_CHECKS_AT_ONCE,
+    );
+    // Only a verified `false` marks the event missing; `undefined` (HOT failure) never claims missing.
+    return results.some((present) => present === false);
+  }
+
+  async #isMaxarAreaPresent(
+    event: DisasterEvent,
+    areaBox: Bbox,
+    budget: CallBudget,
+    ctx: Context,
+  ): Promise<boolean | undefined> {
+    const key = `${event.eventId}\0${areaBox.join(',')}`;
+    try {
+      return await this.#maxarAreaPresent.getOrLoad(
+        key,
+        budget,
+        async (shared) =>
+          (await probeMaxarHot(event.catalogUrl, areaBox, shared, ctx)) !== undefined,
+      );
+    } catch (error) {
+      throwIfCancelled(budget);
+      if (!budget.expired && !(error instanceof McpError)) throw error;
+      ctx.log.warning('Could not verify Maxar area availability in OpenAerialMap', {
+        eventId: event.eventId,
+        error,
+      });
+      return;
+    }
   }
 
   async #eventsOf(publisher: Publisher, budget: CallBudget, ctx: Context): Promise<Events> {
@@ -280,7 +544,7 @@ async function readCollections(
       boxes: (single.length > 0 ? single : [whole]).filter((one) => one !== undefined),
       days: extent?.temporal?.interval[0]?.map(leadingDay) ?? [],
       eventDate: leadingDay(document['odp:event_date']),
-      imageCount: links.filter(({ rel }) => rel === imageLink).length,
+      imageCount: countImageLinks(links, imageLink, url),
     };
     return toEvent(facts, ctx);
   });
@@ -290,12 +554,11 @@ async function readCollections(
 async function readPlanet(budget: CallBudget, ctx: Context): Promise<DisasterEvent[]> {
   const [documents, scenes] = await Promise.all([
     readDocuments(API_URLS.planetEvents, budget, ctx),
-    readPlanetScenes(budget, ctx),
+    readHotCollection(SOURCES.planet.collection, PLANET_SCENE_FIELDS, budget, ctx),
   ]);
   return documents.map(({ document, url }) => {
     // Titles differ between the two catalogs at times. The folder of the files does not.
-    const folder = new URL('.', url).href;
-    const own = scenes.filter(({ assets }) => assets.visual.href.startsWith(folder));
+    const own = scenesInFolder(url, scenes) ?? [];
     const facts: EventFacts = {
       publisher: 'planet',
       url,
@@ -306,6 +569,7 @@ async function readPlanet(budget: CallBudget, ctx: Context): Promise<DisasterEve
         leadingDay(end_datetime ?? datetime),
       ]),
       imageCount: new Set(own.map(({ id, properties }) => properties['pl:strip_id'] ?? id)).size,
+      imagesSearchable: own.length > 0 ? 'all' : 'none',
     };
     return toEvent(facts, ctx);
   });
@@ -341,16 +605,21 @@ async function readDocuments(
   return documents.filter((one) => one !== undefined);
 }
 
-/** Every scene of Planet's releases that HOT lists. An empty answer fails: HOT gives one for a collection it does not know. */
-async function readPlanetScenes(budget: CallBudget, ctx: Context): Promise<PlanetScene[]> {
-  const scenes: PlanetScene[] = [];
+/** Every scene of a compact HOT collection (Planet or Vantor). An empty answer fails: HOT gives one for a collection it does not know. */
+async function readHotCollection(
+  collection: string,
+  fields: readonly string[],
+  budget: CallBudget,
+  ctx: Context,
+): Promise<HotScene[]> {
+  const scenes: HotScene[] = [];
   let read = 0;
   let token: string | undefined;
   do {
     const query = new URLSearchParams({
-      collections: SOURCES.planet.collection,
+      collections: collection,
       sortby: '-datetime',
-      fields: SCENE_FIELDS.join(','),
+      fields: fields.join(','),
       limit: String(SCENES_PER_PAGE),
       ...(token && { token }),
     });
@@ -365,28 +634,155 @@ async function readPlanetScenes(budget: CallBudget, ctx: Context): Promise<Plane
     read += page.features.length;
     token = nextToken(page);
   } while (token && read < LIMITS.searchRecords);
-  if (scenes.length === 0) throw serviceUnavailable('HOT lists no scene of Planet.');
+  if (scenes.length === 0) throw serviceUnavailable(`HOT lists no scene of ${collection}.`);
   return scenes;
 }
 
-/** Runs `work` for every entry, as many at once as a host accepts. Waiting here instead of in the queue of the host keeps the time limit of a request for the request itself. */
+/**
+ * Probes HOT for the newest Maxar scene in one event's folder (and optionally touching one listed area box) via CQL2 `like` + `limit: 1`.
+ * Never full-scans `maxar-opendata`. Escapes `\`, `%`, `_` for SQL `LIKE` and verifies `assets.visual.href.startsWith(folder)` in JS.
+ */
+async function probeMaxarHot(
+  catalogUrl: string,
+  areaBox: Bbox | undefined,
+  budget: CallBudget,
+  ctx: Context,
+): Promise<HotScene | undefined> {
+  const folderUrl = URL.parse('.', catalogUrl);
+  if (!folderUrl) return;
+  const folder = folderUrl.href;
+  const pattern = `%${escapeLike(folderUrl.pathname)}%`;
+  const page = await getJson(
+    upstreamFor(API_URLS.hotSearch),
+    {
+      url: API_URLS.hotSearch,
+      kind: 'search',
+      body: {
+        collections: [SOURCES.maxar.collection],
+        ...(areaBox && { intersects: areaGeometry(areaBox) }),
+        'filter-lang': 'cql2-json',
+        filter: {
+          op: 'like',
+          args: [{ property: 'assets.visual.href' }, pattern],
+        },
+        sortby: [{ field: 'datetime', direction: 'desc' }],
+        fields: {
+          include: MAXAR_PROBE_FIELDS,
+          exclude: ['geometry', 'links'],
+        },
+        limit: 1,
+      },
+    },
+    ScenePageSchema,
+    budget,
+    ctx,
+  );
+  return page.features.find(
+    (scene): scene is HotScene => scene?.assets.visual.href.startsWith(folder) === true,
+  );
+}
+
+/** Counts unique `item` or `child` links by normalized href so duplicate links in a catalog document are counted once. */
+function countImageLinks(
+  links: readonly { href?: string | undefined; rel?: string | undefined }[],
+  imageLink: 'item' | 'child',
+  baseUrl: string,
+): number {
+  const seen = new Set<string>();
+  let withoutHref = 0;
+  for (const { href, rel } of links) {
+    if (rel !== imageLink) continue;
+    if (!href) withoutHref++;
+    else seen.add(URL.parse(href, baseUrl)?.href ?? href);
+  }
+  return seen.size + withoutHref;
+}
+
+/** Evaluates a Vantor event's availability against HOT's `vantor-opendata` items. */
+function vantorStatus(
+  event: DisasterEvent,
+  hotScenes: readonly HotScene[],
+): 'all' | 'some' | 'none' {
+  const own = scenesInFolder(event.catalogUrl, hotScenes);
+  if (!own || own.length === 0) return 'none';
+  if (event.areas.some((areaBox) => !vantorAreaHasScene(own, areaBox))) return 'some';
+  const hotLast = own
+    .map(({ properties: { datetime, end_datetime } }) => leadingDay(end_datetime ?? datetime))
+    .filter((day) => day !== undefined)
+    .sort()
+    .at(-1);
+  const dateShort =
+    event.lastImageDate !== undefined && hotLast !== undefined && hotLast < event.lastImageDate;
+  return dateShort ? 'some' : 'all';
+}
+
+function isVantorMissingOnAreas(
+  event: DisasterEvent,
+  hotScenes: readonly HotScene[],
+  touchingBoxes: readonly Bbox[],
+): boolean {
+  const own = scenesInFolder(event.catalogUrl, hotScenes);
+  if (!own) return false;
+  if (own.length === 0) return true;
+  return touchingBoxes.some((areaBox) => !vantorAreaHasScene(own, areaBox));
+}
+
+function scenesInFolder(
+  catalogUrl: string,
+  hotScenes: readonly HotScene[],
+): HotScene[] | undefined {
+  const folder = URL.parse('.', catalogUrl)?.href;
+  return folder
+    ? hotScenes.filter(({ assets }) => assets.visual.href.startsWith(folder))
+    : undefined;
+}
+
+function vantorAreaHasScene(own: readonly HotScene[], areaBox: Bbox): boolean {
+  const touches = touchesArea({ bbox: areaBox });
+  return own.some(({ bbox }) => bbox !== undefined && touches([ringOfBox(bbox)]));
+}
+
+function maxarEventKey({
+  eventId,
+  lastImageDate,
+}: Pick<DisasterEvent, 'eventId' | 'lastImageDate'>): string {
+  return `${eventId}\0${lastImageDate ?? ''}`;
+}
+
+/** Escapes SQL/CQL2 `LIKE` wildcards (`\`, `%`, `_`) so event IDs like `Iceland-Volcano_Eruption-Dec-2023` match literally. */
+function escapeLike(text: string): string {
+  return text.replace(/[\\%_]/g, (char) => `\\${char}`);
+}
+
+/** Antimeridian-safe GeoJSON geometry for one listed area box. Splits boxes crossing 180° into a MultiPolygon at ±180°. */
+function areaGeometry(box: Bbox) {
+  const [west, south, east, north] = roundBox(box);
+  if (west <= east) return { type: 'Polygon' as const, coordinates: boxPolygon(box) };
+  return {
+    type: 'MultiPolygon' as const,
+    coordinates: [boxPolygon([west, south, 180, north]), boxPolygon([-180, south, east, north])],
+  };
+}
+
+/** Runs `work` for every entry, at most `atOnce` concurrently. Waiting here instead of in the queue of the host keeps the time limit of a request for the request itself. */
 async function mapSideBySide<T, R>(
   entries: readonly T[],
   work: (entry: T) => Promise<R>,
+  atOnce: number = LIMITS.requestsPerHost,
 ): Promise<R[]> {
   const results: R[] = [];
   const queue = entries.entries();
   const worker = async () => {
     for (const [index, entry] of queue) results[index] = await work(entry);
   };
-  await Promise.all(Array.from({ length: LIMITS.requestsPerHost }, worker));
+  await Promise.all(Array.from({ length: Math.min(atOnce, entries.length) }, worker));
   return results;
 }
 
 // --- Events ---
 
 function toEvent(facts: EventFacts, ctx: Context): DisasterEvent {
-  const { boxes, document, eventDate, imageCount, publisher, url } = facts;
+  const { boxes, document, eventDate, imageCount, imagesSearchable, publisher, url } = facts;
   const { id } = document;
   const eventId = `${publisher}/${id}`;
   const { areas, leftOut } = photographedAreas(boxes);
@@ -418,6 +814,7 @@ function toEvent(facts: EventFacts, ctx: Context): DisasterEvent {
     ...(first && { firstImageDate: first }),
     ...(last && { lastImageDate: last }),
     ...(imageCount > 0 && { imageCount }),
+    ...(imagesSearchable !== undefined && { imagesSearchable }),
   };
 }
 

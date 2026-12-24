@@ -20,7 +20,8 @@ import {
   type RecordedItem,
   recordedItem,
 } from './catalog.js';
-import { type FakeNetwork, json, type Reply } from './fake-network.js';
+import { MAXAR_FILES, MAXAR_URL, VANTOR_FILES, VANTOR_URL } from './disasters.js';
+import { type FakeNetwork, json, type Reply, status } from './fake-network.js';
 import { cropIn, HOT_CROPS, PLANETARY_CROPS, renderer } from './renderer.js';
 
 /** The area to search. It is 2.6 km on a side, and a check reads it on 256 columns, so that quarters of it are exact. */
@@ -122,6 +123,30 @@ function rendererOf(byId: ReadonlyMap<string, Scene>): Reply {
   });
 }
 
+/** Quiet disaster catalogs with one far-away event (Vanuatu) so empty publisher searches over Paiporta make 0 HOT probes unless a test overrides them. */
+function quietPublisherReply(baseUrl: string, id: string): Reply {
+  const catalogUrl = `${baseUrl}/catalog.json`;
+  const eventUrl = `${baseUrl}/${id}/collection.json`;
+  return (request) => {
+    if (request.url.href === catalogUrl) {
+      return json({ id, links: [{ rel: 'child', href: eventUrl }] })(request);
+    }
+    if (request.url.href === eventUrl) {
+      return json({
+        id,
+        title: id,
+        license: 'CC-BY-NC-4.0',
+        extent: {
+          spatial: { bbox: [[168.27, -17.78, 168.37, -17.7]] },
+          temporal: { interval: [['2024-12-01T00:00:00Z', '2024-12-02T00:00:00Z']] },
+        },
+        links: [],
+      })(request);
+    }
+    return status(404)(request);
+  };
+}
+
 /** Serves the scenes from the catalogs and crop services that hold their collections. */
 export function serveScenes(network: FakeNetwork, scenes: readonly Scene[]): void {
   network.on(PLANETARY, searchOf(scenes));
@@ -129,4 +154,6 @@ export function serveScenes(network: FakeNetwork, scenes: readonly Scene[]): voi
   network.on(HOT_LICENSE, json({ id: 'openaerialmap', license: 'CC-BY-4.0' }));
   network.on(PLANETARY_CROPS, cropsOf(scenes));
   network.on(HOT_CROPS, cropsOf(scenes));
+  network.on(VANTOR_FILES, quietPublisherReply(VANTOR_URL, 'Quiet-Vantor-Event'));
+  network.on(MAXAR_FILES, quietPublisherReply(MAXAR_URL, 'Quiet-Maxar-Event'));
 }

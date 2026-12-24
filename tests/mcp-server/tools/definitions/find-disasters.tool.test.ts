@@ -114,6 +114,7 @@ describe('an event', () => {
         last_image_date: '2026-08-02',
         areas: expect.any(Array),
         image_count: 2,
+        images_searchable: 'all',
         description:
           "Around July 23rd,a wildfire started outside of Bordeaux, France. The fire spread to become the largest wildfire to date in the country's history. Approximately 250,000 people were evacuated.",
         license: 'CC-BY-NC-4.0',
@@ -143,6 +144,7 @@ describe('an event', () => {
       'catalog_url',
       'credit',
       'event_id',
+      'images_searchable',
       'license',
       'name',
       'non_commercial',
@@ -542,6 +544,15 @@ describe('the notice of an empty list', () => {
       'No event was released for this period. imagery_compare_dates covers any land at 10 m.',
     );
   });
+
+  it('for one publisher says so, and a call without it finds the events of the others', async () => {
+    const spain = { bbox: [-0.6, 39.2, -0.2, 39.6], until: '2024' };
+    const { result } = await find({ ...spain, publisher: 'planet' });
+    expect(result.notice).toBe(
+      'No event of this publisher was released for this area and period. Leave publisher out to search the others. imagery_compare_dates covers any land at 10 m.',
+    );
+    expect(await idsFor(spain)).toEqual([SPAIN]);
+  });
 });
 
 describe('a catalog that cannot be read', () => {
@@ -727,5 +738,63 @@ describe('a small place', () => {
     network.on(GEOCODER, json([match('Paiporta, Valencia, Spain', [-0.43, 39.41, -0.4, 39.44])]));
     const { result } = await find({ place: 'Paiporta' });
     expect(result.events.map(({ event_id }) => event_id)).toEqual([SPAIN]);
+  });
+});
+
+describe('images_searchable', () => {
+  it('reports all, some, none, and unknown in both structuredContent and format() and probes only events on the page', async () => {
+    const catalogs = recordedCatalogs();
+    // Melissa ends 2025-11-04 in HOT (catalog ends 2025-11-09 -> 'some'); Vanuatu has 0 items -> 'none'; Spain matches -> 'all'.
+    catalogs.maxarScenes = [
+      {
+        id: 'melissa-hot',
+        collection: 'maxar-opendata',
+        bbox: [-77.637434, 17.76726, -77.410872, 17.96887],
+        assets: {
+          visual: {
+            href: `${MAXAR_URL}/Hurricane-Melissa-Oct-2025/ard/19/visual.tif`,
+          },
+        },
+        properties: { datetime: '2025-11-04T15:05:52Z' },
+      },
+      {
+        id: 'spain-hot',
+        collection: 'maxar-opendata',
+        bbox: [-0.477263, 39.392627, -0.302737, 39.527373],
+        assets: {
+          visual: {
+            href: `${MAXAR_URL}/Floods-Spain-Oct24/ard/30/visual.tif`,
+          },
+        },
+        properties: { datetime: '2024-11-10T11:01:43Z' },
+      },
+    ];
+    servePublishers(network, catalogs);
+
+    // Page of 2 Maxar events -> probes ONLY those 2 Maxar events, not all 6.
+    const page1 = await find({ publisher: 'maxar', limit: 2 });
+    const postsAfterPage1 = network.sentTo(HOT).filter(({ method }) => method === 'POST');
+    expect(postsAfterPage1).toHaveLength(2);
+    expect(
+      page1.result.events.map(({ event_id, images_searchable }) => [event_id, images_searchable]),
+    ).toEqual([
+      [MAXAR_MELISSA, 'some'],
+      [VANUATU, 'none'],
+    ]);
+    expect(page1.text).toContain('images_searchable: some');
+    expect(page1.text).toContain('images_searchable: none');
+    expect(missingFromText(page1.result.events, page1.text)).toEqual([]);
+
+    // Next page probes Spain -> 'all'.
+    const page2 = await find({ publisher: 'maxar', limit: 1, cursor: page1.result.next_cursor });
+    expect(page2.result.events[0]?.images_searchable).toBe('all');
+    expect(page2.text).toContain('images_searchable: all');
+
+    // HOT outage -> Maxar event stays listed with images_searchable: 'unknown'.
+    network.on(HOT, status(503));
+    const failed = await find({ query: 'Helene', publisher: 'maxar' });
+    expect(failed.result.events).toHaveLength(1);
+    expect(failed.result.events[0]?.images_searchable).toBe('unknown');
+    expect(failed.text).toContain('images_searchable: unknown');
   });
 });

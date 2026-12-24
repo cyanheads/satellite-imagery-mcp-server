@@ -202,11 +202,11 @@ describe('ground newly dark to radar', () => {
       ],
       {
         waterMonths: (east) => (east < 90 ? 9 : 10),
-        // Level ground, and a slope of 10% over the south fifth: 2 m up on every 20 m.
-        elevation: (_, south) => Math.max(0, 2 * (south - 80)),
+        // Level ground, and a slope of 17.5% over the south fifth: 3.5 m up on every 20 m. Over 180 m that passes 8.7% from the foot of the slope on.
+        elevation: (_, south) => Math.max(0, 3.5 * (south - 80)),
       },
     );
-    const { pictures, result, text } = await compare(CHANGE);
+    const { pictures, result, text } = await compare({ ...CHANGE, size_px: 1024 });
     // No data on the west tenth and water on the east one. The slope is a fifth of the 80% between them.
     expect(result.change?.excluded).toEqual([
       { reason: 'no_data', percent: 10 },
@@ -219,7 +219,7 @@ describe('ground newly dark to radar', () => {
       compared_percent: 64,
       changed_km2: 1.6,
       classes: [{ key: 'newly_dark', km2: 1.6, percent_of_compared: 62.5, counted: true }],
-      image: { block: 3, m_per_px: 10 },
+      image: { block: 3, width_px: 200, height_px: 200, m_per_px: 10, enlarged: false },
       method: {
         pixel_m: 10,
         scene_ids: [radarId('2024-10-20'), radarId('2024-11-01')],
@@ -250,6 +250,19 @@ describe('ground newly dark to radar', () => {
       });
     }
     expect(notInText({ result, text })).toEqual([]);
+
+    // With size_px 100, the 200x200 radar change map reduces to 100x100 at 20 m/px while method.pixel_m and km² stay unchanged.
+    const small = await compare({ ...CHANGE, size_px: 100 });
+    expect(small.result.change).toMatchObject({
+      changed_km2: 1.6,
+      compared_percent: 64,
+      method: { pixel_m: 10 },
+      image: { block: 3, width_px: 100, height_px: 100, m_per_px: 20, enlarged: false },
+    });
+    expect(decodeJpeg(small.pictures[2] ?? new Uint8Array())).toMatchObject({
+      width: 100,
+      height: 100,
+    });
   });
 
   it('is judged without a slope test where the elevation is unknown, and says so', async () => {
@@ -268,7 +281,7 @@ describe('ground newly dark to radar', () => {
     const { pictures, result, text } = await compare(CHANGE);
     expect(result.change).toMatchObject({ status: 'not_measured', reason: 'steep_terrain' });
     expect(result.notice).toBe(
-      'Slopes over 5% fill 100% of the area, and there radar cannot tell new water from terrain. Compare the two radar pictures, and call again with source sentinel-2, change none, and view left out for the first clear pass after the event.',
+      'Slopes over 5 degrees fill 100% of the area, and there radar cannot tell new water from terrain. Compare the two radar pictures, and call again with source sentinel-2, change none, and view left out for the first clear pass after the event.',
     );
     expect(pictures).toHaveLength(2);
     expect(notInText({ result, text })).toEqual([]);

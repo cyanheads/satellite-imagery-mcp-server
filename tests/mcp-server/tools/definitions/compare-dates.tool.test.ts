@@ -4,7 +4,7 @@
  */
 
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { compareDatesTool } from '@/mcp-server/tools/definitions/compare-dates.tool.js';
 import { disposeServices, initServices } from '@/services/init-services.js';
 import { catalogOf, HOT, type Item, PLANETARY } from '../../../helpers/catalog.js';
@@ -24,6 +24,12 @@ import {
   useComparison,
   vantor,
 } from '../../../helpers/comparison.js';
+import {
+  documentsOf,
+  MAXAR_FILES,
+  MAXAR_URL,
+  recordedCatalogs,
+} from '../../../helpers/disasters.js';
 import {
   EARTH_SEARCH,
   earthItem,
@@ -283,6 +289,29 @@ describe('a side without a pass', () => {
     );
   });
 
+  it('asks for the event day when event_date is the running UTC month past day 1', async () => {
+    serve([sentinel2('2026-11-20')]);
+    const midMonth = await compare({ ...S2, event_date: '2026-12' });
+    expect(midMonth.result.after.status).toBe('none');
+    expect(midMonth.result.notice).toMatch(/2026-12.*not ended.*YYYY-MM-DD/i);
+    expect(midMonth.result.notice).not.toContain('Call again in a few days.');
+    expect(notInText({ result: midMonth.result, text: midMonth.text })).toEqual([]);
+
+    const withAfterInMonth = await compare({ ...S2, event_date: '2026-12', after: '2026-12-15' });
+    expect(withAfterInMonth.result.notice).toMatch(/2026-12.*not ended.*YYYY-MM-DD/i);
+
+    vi.setSystemTime(new Date('2026-12-31T12:00:00Z'));
+    const lastDay = await compare({ ...S2, event_date: '2026-12' });
+    expect(lastDay.result.notice).toMatch(/2026-12.*not ended.*YYYY-MM-DD/i);
+    expect(lastDay.result.notice).not.toContain('Call again in a few days.');
+
+    vi.setSystemTime(new Date('2026-12-01T12:00:00Z'));
+    const dayOne = await compare({ ...S2, event_date: '2026-12' });
+    expect(dayOne.result.notice).toBe(
+      'No day after the event has passed yet, so no pass exists. Call again in a few days.',
+    );
+  });
+
   it('of an occasional source sends the reader to its other dates', async () => {
     serve([]);
     const { pictures, result } = await compare({ source: 'naip' });
@@ -292,6 +321,32 @@ describe('a side without a pass', () => {
       'naip has no image before the event here. Set source to auto, or call imagery_find_scenes with sources set to naip for every date it has.',
     );
     expect(result.notice).toContain('naip has no image after the event here.');
+  });
+
+  it('uses searched-catalog wording for disaster publishers and names a verified missing event once', async () => {
+    const catalogs = recordedCatalogs();
+    serve([]);
+    network.on(MAXAR_FILES, documentsOf(catalogs));
+
+    const { result } = await compare({ source: 'maxar' });
+    expect(result).toMatchObject({ before: { status: 'none' }, after: { status: 'none' } });
+    expect(result.notice).not.toMatch(/at any date|at all|for every date/);
+    expect(result.notice).toContain(
+      'The searched OpenAerialMap catalog holds no maxar image before the event here. Set source to auto, or call imagery_find_scenes with sources set to maxar for the dates in the searched copy.',
+    );
+    expect(result.notice).toContain(
+      'The searched OpenAerialMap catalog holds no maxar image after the event here.',
+    );
+    const matches =
+      result.notice?.match(/Listed event missing from the searched copy here:/g) ?? [];
+    expect(matches).toHaveLength(1);
+    expect(result.notice).toContain(
+      `maxar/Floods-Spain-Oct24 (${MAXAR_URL}/Floods-Spain-Oct24/collection.json)`,
+    );
+
+    // Running-month notice from #6 still applies when source is a publisher.
+    const runningMonth = await compare({ source: 'maxar', event_date: '2026-12' });
+    expect(runningMonth.result.notice).toMatch(/2026-12.*not ended.*YYYY-MM-DD/i);
   });
 
   it('outside the archive says when the archive begins', async () => {
@@ -359,7 +414,7 @@ describe('a side without a good pass', () => {
     expect(result.complete).toBe(false);
     expect(result.before.runners_up).toHaveLength(5);
     expect(result.notice).toContain(
-      '7 more passes for before were not read; shorten search_days or name a day as before to reach them.',
+      '7 more passes for before were not read. Name another day as before to reach them, or call imagery_find_scenes with max_area_cloud to list the clear ones.',
     );
     const named = await compare({ ...S2, bbox: STRIP, before: day(31) });
     expect(named.result.before.scene?.scene_id).toBe(s2Id(day(31)));

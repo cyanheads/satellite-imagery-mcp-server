@@ -8,7 +8,7 @@ import type { Grid } from '@/services/geo/grid.js';
 import { newWaterByRadar } from '@/services/raster/radar-change.js';
 import type { RadarChangeInput } from '@/services/types.js';
 import { cellsOf, drawn } from '../../helpers/cells.js';
-import { type CellSize, gridAt } from '../../helpers/grids.js';
+import { gridAt } from '../../helpers/grids.js';
 
 /** Around Paiporta, Spain. */
 const VALENCIA = [-0.42, 39.42] as const;
@@ -144,112 +144,38 @@ describe('newWaterByRadar, on cells wider than the smoothing', () => {
 });
 
 describe('newWaterByRadar, on slopes', () => {
-  /** Ground left out on a grid of `columns` by `rows` cells, whose heights in meters follow from column and row. */
-  function steepOn(
-    cell: CellSize,
-    [columns, rows]: readonly [number, number],
-    heightOf: (column: number, row: number) => number,
-    latitude = 39.42,
-  ) {
-    const elevation = Array.from({ length: columns * rows }, (_, index) =>
-      heightOf(index % columns, Math.floor(index / columns)),
+  /** Ground left out on 30 by 30 cells of 10 m, whose heights in meters follow from column and row. */
+  function leftOn(heightOf: (column: number, row: number) => number | undefined) {
+    const heights = Array.from({ length: 900 }, (_, cell) =>
+      heightOf(cell % 30, Math.floor(cell / 30)),
     );
-    return changeOf(gridAt([20, latitude], [columns, rows], cell), { elevation }).left;
+    return changeOf(gridAt(VALENCIA, [30, 30], { eastM: 10, southM: 10 }), {
+      // Ground without elevation holds a value that would be a cliff.
+      elevation: heights.map((height) => height ?? -9999),
+      elevationValid: heights.map((height) => (height === undefined ? 0 : 1)),
+    }).left;
   }
-  const FIVE = [5, 5] as const;
-  const ALL = Array(5).fill('SSSSS');
-  const NONE = Array(5).fill('.....');
-  const SQUARE = { eastM: 60, southM: 60 };
+  const everywhere = (symbol: string) => Array(30).fill(symbol.repeat(30));
 
   it.each([
-    ['4.9% to the east', 0.049, 0, NONE],
-    ['5.1% to the east', 0.051, 0, ALL],
-    ['5.1% to the south', 0, 0.051, ALL],
-    ['5.1% to the west', -0.051, 0, ALL],
-    ['3% to the east and 3% to the south, 4.2% together', 0.03, 0.03, NONE],
-    ['4% to the east and 4% to the south, 5.7% together', 0.04, 0.04, ALL],
-  ])('judges a slope of %s up to the edges, on cells of any size', (_, east, south, expected) => {
-    for (const cellM of [10, 30, 60]) {
-      const heightOf = (column: number, row: number) => cellM * (east * column + south * row);
-      expect(steepOn({ eastM: cellM, southM: cellM }, FIVE, heightOf)).toEqual(expected);
-    }
+    ['judges a slope of 4.9 degrees', 0.0857, '.'],
+    ['leaves out a slope of 5.1 degrees', 0.0893, 'S'],
+  ])('%s', (_, rise, symbol) => {
+    expect(leftOn((column) => 10 * rise * column)).toEqual(everywhere(symbol));
+    expect(leftOn((_column, row) => -10 * rise * row)).toEqual(everywhere(symbol));
   });
 
-  it('measures the run on the ground, where a degree of longitude shrinks towards the pole', () => {
-    // 2.4 m a cell is 4% over 60 m and 8% over 30 m.
-    const east = (column: number) => 2.4 * column;
-    const south = (_: number, row: number) => 2.4 * row;
-    for (const latitude of [0, 60, -75]) {
-      expect(steepOn(SQUARE, FIVE, east, latitude)).toEqual(NONE);
-      expect(steepOn({ eastM: 30, southM: 60 }, FIVE, east, latitude)).toEqual(ALL);
-      expect(steepOn({ eastM: 60, southM: 30 }, FIVE, east, latitude)).toEqual(NONE);
-      expect(steepOn({ eastM: 60, southM: 30 }, FIVE, south, latitude)).toEqual(ALL);
-      expect(steepOn({ eastM: 30, southM: 60 }, FIVE, south, latitude)).toEqual(NONE);
-    }
+  it('judges level ground with trees and houses on it', () => {
+    // Blocks of 30 m that stand 8 m above the fields, 90 m from one to the next. Over 60 m that is 13%, and over 180 m 4.4%.
+    const isBlock = (cell: number) => cell % 9 < 3;
+    const village = (column: number, row: number) => (isBlock(column) && isBlock(row) ? 8 : 0);
+    expect(leftOn(village)).toEqual(everywhere('.'));
   });
 
-  it('finds the same steep ground on a grid of 10 m as on one of 30 m', () => {
-    // Level for 150 m, then 300 m up at 6%, then level for 150 m. From 30 m on each side it is over 5% between 170 and 430 m.
-    const heightAt = (eastM: number) => 0.06 * Math.min(300, Math.max(0, eastM - 150));
-    const hillside = (cellM: number, columns: number) =>
-      steepOn({ eastM: cellM, southM: cellM }, [columns, 1], (column) =>
-        heightAt((column + 0.5) * cellM),
-      )[0];
-    // Centers from 175 to 425 m, and from 195 to 405 m.
-    expect(hillside(10, 60)).toBe(`${'.'.repeat(17)}${'S'.repeat(26)}${'.'.repeat(17)}`);
-    expect(hillside(30, 20)).toBe(`${'.'.repeat(6)}${'S'.repeat(8)}${'.'.repeat(6)}`);
-  });
-
-  it('marks the cells 30 m from a single raised one, and not its neighbors', () => {
-    // 3.2 m over the 60 m from one side to the other is 5.3%.
-    const raised = (column: number, row: number) => (column === 6 && row === 6 ? 3.2 : 0);
-    const level = '.............';
-    const row = (cells: ReadonlyMap<number, string>) =>
-      Array.from({ length: 13 }, (_, index) => cells.get(index) ?? level);
-    expect(steepOn({ eastM: 10, southM: 10 }, [13, 13], raised)).toEqual(
-      row(
-        new Map([
-          [3, '......S......'],
-          [6, '...S.....S...'],
-          [9, '......S......'],
-        ]),
-      ),
-    );
-    // On cells of 15 m that is two cells, and on cells of 10 by 30 m three columns and one row.
-    expect(steepOn({ eastM: 15, southM: 15 }, [13, 13], raised)).toEqual(
-      row(
-        new Map([
-          [4, '......S......'],
-          [6, '....S...S....'],
-          [8, '......S......'],
-        ]),
-      ),
-    );
-    expect(steepOn({ eastM: 10, southM: 30 }, [13, 13], raised)).toEqual(
-      row(
-        new Map([
-          [5, '......S......'],
-          [6, '...S.....S...'],
-          [7, '......S......'],
-        ]),
-      ),
-    );
-  });
-
-  it('takes the neighboring cells where a cell is wider than 30 m', () => {
-    // One column 7 m higher. Beside it the rise is 7 m over 120 m, 5.8%, and across its own top it is 0.
-    const bank = (column: number) => (column === 2 ? 7 : 0);
-    expect(steepOn(SQUARE, FIVE, bank)).toEqual(Array(5).fill('.S.S.'));
-  });
-
-  it('judges ground without elevation, and measures beside it from the cell itself', () => {
-    // Heights rise 4%. The gap of two cells holds a value that would be a cliff.
-    const cells = Array.from({ length: 25 }, (_, index) => index);
-    const isGap = (index: number) => index === 12 || index === 13;
-    const elevation = cells.map((index) => (isGap(index) ? -9999 : 2.4 * (index % 5)));
-    const elevationValid = cells.map((index) => (isGap(index) ? 0 : 1));
-    const grid = gridAt(VALENCIA, [5, 5], SQUARE);
-    expect(changeOf(grid, { elevation, elevationValid }).left).toEqual(NONE);
+  it('judges ground without elevation, and the ground beside it', () => {
+    const gap = (column: number, row: number) =>
+      column >= 12 && column < 16 && row >= 12 && row < 16 ? undefined : 0.4 * column;
+    expect(leftOn(gap)).toEqual(everywhere('.'));
   });
 });
 

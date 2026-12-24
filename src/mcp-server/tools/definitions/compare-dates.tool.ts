@@ -53,6 +53,7 @@ import {
   ViewSchema,
 } from '@/mcp-server/tools/shared/inputs.js';
 import { areaNotes } from '@/mcp-server/tools/shared/measured-area.js';
+import { missingDisasters } from '@/mcp-server/tools/shared/missing-disasters.js';
 import {
   AREA_ERRORS,
   AreaSchema,
@@ -65,6 +66,7 @@ import {
   copyNotice,
   cutPlaceNotice,
   listed,
+  reachedPartHint,
   viewProblem,
 } from '@/mcp-server/tools/shared/picture-notices.js';
 import { unreadNotices } from '@/mcp-server/tools/shared/terrain.js';
@@ -72,6 +74,7 @@ import {
   CHANGE_KINDS,
   CHANGE_METHODS,
   DATES,
+  isPublisher,
   LIMITS,
   SOURCE_ALIASES,
   VIEW_ALIASES,
@@ -79,6 +82,7 @@ import {
 import { getServices } from '@/services/registry.js';
 import { startCallBudget } from '@/services/shared/call-budget.js';
 import { failureReason } from '@/services/shared/http.js';
+import type { Publisher } from '@/services/types.js';
 
 /** Compares one place on two dates. */
 export const compareDatesTool = tool('imagery_compare_dates', {
@@ -89,7 +93,7 @@ export const compareDatesTool = tool('imagery_compare_dates', {
   input: z.object({
     ...areaInput,
     event_date: blank(DateTextSchema.optional()).describe(
-      'Day (YYYY-MM-DD) or month (YYYY-MM) of the event, UTC. Fills each side that before or after does not name. No pass of that day, or of any day of that month, is picked, so give the day when it is known.',
+      'Day (YYYY-MM-DD) or month (YYYY-MM) of the event, UTC. Fills each side that before or after does not name. No pass of that day, or of any day of that month, is picked, so give the day when it is known. The first pass after the first day of a long fire or flood can show a small part of it: give a day once it was over as after.',
     ),
     // Each side takes a date or a scene ID, and a scene ID is the longer of the two.
     before: blank(SceneIdSchema.optional()).describe(
@@ -118,7 +122,7 @@ export const compareDatesTool = tool('imagery_compare_dates', {
     size_px: blank(
       z.number().int().min(LIMITS.minPicturePx).default(LIMITS.defaultPicturePx),
     ).describe(
-      `Longest side of each photograph in pixels. Default ${LIMITS.defaultPicturePx}; a larger value than ${LIMITS.maxPicturePx} is lowered to ${LIMITS.maxPicturePx} and says so.`,
+      `Longest side of each photograph and of the change map in pixels; the change map never goes over ${LIMITS.measureGridPx} pixels. Default ${LIMITS.defaultPicturePx}; a larger value than ${LIMITS.maxPicturePx} is lowered to ${LIMITS.maxPicturePx} and says so.`,
     ),
   }),
   output: z.object({
@@ -237,13 +241,13 @@ export const compareDatesTool = tool('imagery_compare_dates', {
       };
       const pair = await pickPair({ ...asked, ...plan, area }, budget, ctx);
       const both = [pair.before, pair.after];
-      const empty = SIDES.find(
-        (name) => sides[name].by === 'scene' && pair[name].status === 'none',
-      );
-      if (empty) {
+      for (const name of SIDES) {
+        const side = sides[name];
+        if (side.by !== 'scene' || pair[name].status !== 'none') continue;
         throw ctx.fail(
           'unknown_scene',
-          `${empty} is ${input[empty]}, which holds no image of this area.`,
+          `${name} is ${input[name]}, which holds no image of this area.`,
+          reachedPartHint(side.pass, area),
         );
       }
       const passes = onBoth((name) => checkedOf(pair[name]));
@@ -294,6 +298,16 @@ export const compareDatesTool = tool('imagery_compare_dates', {
         source: found[0]?.source ?? sources[0] ?? 'sentinel-2',
       };
       const isSideMissing = both.some(({ status }) => status === 'none');
+      const missingPublishers = isSideMissing
+        ? pair.searched.filter(
+            (source): source is Publisher =>
+              isPublisher(source) && !found.some((pass) => pass.source === source),
+          )
+        : [];
+      const missingReleases =
+        missingPublishers.length > 0
+          ? await missingDisasters(area, missingPublishers, budget, ctx)
+          : [];
       const figures = isMade(made?.change) ? made.change.value : undefined;
       const measured =
         facts &&
@@ -310,10 +324,10 @@ export const compareDatesTool = tool('imagery_compare_dates', {
         size.notice,
         days.notice,
         ...(figures ? areaNotes(area, figures) : [cutPlaceNotice(area)]),
-        ...pickNotices(pair, asked),
+        ...pickNotices(pair, asked, missingReleases),
         copyNotice([shown.before.scene?.served_by, shown.after.scene?.served_by]),
         ...(made ? gridNotices(made.grid, pair, asked) : []),
-        ...(measured && figures ? changeNotices(measured, pair, figures.passes) : []),
+        ...(measured && figures ? changeNotices(measured, pair, figures.passes, asked) : []),
         ...unread,
         ...unfinished,
       ].filter((fragment) => fragment !== undefined);

@@ -29,11 +29,11 @@ import { listed } from '@/mcp-server/tools/shared/picture-notices.js';
 import { eventsTouching, otherReleases } from '@/services/disasters/disaster-index.js';
 import { eventSpan } from '@/services/disasters/event-dates.js';
 import { matchEvents, nearMatches } from '@/services/disasters/event-text.js';
-import { LIMITS, PUBLISHERS } from '@/services/reference/reference-tables.js';
+import { IMAGES_SEARCHABLE, LIMITS, PUBLISHERS } from '@/services/reference/reference-tables.js';
 import { getServices } from '@/services/registry.js';
 import { startCallBudget } from '@/services/shared/call-budget.js';
 import { normalizeText } from '@/services/shared/text.js';
-import type { AreaInput, DateWindow, DisasterEvent } from '@/services/types.js';
+import type { AreaInput, DateWindow, DisasterEvent, ImagesSearchable } from '@/services/types.js';
 
 const EventSchema = z
   .object({
@@ -49,6 +49,11 @@ const EventSchema = z
         `Boxes photographed, as [west, south, east, north], largest first. Each fits the ${LIMITS.maxSideKm} km limit.`,
       ),
     image_count: z.number().int().optional().describe('Images released, when known.'),
+    images_searchable: z
+      .enum(IMAGES_SEARCHABLE)
+      .describe(
+        'How much of the event is searchable in the OpenAerialMap copy used by the image tools: all, some (later dates or areas missing), none (not in the copy; use catalog_url for open files), or unknown (could not check).',
+      ),
     description: z
       .string()
       .optional()
@@ -76,7 +81,7 @@ const NAMED_EVENTS = 3;
 /** Lists the disaster releases. */
 export const findDisastersTool = tool('imagery_find_disasters', {
   description:
-    'Find earthquakes, floods, fires, storms, and other disasters for which Vantor, Maxar, or Planet released free images that show single houses. Search by place, by words in the event name or description, or by date. Every filter is optional. Each event lists the areas photographed: pass one as bbox to imagery_find_scenes, with sources set to the publisher of the event, for its images, or a box of 1 to 2 km inside it to imagery_compare_dates, with event_date, to see single houses before and after.',
+    'Find earthquakes, floods, fires, storms, and other disasters for which Vantor, Maxar, or Planet released free images that show single houses. Search by place, by words in the event name or description, or by date. Every filter is optional. Each event lists the areas photographed and images_searchable, which shows whether the OpenAerialMap copy searched by the image tools holds all, some, or none of its images (or unknown if unchecked); catalog_url links to the publisher catalog for open files. Where images_searchable is all or some, pass an area as bbox to imagery_find_scenes with sources set to the publisher, or a 1 to 2 km box inside it to imagery_compare_dates with event_date to see single houses before and after.',
   annotations: { readOnlyHint: true, openWorldHint: true },
   auth: ['tool:imagery_find_disasters:read'],
   input: z.object({
@@ -190,6 +195,7 @@ export const findDisastersTool = tool('imagery_find_disasters', {
       const following = inOrder(matching, sortKeyOf, place?.after);
       const page = following.slice(0, limit.value);
       const last = page.at(-1);
+      const availability = await disasters.availabilityOf(page, budget, ctx);
 
       const unread = missing.filter((id) => publisher === undefined || id === publisher);
       const isUnread = unread.length === (publisher === undefined ? PUBLISHERS.length : 1);
@@ -216,7 +222,13 @@ export const findDisastersTool = tool('imagery_find_disasters', {
       return {
         ...(area && { area: areaOutput(area) }),
         total_events: matching.length,
-        events: page.map((event) => eventOutput(event, otherReleases(event, events))),
+        events: page.map((event) =>
+          eventOutput(
+            event,
+            otherReleases(event, events),
+            availability.get(event.eventId) ?? 'unknown',
+          ),
+        ),
         publishers_missing: unread,
         ...(last &&
           following.length > page.length && {
@@ -287,7 +299,10 @@ function emptyNotice(
   filters: readonly string[],
 ): string {
   if (query === undefined) {
-    return `No event was released for this ${filters.includes('area') ? 'area and ' : ''}period. imagery_compare_dates covers any land at 10 m.`;
+    const [of, others] = filters.includes('publisher')
+      ? ['of this publisher ', ' Leave publisher out to search the others.']
+      : ['', ''];
+    return `No event ${of}was released for this ${filters.includes('area') ? 'area and ' : ''}period.${others} imagery_compare_dates covers any land at 10 m.`;
   }
   const worded = matchEvents(query, all).length;
   if (worded === 0) {
@@ -320,7 +335,11 @@ function missingNotice(publishers: readonly string[]): string {
     : `The ${names} catalogs could not be read, so their events are not listed; call again in a few minutes.`;
 }
 
-function eventOutput(event: DisasterEvent, others: readonly DisasterEvent[]): EventOutput {
+function eventOutput(
+  event: DisasterEvent,
+  others: readonly DisasterEvent[],
+  imagesSearchable: ImagesSearchable,
+): EventOutput {
   const { description, eventDate, firstImageDate, imageCount, lastImageDate } = event;
   return {
     event_id: event.eventId,
@@ -331,6 +350,7 @@ function eventOutput(event: DisasterEvent, others: readonly DisasterEvent[]): Ev
     ...(lastImageDate !== undefined && { last_image_date: lastImageDate }),
     areas: event.areas.map((box) => [...box]),
     ...(imageCount !== undefined && { image_count: imageCount }),
+    images_searchable: imagesSearchable,
     ...(description !== undefined && { description }),
     license: event.license,
     non_commercial: event.nonCommercial,
@@ -343,7 +363,11 @@ function eventOutput(event: DisasterEvent, others: readonly DisasterEvent[]): Ev
 function formatEvent(event: EventOutput): string {
   return [
     `### ${escapeMarkdownInline(event.name)}`,
-    fieldLine({ event_id: event.event_id, publisher: event.publisher }),
+    fieldLine({
+      event_id: event.event_id,
+      publisher: event.publisher,
+      images_searchable: event.images_searchable,
+    }),
     fieldLine({
       event_date: event.event_date,
       first_image_date: event.first_image_date,

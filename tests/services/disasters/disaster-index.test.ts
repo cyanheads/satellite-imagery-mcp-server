@@ -122,11 +122,29 @@ describe('the events', () => {
       firstImageDate: '2026-02-15',
       lastImageDate: '2026-02-15',
       imageCount: 1,
+      imagesSearchable: 'all',
       license: 'CC-BY-NC-4.0',
       nonCommercial: true,
       credit: '© 2026 Vantor, Vantor Open Data Program, CC BY-NC 4.0',
       catalogUrl: `${VANTOR_URL}/Spain-Portugal-Flooding-Feb-2026/collection.json`,
     });
+  });
+
+  it('of Vantor count duplicate item links once', async () => {
+    const duplicate = `${VANTOR_URL}/Spain-Portugal-Flooding-Feb-2026/103001012263FC00.json`;
+    servePublishers(
+      network,
+      withDocument(`${VANTOR_URL}/Spain-Portugal-Flooding-Feb-2026/collection.json`, (document) => {
+        document.links = [
+          { rel: 'item', href: duplicate },
+          { rel: 'item', href: duplicate },
+          { rel: 'item', href: './103001012263FC00.json' },
+          { rel: 'item', href: './B040001100075610.json' },
+        ];
+      }),
+    );
+    const { events } = await read();
+    expect(events.find(({ eventId }) => eventId.startsWith('vantor/Spain'))?.imageCount).toBe(2);
   });
 
   it('of Maxar name both years of their images in the credit', async () => {
@@ -563,13 +581,27 @@ describe('a publisher', () => {
     expect(network.sentTo(VANTOR_FILES)).toHaveLength(5);
     expect(network.sentTo(MAXAR_FILES)).toHaveLength(7);
     expect(network.sentTo(PLANET_FILES)).toHaveLength(4);
-    const [search] = network.sentTo(HOT);
-    expect(Object.fromEntries(search?.url.searchParams ?? [])).toEqual({
+    const hotGets = network.sentTo(HOT);
+    expect(hotGets).toHaveLength(2);
+    const byCollection = new Map(
+      hotGets.map(({ url }) => [
+        url.searchParams.get('collections'),
+        Object.fromEntries(url.searchParams),
+      ]),
+    );
+    expect(byCollection.get('planet-opendata')).toEqual({
       collections: 'planet-opendata',
       sortby: '-datetime',
       limit: '1000',
       fields:
         'id,bbox,-geometry,-links,assets.visual.href,properties.datetime,properties.start_datetime,properties.end_datetime,properties.pl:strip_id',
+    });
+    expect(byCollection.get('vantor-opendata')).toEqual({
+      collections: 'vantor-opendata',
+      sortby: '-datetime',
+      limit: '1000',
+      fields:
+        'id,bbox,-geometry,-links,assets.visual.href,properties.datetime,properties.start_datetime,properties.end_datetime',
     });
   });
 });
@@ -580,11 +612,10 @@ describe('the scenes of Planet', () => {
     servePublishers(network, catalogs);
     network.on(HOT, scenesOf(catalogs, 3));
     const { events } = await read();
-    expect(network.sentTo(HOT).map(({ url }) => url.searchParams.get('token'))).toEqual([
-      null,
-      '3',
-      '6',
-    ]);
+    const planetGets = network
+      .sentTo(HOT)
+      .filter(({ url }) => url.searchParams.get('collections') === 'planet-opendata');
+    expect(planetGets.map(({ url }) => url.searchParams.get('token'))).toEqual([null, '3', '6']);
     // The last scene of all is one of the two of Melissa.
     expect(events.find(({ eventId }) => eventId.startsWith('planet/hurr'))?.imageCount).toBe(2);
   });
@@ -828,5 +859,429 @@ describe('other releases of an event', () => {
       eventOf('planet/nepal-monsoon', { ...GROUND, firstImageDate: '2026-08-01', lastImageDate });
     expect(otherReleases(flood, [until('2026-08-26')])).toHaveLength(1);
     expect(otherReleases(flood, [until('2026-08-25')])).toHaveLength(0);
+  });
+});
+
+describe('OpenAerialMap availability and missingAt', () => {
+  const KALMAEGI_BOX: Bbox = [120.488661, 14.822979, 121.139887, 15.672661];
+  const KALMAEGI_URL = `${MAXAR_URL}/Typhoon-Kalmaegi-Nov-2025/collection.json`;
+  const ICELAND_BOX: Bbox = [-22.34, 64.06, -22.25, 64.1];
+  const ICELAND_URL = `${MAXAR_URL}/Iceland-Volcano_Eruption-Dec-2023/collection.json`;
+  const MELISSA_MISSING_BOX: Bbox = [-74.118565, 17.809919, -73.141077, 18.79434];
+  const MELISSA_COPIED_BOX: Bbox = [-77.637434, 17.76726, -77.410872, 17.96887];
+
+  function addMaxarFixtureEvents(catalogs: Catalogs): Catalogs {
+    const root = catalogs.documents[`${MAXAR_URL}/catalog.json`];
+    if (!root?.links) throw new Error('Maxar catalog is recorded.');
+    root.links.push(
+      { rel: 'child', href: './Typhoon-Kalmaegi-Nov-2025/collection.json' },
+      { rel: 'child', href: './Iceland-Volcano_Eruption-Dec-2023/collection.json' },
+    );
+    catalogs.documents[KALMAEGI_URL] = {
+      id: 'Typhoon-Kalmaegi-Nov-2025',
+      title: 'Typhoon Kalmaegi Nov 2025',
+      license: 'CC-BY-NC-4.0',
+      links: [
+        { rel: 'child', href: './ard/acquisition_collections/1020010118801100_collection.json' },
+      ],
+      extent: {
+        spatial: { bbox: [[...KALMAEGI_BOX], [...KALMAEGI_BOX]] },
+        temporal: { interval: [['2025-03-04T00:00:00Z', '2025-11-14T00:00:00Z']] },
+      },
+    };
+    catalogs.documents[ICELAND_URL] = {
+      id: 'Iceland-Volcano_Eruption-Dec-2023',
+      title: 'Iceland Volcano Eruption Dec 2023',
+      license: 'CC-BY-NC-4.0',
+      links: [
+        { rel: 'child', href: './ard/acquisition_collections/105005005BDEA700_collection.json' },
+      ],
+      extent: {
+        spatial: { bbox: [[...ICELAND_BOX], [...ICELAND_BOX]] },
+        temporal: { interval: [['2023-07-08T13:11:29Z', '2023-07-08T13:11:29Z']] },
+      },
+    };
+    const melissa = catalogs.documents[MELISSA];
+    if (melissa?.extent?.spatial?.bbox) {
+      melissa.extent.spatial.bbox.push([...MELISSA_MISSING_BOX]);
+    }
+    catalogs.maxarScenes = [
+      {
+        id: '27-013113330031-105005005BDEA700',
+        collection: 'maxar-opendata',
+        bbox: [...ICELAND_BOX],
+        assets: {
+          visual: {
+            href: 'https://maxar-opendata.s3.amazonaws.com/events/Iceland-Volcano_Eruption-Dec-2023/ard/27/013113330031/2023-07-08/105005005BDEA700-visual.tif',
+          },
+        },
+        properties: { datetime: '2023-07-08T13:11:29Z' },
+      },
+      {
+        id: '19-033111220012-103001011E213900',
+        collection: 'maxar-opendata',
+        bbox: [...MELISSA_COPIED_BOX],
+        assets: {
+          visual: {
+            href: 'https://maxar-opendata.s3.amazonaws.com/events/Hurricane-Melissa-Oct-2025/ard/19/033111220012/2025-11-04/103001011E213900-visual.tif',
+          },
+        },
+        properties: { datetime: '2025-11-04T15:05:52Z' },
+      },
+    ];
+    return catalogs;
+  }
+
+  it('derives Planet availability from existing scenes (0 extra HOT requests) and Vantor availability from 1 GET', async () => {
+    const catalogs = recordedCatalogs();
+    // Leave out planet/nepal and vantor/Spain from HOT; make vantor/Bordeaux end early in HOT.
+    catalogs.scenes = catalogs.scenes.filter(
+      ({ assets }) => !assets.visual.href.includes('/nepal-flash-flood-2026-08-26/'),
+    );
+    catalogs.vantorScenes = [
+      {
+        id: 'B1400011003A5A10',
+        collection: 'vantor-opendata',
+        bbox: [-1.086605, 43.496796, -0.948278, 45.016811],
+        assets: {
+          visual: {
+            href: `${VANTOR_URL}/Bordeaux-France-Wildfire-July-2026/B1400011003A5A10.tif`,
+          },
+        },
+        properties: { datetime: '2026-07-25T00:00:00Z' },
+      },
+      {
+        id: 'B1200011008D3910',
+        collection: 'vantor-opendata',
+        bbox: [145.545269, 14.927683, 145.692452, 15.053585],
+        assets: {
+          visual: {
+            href: `${VANTOR_URL}/Marianas-Typhoon-Bavi-Jul-2026/B1200011008D3910.tif`,
+          },
+        },
+        properties: { datetime: '2026-07-03T00:46:39Z' },
+      },
+    ];
+    servePublishers(network, catalogs);
+    const { events } = await read();
+    const sentBefore = network.sentTo(HOT).length;
+    using budget = startCallBudget(new AbortController().signal);
+    const availability = await index.availabilityOf(
+      events.filter(({ publisher }) => publisher !== 'maxar'),
+      budget,
+      createMockContext(),
+    );
+    expect(network.sentTo(HOT).length).toBe(sentBefore);
+    expect(availability.get('planet/gironde-wildfire-2026')).toBe('all');
+    expect(availability.get('planet/nepal-flash-flood-2026-08-26')).toBe('none');
+    expect(availability.get('vantor/Marianas-Typhoon-Bavi-Jul-2026')).toBe('all');
+    expect(availability.get('vantor/Bordeaux-France-Wildfire-July-2026')).toBe('some');
+    expect(availability.get('vantor/Spain-Portugal-Flooding-Feb-2026')).toBe('none');
+  });
+
+  it('keeps Vantor events listed as unknown when HOT fails and retries after recovery', async () => {
+    const catalogs = recordedCatalogs();
+    servePublishers(network, catalogs);
+    const defaultHot = scenesOf(catalogs);
+    network.on(HOT, (request) =>
+      request.url.searchParams.get('collections') === 'vantor-opendata'
+        ? status(503)(request)
+        : defaultHot(request),
+    );
+    const { events, missing } = await read();
+    expect(missing).toEqual([]);
+    const spain = events.find(
+      ({ eventId }) => eventId === 'vantor/Spain-Portugal-Flooding-Feb-2026',
+    );
+    expect(spain?.imagesSearchable).toBe('unknown');
+
+    // HOT recovers; failure was not cached, so availabilityOf now resolves to 'all'.
+    network.on(HOT, defaultHot);
+    using budget = startCallBudget(new AbortController().signal);
+    const recovered = await index.availabilityOf(spain ? [spain] : [], budget, createMockContext());
+    expect(recovered.get('vantor/Spain-Portugal-Flooding-Feb-2026')).toBe('all');
+  });
+
+  it('probes Maxar lazily with escaped CQL2 LIKE, JS folder verification, 24 h cache, and uncached failures', async () => {
+    const catalogs = addMaxarFixtureEvents(recordedCatalogs());
+    servePublishers(network, catalogs);
+    const { events } = await read();
+    // events() never probes maxar-opendata.
+    expect(network.sentTo(HOT).filter(({ method }) => method === 'POST')).toHaveLength(0);
+
+    const kalmaegi = events.find(({ eventId }) => eventId === 'maxar/Typhoon-Kalmaegi-Nov-2025')!;
+    const iceland = events.find(
+      ({ eventId }) => eventId === 'maxar/Iceland-Volcano_Eruption-Dec-2023',
+    )!;
+    const melissa = events.find(({ eventId }) => eventId === 'maxar/Hurricane-Melissa-Oct-2025')!;
+
+    using budget = startCallBudget(new AbortController().signal);
+    const statusMap = await index.availabilityOf(
+      [kalmaegi, iceland, melissa],
+      budget,
+      createMockContext(),
+    );
+    expect(statusMap.get(kalmaegi.eventId)).toBe('none');
+    expect(statusMap.get(iceland.eventId)).toBe('all');
+    expect(statusMap.get(melissa.eventId)).toBe('some');
+
+    const posts = network.sentTo(HOT).filter(({ method }) => method === 'POST');
+    expect(posts).toHaveLength(3);
+    const icelandPost = posts.find(({ json: body }) =>
+      JSON.stringify(body).includes('Iceland-Volcano'),
+    );
+    expect(icelandPost?.json).toMatchObject({
+      collections: ['maxar-opendata'],
+      'filter-lang': 'cql2-json',
+      filter: {
+        op: 'like',
+        args: [
+          { property: 'assets.visual.href' },
+          '%/events/Iceland-Volcano\\_Eruption-Dec-2023/%',
+        ],
+      },
+      sortby: [{ field: 'datetime', direction: 'desc' }],
+      limit: 1,
+    });
+
+    // Cached for 24 h: second call sends 0 POSTs.
+    await index.availabilityOf([kalmaegi, iceland, melissa], budget, createMockContext());
+    expect(network.sentTo(HOT).filter(({ method }) => method === 'POST')).toHaveLength(3);
+
+    // JS startsWith(folder) rejects a false-positive LIKE match from another folder.
+    const spain = events.find(({ eventId }) => eventId === 'maxar/Floods-Spain-Oct24')!;
+    network.on(
+      HOT,
+      json({
+        features: [
+          {
+            id: 'wrong-folder',
+            bbox: [-0.4, 39.4, -0.3, 39.5],
+            assets: {
+              visual: {
+                href: 'https://maxar-opendata.s3.amazonaws.com/events/Other-Event/visual.tif',
+              },
+            },
+            properties: { datetime: '2024-11-10T00:00:00Z' },
+          },
+        ],
+      }),
+    );
+    const falseMatch = await index.availabilityOf([spain], budget, createMockContext());
+    expect(falseMatch.get(spain.eventId)).toBe('none');
+
+    // HOT failure yields 'unknown' and is not cached.
+    const helene = events.find(({ eventId }) => eventId === 'maxar/HurricaneHelene-Oct24')!;
+    network.on(HOT, status(503));
+    const failed = await runToEnd(async () => {
+      using b = startCallBudget(new AbortController().signal);
+      return await index.availabilityOf([helene], b, createMockContext());
+    });
+    expect(failed.value?.get(helene.eventId)).toBe('unknown');
+
+    network.on(HOT, scenesOf(catalogs));
+    using retryBudget = startCallBudget(new AbortController().signal);
+    const retried = await index.availabilityOf([helene], retryBudget, createMockContext());
+    expect(retried.get(helene.eventId)).toBe('none');
+  });
+
+  it('bounds concurrent Maxar probes to at most 3 in flight at once', async () => {
+    const catalogs = addMaxarFixtureEvents(recordedCatalogs());
+    servePublishers(network, catalogs);
+    const { events } = await read();
+    const maxarEvents = events.filter(({ publisher }) => publisher === 'maxar');
+    expect(maxarEvents.length).toBeGreaterThanOrEqual(6);
+
+    let inFlight = 0;
+    let peak = 0;
+    const baseReply = scenesOf(catalogs);
+    network.on(HOT, async (request) => {
+      if (request.method === 'POST') {
+        inFlight++;
+        peak = Math.max(peak, inFlight);
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        inFlight--;
+      }
+      return baseReply(request);
+    });
+    const { error } = await runToEnd(async () => {
+      using budget = startCallBudget(new AbortController().signal);
+      return await index.availabilityOf(maxarEvents, budget, createMockContext());
+    });
+    expect(error).toBeUndefined();
+    expect(peak).toBe(3);
+  });
+
+  it('scopes eventsFor and missingAt to requested publishers, reuses cached none, and checks touching listed areas', async () => {
+    const catalogs = addMaxarFixtureEvents(recordedCatalogs());
+    servePublishers(network, catalogs);
+    const ctx = createMockContext();
+    using budget = startCallBudget(new AbortController().signal);
+
+    // Area covered by no listed event -> reads Maxar S3 only, 0 Vantor/Planet, 0 HOT probes.
+    const nowhere = await index.missingAt({ bbox: [10, 50, 10.1, 50.1] }, ['maxar'], budget, ctx);
+    expect(nowhere).toEqual([]);
+    expect(network.sentTo(VANTOR_FILES)).toHaveLength(0);
+    expect(network.sentTo(PLANET_FILES)).toHaveLength(0);
+    expect(network.sentTo(HOT)).toHaveLength(0);
+
+    // Planet-only missingAt makes 0 requests (all listed Planet areas come from HOT).
+    expect(
+      await index.missingAt({ bbox: [...MELISSA_MISSING_BOX] }, ['planet'], budget, ctx),
+    ).toEqual([]);
+    expect(network.sentTo(PLANET_FILES)).toHaveLength(0);
+
+    // Missing listed area of partial event Melissa -> 1 POST with intersects, names Melissa.
+    const missingMelissa = await index.missingAt(
+      { bbox: [-73.8, 18.1, -73.7, 18.2] },
+      ['maxar'],
+      budget,
+      ctx,
+    );
+    expect(missingMelissa).toEqual([
+      { eventId: 'maxar/Hurricane-Melissa-Oct-2025', catalogUrl: MELISSA, publisher: 'maxar' },
+    ]);
+    expect(network.sentTo(HOT)).toHaveLength(1);
+
+    // Sub-box inside a copied Melissa area (ground between images) -> HOT has an item in that listed area -> NOT marked missing.
+    const copiedMelissa = await index.missingAt(
+      { bbox: [-77.55, 17.8, -77.5, 17.85] },
+      ['maxar'],
+      budget,
+      ctx,
+    );
+    expect(copiedMelissa).toEqual([]);
+    expect(network.sentTo(HOT)).toHaveLength(2);
+
+    // Pre-cache Kalmaegi as 'none' via availabilityOf -> missingAt makes 0 extra HOT requests.
+    const { events: maxarOnly } = await index.eventsFor(['maxar'], budget, ctx);
+    const kalmaegi = maxarOnly.find(
+      ({ eventId }) => eventId === 'maxar/Typhoon-Kalmaegi-Nov-2025',
+    )!;
+    await index.availabilityOf([kalmaegi], budget, ctx);
+    const hotCountBefore = network.sentTo(HOT).length;
+    const missingKalmaegi = await index.missingAt(
+      { bbox: [...KALMAEGI_BOX] },
+      ['maxar'],
+      budget,
+      ctx,
+    );
+    expect(missingKalmaegi).toEqual([
+      { eventId: kalmaegi.eventId, catalogUrl: KALMAEGI_URL, publisher: 'maxar' },
+    ]);
+    expect(network.sentTo(HOT)).toHaveLength(hotCountBefore);
+  });
+
+  it('splits antimeridian listed area boxes into a MultiPolygon in Maxar area probes and never marks missing on HOT failure', async () => {
+    const catalogs = recordedCatalogs();
+    const tongaUrl = `${MAXAR_URL}/tonga-volcano21/collection.json`;
+    catalogs.documents[tongaUrl] = {
+      id: 'tonga-volcano21',
+      title: 'Tonga Volcano',
+      license: 'CC-BY-NC-4.0',
+      extent: {
+        spatial: {
+          bbox: [
+            [179.9, -17, -179.8, -16.6],
+            [179.9, -17, -179.8, -16.6],
+          ],
+        },
+        temporal: { interval: [['2022-01-15T00:00:00Z', '2022-01-18T00:00:00Z']] },
+      },
+      links: [],
+    };
+    catalogs.maxarScenes = [];
+    servePublishers(network, catalogs);
+
+    const ctx = createMockContext();
+    using budget = startCallBudget(new AbortController().signal);
+    const missing = await index.missingAt(
+      { bbox: [179.95, -16.9, -179.9, -16.7] },
+      ['maxar'],
+      budget,
+      ctx,
+    );
+    expect(missing).toEqual([
+      { eventId: 'maxar/tonga-volcano21', catalogUrl: tongaUrl, publisher: 'maxar' },
+    ]);
+    const [post] = network.sentTo(HOT).filter(({ method }) => method === 'POST');
+    expect(post?.json).toMatchObject({
+      intersects: {
+        type: 'MultiPolygon',
+        coordinates: [
+          [
+            [
+              [179.9, -17],
+              [180, -17],
+              [180, -16.6],
+              [179.9, -16.6],
+              [179.9, -17],
+            ],
+          ],
+          [
+            [
+              [-180, -17],
+              [-179.8, -17],
+              [-179.8, -16.6],
+              [-180, -16.6],
+              [-180, -17],
+            ],
+          ],
+        ],
+      },
+    });
+
+    // Fresh index with HOT returning 503 -> failure is uncached and never claims the event is missing.
+    index = new PublisherDisasterIndex();
+    network.on(HOT, status(503));
+    const { value } = await runToEnd(async () => {
+      using b = startCallBudget(new AbortController().signal);
+      return await index.missingAt({ bbox: [179.95, -16.9, -179.9, -16.7] }, ['maxar'], b, ctx);
+    });
+    expect(value).toEqual([]);
+  });
+
+  it('degrades optional HOT availability probes to unknown when call budget expires, while still aborting on caller cancel', async () => {
+    const catalogs = addMaxarFixtureEvents(recordedCatalogs());
+    servePublishers(network, catalogs);
+    const { events } = await read();
+    const kalmaegi = events.find(({ eventId }) => eventId === 'maxar/Typhoon-Kalmaegi-Nov-2025')!;
+    const spain = events.find(
+      ({ eventId }) => eventId === 'vantor/Spain-Portugal-Flooding-Feb-2026',
+    )!;
+    const ctx = createMockContext();
+
+    // Expired call budget (caller NOT aborted) degrades Maxar availabilityOf, Maxar missingAt, and Vantor HOT read.
+    const expiredBudget = startCallBudget(new AbortController().signal, 1);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(expiredBudget.expired).toBe(true);
+    try {
+      const avail = await index.availabilityOf([kalmaegi], expiredBudget, ctx);
+      expect(avail.get(kalmaegi.eventId)).toBe('unknown');
+
+      const missing = await index.missingAt(
+        { bbox: [120.5, 14.9, 121.0, 15.5] },
+        ['maxar'],
+        expiredBudget,
+        ctx,
+      );
+      expect(missing).toEqual([]);
+
+      // Fresh index so Vantor HOT copy is cold when budget is already expired.
+      const fresh = new PublisherDisasterIndex();
+      const vantorAvail = await fresh.availabilityOf([spain], expiredBudget, ctx);
+      expect(vantorAvail.get(spain.eventId)).toBe('unknown');
+    } finally {
+      expiredBudget[Symbol.dispose]();
+    }
+
+    // Caller cancellation (budget NOT expired) still rethrows AbortError.
+    const caller = new AbortController();
+    caller.abort(new DOMException('Caller cancelled.', 'AbortError'));
+    using cancelledBudget = startCallBudget(caller.signal);
+    expect(cancelledBudget.expired).toBe(false);
+    await expect(index.availabilityOf([kalmaegi], cancelledBudget, ctx)).rejects.toThrow(
+      'Caller cancelled.',
+    );
   });
 });

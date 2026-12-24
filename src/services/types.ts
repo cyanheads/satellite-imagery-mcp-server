@@ -9,6 +9,7 @@ import type {
   CHANGE_KINDS,
   CLOUD_BASES,
   EXCLUSION_REASONS,
+  IMAGES_SEARCHABLE,
   LAND_COVER_CLASSES,
   LAYER_NAMES,
   MEASURES,
@@ -32,6 +33,9 @@ export type SourceChoice = (typeof SOURCE_CHOICES)[number];
 
 /** Publisher of disaster releases. Every publisher is also a source. */
 export type Publisher = (typeof PUBLISHERS)[number];
+
+/** How much of a disaster event's imagery is searchable in the OpenAerialMap copy. */
+export type ImagesSearchable = (typeof IMAGES_SEARCHABLE)[number];
 
 /** Band combination of a picture. */
 export type View = (typeof VIEWS)[number];
@@ -330,7 +334,7 @@ export interface Terrain {
 export interface Slopes {
   /** True when the sun reached a steep cell. */
   isSunlit: (cell: number) => boolean;
-  /** 1 for ground steeper than `THRESHOLDS.maxSlopePercent`, else 0. */
+  /** 1 for ground steeper than `THRESHOLDS.waterMaxSlopePercent`, else 0. */
   steep: Uint8Array;
 }
 
@@ -533,6 +537,8 @@ export interface DisasterEvent {
   /** Day of the earliest image, as YYYY-MM-DD. */
   firstImageDate?: string;
   imageCount?: number;
+  /** How much of the event's imagery is searchable in the OpenAerialMap copy, when already read. */
+  imagesSearchable?: ImagesSearchable;
   /** Day of the latest image, as YYYY-MM-DD. */
   lastImageDate?: string;
   license: string;
@@ -541,8 +547,24 @@ export interface DisasterEvent {
   publisher: Publisher;
 }
 
+/** A listed disaster event whose imagery over an area is verified missing from the searched OpenAerialMap copy. */
+export interface MissingRelease {
+  readonly catalogUrl: string;
+  readonly eventId: string;
+  readonly publisher: Publisher;
+}
+
 /** Lists the disaster releases. */
 export interface DisasterIndex {
+  /**
+   * How much of each event's imagery is searchable in the OpenAerialMap copy, keyed by `eventId`.
+   * Checks only the events given; Maxar checks run lazily, cached for a day, with failures uncached as `'unknown'`.
+   */
+  availabilityOf(
+    events: readonly DisasterEvent[],
+    budget: CallBudget,
+    ctx: Context,
+  ): Promise<ReadonlyMap<string, ImagesSearchable>>;
   /**
    * Every event known. `missing` names publishers whose catalog could not be read and of which no copy is held.
    * @throws `source_unavailable` when every publisher is missing
@@ -551,6 +573,25 @@ export interface DisasterIndex {
     budget: CallBudget,
     ctx: Context,
   ): Promise<{ events: readonly DisasterEvent[]; missing: readonly Publisher[] }>;
+  /**
+   * Events of the named publishers alone, without reading catalogs of publishers not asked for.
+   * @throws `source_unavailable` when every asked publisher is missing
+   */
+  eventsFor(
+    publishers: readonly Publisher[],
+    budget: CallBudget,
+    ctx: Context,
+  ): Promise<{ events: readonly DisasterEvent[]; missing: readonly Publisher[] }>;
+  /**
+   * Listed events of the named publishers that cover `area` and are verified missing from the searched OpenAerialMap copy there.
+   * Returns empty when no listed event covers `area`, when the touching listed areas hold scenes in the copy, or when availability cannot be verified.
+   */
+  missingAt(
+    area: Pick<ResolvedArea, 'bbox' | 'geometry'>,
+    publishers: readonly Publisher[],
+    budget: CallBudget,
+    ctx: Context,
+  ): Promise<readonly MissingRelease[]>;
 }
 
 // --- Raster functions ---

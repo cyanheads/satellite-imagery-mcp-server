@@ -62,6 +62,10 @@ function expectColor(found: string, painted: string): void {
   expect(farthest, `${found} is painted ${painted}`).toBeLessThanOrEqual(12);
 }
 
+/** Stands first in the notice of a burned area whose pass after was picked from the event of 2024-10-29. */
+const MAY_BURN_ON =
+  'The pass after is from 2024-11-10, 12 days after event_date, and ground that burned later is not in changed_km2. If the fire went on, call again with after set to a day once it was out.';
+
 describe('burned_area', () => {
   // Burn ratio before: 0.6. Its drop from west to east: none to 20%, 0.2 to 30%, 0.4 to 50%, 0.6 to 60%, 0.8 from there on.
   const before = sentinel2(BEFORE, {
@@ -127,10 +131,21 @@ describe('burned_area', () => {
     expect(result.change?.method.credits).toEqual([
       'Contains modified Copernicus Sentinel data 2024',
     ]);
-    expect(result).toMatchObject({ complete: true });
-    expect(result).not.toHaveProperty('notice');
+    expect(result).toMatchObject({ complete: true, notice: MAY_BURN_ON });
     expect(pictures).toHaveLength(3);
     expect(notInText({ result, text })).toEqual([]);
+  });
+
+  it('says that a fire can have burned on, also months later, unless the caller chose the pass after', async () => {
+    serve([before, after]);
+    const named = await compare({ ...ON_SQUARE, after: AFTER, change: 'burned_area' });
+    expect(named.result.after.scene?.scene_id).toBe(s2Id(AFTER));
+    expect(named.result).not.toHaveProperty('notice');
+    serve([before, sentinel2('2025-01-10')]);
+    const late = await compare({ ...ON_SQUARE, change: 'burned_area', search_days: 100 });
+    expect(late.result.notice).toBe(
+      'The pass after is from 2025-01-10, 73 days after event_date, and ground that burned later is not in changed_km2. If the fire went on, call again with after set to a day once it was out. The passes are 76 days apart in the calendar year, so seasonal change is part of the result.',
+    );
   });
 
   it('is drawn in the colors of its legend', async () => {
@@ -186,6 +201,54 @@ describe('burned_area', () => {
     expect(classesOf(result)).toMatchObject({ moderate_high: 2, high: 0 });
     expect(result.change?.method.formula).toContain('nir08');
   });
+
+  it('keeps measurements and 1024+ change maps identical for default, blank, 2048, and clamped size_px', async () => {
+    serve([before, after]);
+    const base = await compare({ ...ON_SQUARE, change: 'burned_area', size_px: 1024 });
+    const blank = await compare({ ...ON_SQUARE, change: 'burned_area', size_px: '' });
+    const omitted = await compare({ ...ON_SQUARE, change: 'burned_area', size_px: undefined });
+    const large = await compare({ ...ON_SQUARE, change: 'burned_area', size_px: 2048 });
+    const clamped = await compare({ ...ON_SQUARE, change: 'burned_area', size_px: 3000 });
+    for (const run of [base, blank, omitted, large, clamped]) {
+      expect(run.result.change).toMatchObject({
+        changed_km2: 1.92,
+        compared_percent: 72,
+        method: { pixel_m: 20 },
+        image: { width_px: 100, height_px: 100, m_per_px: 20, enlarged: false },
+      });
+    }
+    expect(blank.result).toEqual(base.result);
+    expect(omitted.result).toEqual(base.result);
+    expect(clamped.result.notice).toContain(
+      'size_px was lowered from 3000 to 2048, the largest value accepted.',
+    );
+  });
+
+  it('downsamples the change map when size_px is smaller than the measurement grid, without changing the figures', async () => {
+    serve([before, after]);
+    const full = await compare({ ...ON_SQUARE, change: 'burned_area', size_px: 1024 });
+    const small = await compare({ ...ON_SQUARE, change: 'burned_area', size_px: 64 });
+    expect(small.result.change).toMatchObject({
+      changed_km2: full.result.change?.changed_km2,
+      compared_percent: full.result.change?.compared_percent,
+      classes: full.result.change?.classes,
+      excluded: full.result.change?.excluded,
+      method: { pixel_m: 20 },
+      image: {
+        block: 3,
+        role: 'change_map',
+        width_px: 64,
+        height_px: 64,
+        m_per_px: 31.3,
+        enlarged: false,
+      },
+    });
+    const decoded = decodeJpeg(small.pictures[2] ?? new Uint8Array());
+    expect({ width: decoded.width, height: decoded.height }).toEqual({ width: 64, height: 64 });
+    expectColor(colorAt(small.pictures[2], 75, 50), '#A50026');
+    expectColor(colorAt(small.pictures[2], 10, 50), '#ACACAC');
+    expect(notInText({ result: small.result, text: small.text })).toEqual([]);
+  });
 });
 
 describe('vegetation', () => {
@@ -215,10 +278,41 @@ describe('vegetation', () => {
     expect(result.change?.after_median).toBeCloseTo(0.4, 2);
     // From 20 August to 10 November.
     expect(result.notice).toBe(
-      'The passes are 82 days apart, so seasonal change is part of the result.',
+      'The passes are 82 days apart in the calendar year, so seasonal change is part of the result.',
     );
     expect(notInText({ result, text })).toEqual([]);
   });
+
+  it.each([
+    ['like-season across years', '2025-07-02', '2026-07-07', undefined],
+    ['wraparound across New Year', '2024-12-28', '2025-01-02', undefined],
+    ['wraparound across multiple years', '2022-12-28', '2026-01-02', undefined],
+    ['60 days in a non-leap year', '2025-02-28', '2025-04-29', undefined],
+    ['61 days in a non-leap year', '2025-02-28', '2025-04-30', 61],
+    ['60 days in a leap year', '2024-02-28', '2024-04-28', undefined],
+    ['61 days in a leap year', '2024-02-28', '2024-04-29', 61],
+    ['leap day to Feb 28 next year', '2024-02-29', '2025-02-28', undefined],
+    ['leap day to Mar 1 two years later', '2024-02-29', '2026-03-01', undefined],
+    ['two leap days four years apart', '2020-02-29', '2024-02-29', undefined],
+    ['opposite seasons across years', '2024-07-01', '2026-01-01', 181],
+  ])(
+    'measures seasonal distance in the calendar year: %s',
+    async (_, first, second, expectedDays) => {
+      serve([green(first), green(second)]);
+      const { result, text } = await compareDays(s2Id(first), s2Id(second), {
+        ...ON_SQUARE,
+        change: 'vegetation',
+      });
+      if (expectedDays === undefined) {
+        expect(result).not.toHaveProperty('notice');
+      } else {
+        expect(result.notice).toBe(
+          `The passes are ${expectedDays} days apart in the calendar year, so seasonal change is part of the result.`,
+        );
+      }
+      expect(notInText({ result, text })).toEqual([]);
+    },
+  );
 
   it('counts and colors a geometry alone', async () => {
     const lost = sentinel2(AFTER, { paint: { B08: stored(0.2), B04: stored(0.2) } });
@@ -249,6 +343,23 @@ describe('vegetation', () => {
     // 0.2 of a stretch to 0.5 lies at 60 + 0.4 * 140 = 116.
     expectColor(colorAt(map, 75, 25), '#747474');
     expect(notInText({ result, text })).toEqual([]);
+
+    // Reduced map with geometry keeps figures and method.pixel_m on the 200x200 measurement grid.
+    const small = await compare({
+      ...ON_SQUARE,
+      bbox: undefined,
+      geometry: { type: 'Polygon', coordinates: [ring] },
+      change: 'vegetation',
+      size_px: 64,
+    });
+    expect(small.result.change).toMatchObject({
+      changed_km2: 3,
+      compared_percent: 100,
+      method: { pixel_m: 10 },
+      image: { width_px: 64, height_px: 64, m_per_px: 31.3, enlarged: false },
+    });
+    expectColor(colorAt(small.pictures[2], 25, 25), '#D55E00');
+    expectColor(colorAt(small.pictures[2], 75, 25), '#747474');
   });
 
   it('of a geometry thinner than a pixel is counted over the box around it, and says so', async () => {
@@ -347,6 +458,19 @@ describe('open_water', () => {
     );
     expect(totalPercent(result)).toBeCloseTo(100, 6);
   });
+
+  it('gives no seasonal notice even when passes are over 60 calendar days apart', async () => {
+    serve([
+      sentinel2('2024-03-01', { paint: bands([100, LAND]) }),
+      sentinel2('2024-07-01', { paint: bands([100, WATER]) }),
+    ]);
+    const { result } = await compareDays(s2Id('2024-03-01'), s2Id('2024-07-01'), {
+      ...ON_SQUARE,
+      change: 'open_water',
+    });
+    expect(result.change?.status).toBe('measured');
+    expect(result).not.toHaveProperty('notice');
+  });
 });
 
 describe('the passes a change is measured from', () => {
@@ -381,7 +505,7 @@ describe('the passes a change is measured from', () => {
     expect(result.after).toMatchObject({ status: 'usable', scene: { scene_id: s2Id(AFTER) } });
     expect(result.after.scene?.area_clear_percent).toBeCloseTo(85, 0);
     expect(result.notice).toBe(
-      `The after pass is clear over ${result.after.scene?.area_clear_percent}% of the area, and ${s2Id('2024-11-15')} of 2024-11-15 over 100%. Pass that as after to judge more of the ground.`,
+      `${MAY_BURN_ON} The after pass is clear over ${result.after.scene?.area_clear_percent}% of the area, and ${s2Id('2024-11-15')} of 2024-11-15 over 100%. Pass that as after to judge more of the ground.`,
     );
     const next = await compare({
       ...ON_SQUARE,
@@ -406,7 +530,7 @@ describe('ground the source could not classify', () => {
     expect(result.before.scene).not.toHaveProperty('area_unclassified_percent');
     expect(result.change?.compared_percent).toBe(100);
     expect(result.notice).toBe(
-      `sentinel-2 could not classify ${area_unclassified_percent}% of the after pass, and that ground was measured as clear. It is often the edge of cloud, burned ground, or coastal water; the after picture shows which.`,
+      `${MAY_BURN_ON} sentinel-2 could not classify ${area_unclassified_percent}% of the after pass, and that ground was measured as clear. It is often the edge of cloud, burned ground, or coastal water; the after picture shows which.`,
     );
     expect(notInText({ result, text })).toEqual([]);
   });
@@ -415,7 +539,7 @@ describe('ground the source could not classify', () => {
     serve([sentinel2(BEFORE), sentinel2(AFTER, unclassified(5))]);
     const { result } = await compare({ ...ON_SQUARE, change: 'burned_area' });
     expect(result.after.scene?.area_unclassified_percent).toBeCloseTo(5, 0);
-    expect(result).not.toHaveProperty('notice');
+    expect(result.notice).toBe(MAY_BURN_ON);
     serve([sentinel2(BEFORE), sentinel2(AFTER, unclassified(60))]);
     expect((await compare(ON_SQUARE)).result).not.toHaveProperty('notice');
   });

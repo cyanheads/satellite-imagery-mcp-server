@@ -12,6 +12,7 @@ import {
   cutSearchNotice,
   detailNotice,
   listed,
+  neverHereNotice,
   outOfRangeNotice,
   radarAdvice,
   smallNotice,
@@ -150,6 +151,40 @@ describe('advice', () => {
   });
 });
 
+describe('neverHereNotice', () => {
+  it('keeps "at any date" verbatim for non-publisher sources', () => {
+    expect(neverHereNotice(['sentinel-2', 'landsat'])).toBe(
+      'sentinel-2 and landsat have no image of this area at any date. Their coverage: land and coast, not the poles.',
+    );
+    expect(neverHereNotice(['naip'])).toBe(
+      'naip has no image of this area at any date. Its coverage: United States, every 2 to 3 years.',
+    );
+    expect(neverHereNotice(['openaerialmap'])).toBe(
+      'openaerialmap has no image of this area at any date. Its coverage: Places where someone uploaded an image.',
+    );
+  });
+
+  it('uses searched-catalog wording without "at any date" for disaster publishers', () => {
+    const maxar = neverHereNotice(['maxar']);
+    expect(maxar).not.toContain('at any date');
+    expect(maxar).toContain('searched OpenAerialMap catalog');
+    expect(maxar).toContain('maxar');
+
+    const allPublishers = neverHereNotice(['vantor', 'maxar', 'planet']);
+    expect(allPublishers).not.toContain('at any date');
+    expect(allPublishers).toContain('vantor, maxar, or planet');
+  });
+
+  it('partitions mixed sources so non-publishers keep "at any date" and publishers do not', () => {
+    const mixed = neverHereNotice(['naip', 'maxar']);
+    expect(mixed).toContain(
+      'naip has no image of this area at any date. Its coverage: United States, every 2 to 3 years.',
+    );
+    expect(mixed).toContain('searched OpenAerialMap catalog holds no maxar image');
+    expect(mixed).not.toMatch(/maxar.*at any date/);
+  });
+});
+
 describe('the days searched', () => {
   it('lie outside the archive when no source has images of them', () => {
     expect(outOfRangeNotice(['sentinel-2'], '2015-05-01', '2015-05-31')).toBe(
@@ -157,7 +192,7 @@ describe('the days searched', () => {
     );
     expect(outOfRangeNotice(['sentinel-2'], '2015-05-01', '2015-06-01')).toBeUndefined();
     expect(outOfRangeNotice(['maxar'], '2025-12-01', '2026-01-31')).toBe(
-      'The days searched lie outside the archive: maxar images run from 2010-06 to 2025-11.',
+      'The days searched lie outside the archive: maxar images in the searched OpenAerialMap copy run from 2010-06 to 2025-11.',
     );
     expect(outOfRangeNotice(['maxar', 'vantor'], '2026-01-01', '2026-01-31')).toBeUndefined();
     expect(outOfRangeNotice(['openaerialmap'], undefined, '1990-01-01')).toBeUndefined();

@@ -76,8 +76,9 @@ export function recordFrom(item: Item): CatalogRecord {
  */
 export function catalogOf(items: readonly Item[], pageSize = Number.POSITIVE_INFINITY): Reply {
   return (request) => {
-    const { box, collections, datetime, ids, limit, token } = searchIn(request);
+    const { boxes, collections, datetime, ids, likePattern, limit, token } = searchIn(request);
     const [from, to] = datetime.split('/').map((time) => Date.parse(time));
+    const hrefMatch = likePattern === undefined ? undefined : likeToRegex(likePattern);
     const found = items
       .filter(
         (item) =>
@@ -85,7 +86,8 @@ export function catalogOf(items: readonly Item[], pageSize = Number.POSITIVE_INF
           (!ids || ids.includes(item.id)) &&
           !(lastMs(item) < (from ?? Number.NaN)) &&
           !(firstMs(item) > (to ?? Number.NaN)) &&
-          meets(item.bbox, box),
+          (boxes.length === 0 || boxes.some((box) => meets(item.bbox, box))) &&
+          (!hrefMatch || hrefMatch.test(String(item.assets?.visual?.href ?? ''))),
       )
       .sort((a, b) => firstMs(b) - firstMs(a));
     const start = Number(token ?? 0);
@@ -106,9 +108,11 @@ export function catalogOf(items: readonly Item[], pageSize = Number.POSITIVE_INF
 
 interface Search {
   box: number[];
+  boxes: number[][];
   collections: string[];
   datetime: string;
   ids: string[] | undefined;
+  likePattern: string | undefined;
   limit: number;
   token: string | undefined;
 }
@@ -116,19 +120,67 @@ interface Search {
 /** What a request asks a catalog for, in either form. */
 export function searchIn({ json: sent, url }: SentRequest): Search {
   const given = (sent ?? Object.fromEntries(url.searchParams)) as Record<string, unknown>;
-  const { collections, datetime = '../..', ids, intersects, limit, token } = given;
+  const { collections, datetime = '../..', filter, ids, intersects, limit, token } = given;
   const list = (value: unknown) => (Array.isArray(value) ? value : String(value).split(','));
-  const outline = typeof intersects === 'string' ? JSON.parse(intersects) : intersects;
-  const [ring] = (outline as { coordinates: [number, number][][] }).coordinates;
-  const [southWest, , northEast] = ring ?? [];
+  const boxes = boxesOf(intersects);
   return {
-    box: [...(southWest ?? []), ...(northEast ?? [])],
+    box: boxes[0] ?? [],
+    boxes,
     collections: list(collections),
     datetime: String(datetime),
     ids: ids === undefined ? undefined : list(ids),
+    likePattern: likePatternOf(filter),
     limit: Number(limit),
     token: token === undefined ? undefined : String(token),
   };
+}
+
+function boxesOf(intersects: unknown): number[][] {
+  if (intersects === undefined) return [];
+  const outline = (typeof intersects === 'string' ? JSON.parse(intersects) : intersects) as {
+    coordinates?: unknown[];
+    type?: string;
+  };
+  if (outline.type === 'MultiPolygon') {
+    return ((outline.coordinates ?? []) as [number, number][][][]).map(boxOfPolygon);
+  }
+  return [boxOfPolygon((outline.coordinates ?? []) as [number, number][][])];
+}
+
+function boxOfPolygon(polygon: [number, number][][]): number[] {
+  const [ring] = polygon;
+  const [southWest, , northEast] = ring ?? [];
+  return [...(southWest ?? []), ...(northEast ?? [])];
+}
+
+function likePatternOf(filter: unknown): string | undefined {
+  if (typeof filter !== 'object' || filter === null) return;
+  const { args, op } = filter as { args?: unknown[]; op?: string };
+  if (op !== 'like' || !Array.isArray(args)) return;
+  return typeof args[1] === 'string' ? args[1] : undefined;
+}
+
+/** Converts a SQL/CQL2 LIKE pattern (with `\` as escape character) to a RegExp. */
+function likeToRegex(pattern: string): RegExp {
+  let source = '^';
+  for (let i = 0; i < pattern.length; i++) {
+    const ch = pattern[i] ?? '';
+    if (ch === '\\' && i + 1 < pattern.length) {
+      i++;
+      source += escapeRegex(pattern[i] ?? '');
+    } else if (ch === '%') {
+      source += '.*';
+    } else if (ch === '_') {
+      source += '.';
+    } else {
+      source += escapeRegex(ch);
+    }
+  }
+  return new RegExp(`${source}$`);
+}
+
+function escapeRegex(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
 function firstMs({ properties }: Item): number {

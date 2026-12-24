@@ -5,10 +5,12 @@
 
 import { roundPercent, roundPixelM } from '@/mcp-server/tools/shared/outputs.js';
 import type { Grid } from '@/services/geo/grid.js';
-import { LIMITS, SOURCES } from '@/services/reference/reference-tables.js';
+import { isPublisher, LIMITS, SOURCES } from '@/services/reference/reference-tables.js';
+import { partReached } from '@/services/selection/pass-order.js';
 import { hasView } from '@/services/selection/search-scope.js';
 import type {
   AreaCheck,
+  MissingRelease,
   Pass,
   ResolvedArea,
   SceneSource,
@@ -59,6 +61,14 @@ export function cutPlaceNotice({ adjusted }: Pick<ResolvedArea, 'adjusted'>): st
     : undefined;
 }
 
+/** Data of the failure for a named pass without pixels on the grid of an area. An upload of one street is lost in the area of a city, so its own box is the way to see it. Empty for a pass whose outline runs over the whole area. */
+export function reachedPartHint(pass: Pass, area: ResolvedArea): { recovery?: { hint: string } } {
+  const part = partReached(pass, area);
+  if (!part) return {};
+  const hint = `The outline of this image reaches only a part of the area. Pass bbox as [${part.join(', ')}], without the other area fields, to see that part, or take another scene_id from imagery_find_scenes.`;
+  return { recovery: { hint } };
+}
+
 /** Says that the sensor has few pixels over the area. A picture that is small because `size_px` asked for it gets no such line. */
 export function smallNotice(
   { height, pixelM, width }: Grid,
@@ -96,7 +106,7 @@ export function copyNotice(servedBy: readonly (ServedBy | undefined)[]): string 
 export function cutSearchNotice(completeBackTo: string | undefined): string | undefined {
   return completeBackTo === undefined
     ? undefined
-    : `The search stopped at ${LIMITS.searchRecords} records, so passes before ${completeBackTo} are missing. Pass a smaller area or a later date to reach them.`;
+    : `The search stopped at ${LIMITS.searchRecords} records, so passes before ${completeBackTo} are missing. Pass a smaller area or an earlier date to reach them.`;
 }
 
 /** Cloud a pass was judged by, in words: counted over the area, or else the provider's figure. */
@@ -126,9 +136,14 @@ export function adviceOf(ways: readonly (string | false | undefined)[]): string 
   return advice ? `${advice.charAt(0).toUpperCase()}${advice.slice(1)}.` : undefined;
 }
 
+const LIST_FORMATS = {
+  conjunction: new Intl.ListFormat('en', { type: 'conjunction' }),
+  disjunction: new Intl.ListFormat('en', { type: 'disjunction' }),
+} as const;
+
 /** Names in a sentence, such as `vantor, maxar, and planet`. */
 export function listed(names: readonly string[], type: 'conjunction' | 'disjunction'): string {
-  return new Intl.ListFormat('en', { type }).format(names);
+  return LIST_FORMATS[type].format(names);
 }
 
 /** Says which of the sources can't show a view, and what it has instead. Nothing when all of them can. */
@@ -144,16 +159,55 @@ export function isCloudJudged(source: SceneSource): boolean {
   return source !== 'sentinel-1' && source !== 'naip';
 }
 
-/** Says that sources have no image of an area whatever the date, and where they do have some. No other date can help then. */
-export function neverHereNotice(sources: readonly SceneSource[]): string {
-  const [have, their] = sources.length === 1 ? ['has', 'Its'] : ['have', 'Their'];
+/** Most missing listed events named one by one in a notice. */
+const NAMED_MISSING = 3;
+
+/** Names listed disaster events whose imagery over an area is verified missing from the searched copy. */
+export function missingReleasesNotice(missing: readonly MissingRelease[]): string | undefined {
+  if (missing.length === 0) return;
+  const shown = missing
+    .slice(0, NAMED_MISSING)
+    .map(({ catalogUrl, eventId }) => `${eventId} (${catalogUrl})`);
+  const more = missing.length > NAMED_MISSING ? `, and ${missing.length - NAMED_MISSING} more` : '';
+  const heading =
+    missing.length === 1
+      ? 'Listed event missing from the searched copy here'
+      : 'Listed events missing from the searched copy here';
+  return `${heading}: ${shown.join(', ')}${more}.`;
+}
+
+/** Says that sources have no image of an area, and where they do have some. Non-publishers keep "at any date"; disaster publishers scope the statement to the searched OpenAerialMap catalog. */
+export function neverHereNotice(
+  sources: readonly SceneSource[],
+  missingReleases: readonly MissingRelease[] = [],
+): string {
+  const other = sources.filter((source) => !isPublisher(source));
+  const publishers = sources.filter(isPublisher);
+  const parts: string[] = [];
+  if (other.length > 0) {
+    const have = other.length === 1 ? 'has' : 'have';
+    parts.push(
+      `${listed(other, 'conjunction')} ${have} no image of this area at any date. ${coverageSentence(other)}`,
+    );
+  }
+  if (publishers.length > 0) {
+    const missing = missingReleasesNotice(missingReleases);
+    parts.push(
+      `The searched OpenAerialMap catalog holds no ${listed(publishers, 'disjunction')} image of this area. ${coverageSentence(publishers)}${missing ? ` ${missing}` : ''}`,
+    );
+  }
+  return parts.join(' ');
+}
+
+function coverageSentence(sources: readonly SceneSource[]): string {
+  const their = sources.length === 1 ? 'Its' : 'Their';
   const coverages = Map.groupBy(sources, (source) =>
     SOURCES[source].kind === 'regular' ? 'land and coast, not the poles' : SOURCES[source].coverage,
   );
   const covered = Array.from(coverages, ([coverage, names]) =>
     coverages.size === 1 ? coverage : `${coverage} (${names.join(', ')})`,
   );
-  return `${listed(sources, 'conjunction')} ${have} no image of this area at any date. ${their} coverage: ${covered.join('; ')}.`;
+  return `${their} coverage: ${covered.join('; ')}.`;
 }
 
 /** Says that the days searched lie outside the time a source has images of. */
@@ -163,9 +217,14 @@ export function outOfRangeNotice(
   to: string,
 ): string | undefined {
   const spans = sources.flatMap((source) => {
-    const { from: first = '', until = '9999' } = SOURCES[source];
+    const { from: first = '', until = '9999', untilScope } = SOURCES[source];
     if (to.slice(0, 7) >= first && (from ?? '').slice(0, 7) <= until) return [];
-    return [`${source} images run from ${first}${until === '9999' ? ' on' : ` to ${until}`}`];
+    if (until === '9999') return [`${source} images run from ${first} on`];
+    return [
+      untilScope
+        ? `${source} images in ${untilScope} run from ${first} to ${until}`
+        : `${source} images run from ${first} to ${until}`,
+    ];
   });
   return spans.length === sources.length
     ? `The days searched lie outside the archive: ${listed(spans, 'conjunction')}.`

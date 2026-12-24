@@ -3,11 +3,11 @@
  * @module services/raster/radar-change
  */
 
-import { type CellSpacing, cellSpacing } from '@/services/geo/grid.js';
+import { type CellSpacing, cellSpacing, RADIANS } from '@/services/geo/grid.js';
 import { LIMIT_SLACK } from '@/services/raster/indices.js';
 import { dropSmallGroups } from '@/services/raster/pixel-groups.js';
 import { bytesFrom } from '@/services/raster/pixel-values.js';
-import { steepGround } from '@/services/raster/slope.js';
+import { type SteepRule, steepGround } from '@/services/raster/slope.js';
 import { EXCLUSION_REASONS, THRESHOLDS } from '@/services/reference/reference-tables.js';
 import type { BandValues, ChangeResult, LayerStack, RadarChangeInput } from '@/services/types.js';
 
@@ -15,6 +15,11 @@ import type { BandValues, ChangeResult, LayerStack, RadarChangeInput } from '@/s
 const NO_DATA = EXCLUSION_REASONS.indexOf('no_data') + 1;
 const PERMANENT_WATER = EXCLUSION_REASONS.indexOf('permanent_water') + 1;
 const STEEP_TERRAIN = EXCLUSION_REASONS.indexOf('steep_terrain') + 1;
+
+const STEEP: SteepRule = {
+  abovePercent: 100 * Math.tan(THRESHOLDS.radarMaxSlopeDegrees * RADIANS),
+  reachM: THRESHOLDS.radarSlopeReachM,
+};
 
 /** Keeps a cell whose center lies on the smoothing radius inside it, whichever way its distance was rounded. */
 const RADIUS_SLACK_M = 0.001;
@@ -37,7 +42,7 @@ function excludedGround(input: RadarChangeInput): Uint8Array {
   const { after, before, seasonality } = input;
   const vhBefore = vhOf(before);
   const vhAfter = vhOf(after);
-  const steep = steepGround(input);
+  const steep = steepGround(input, STEEP);
   return bytesFrom(seasonality, (months, pixel) => {
     const measured =
       before.valid[pixel] === 1 &&

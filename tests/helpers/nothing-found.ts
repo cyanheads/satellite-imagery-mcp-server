@@ -24,9 +24,13 @@ export function serveNothing(network: FakeNetwork): void {
   network.on(GEOCODER, json([]));
   network.on(PLANETARY, none);
   network.on(EARTH_SEARCH, none);
-  // The disaster index lists all scenes of Planet. Every search over an area names it.
+  // The disaster index lists all scenes of Planet. Every search over an area or CQL2 availability probe finds nothing.
   network.on(HOT, (request) =>
-    (request.url.searchParams.has('intersects') ? none : scenes)(request),
+    (request.method === 'POST' ||
+      request.url.searchParams.has('intersects') ||
+      request.url.searchParams.get('collections') !== 'planet-opendata'
+      ? none
+      : scenes)(request),
   );
   network.on(HOT_LICENSE, json({ id: 'openaerialmap', license: 'CC-BY-4.0' }));
   for (const files of [VANTOR_FILES, MAXAR_FILES, PLANET_FILES]) {

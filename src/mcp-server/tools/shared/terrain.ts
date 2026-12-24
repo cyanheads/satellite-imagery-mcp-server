@@ -6,9 +6,13 @@
 import type { Context } from '@cyanheads/mcp-ts-core';
 import { ifReadable } from '@/mcp-server/tools/shared/in-turn.js';
 import type { Grid } from '@/services/geo/grid.js';
-import { type Heights, steepGround } from '@/services/raster/slope.js';
+import { ELEVATION_PIXEL_M, type Heights, steepGround } from '@/services/raster/slope.js';
 import { sunlight } from '@/services/raster/sunlight.js';
-import { SLOPE_CREDIT, WATER_RECORD_CREDIT } from '@/services/reference/reference-tables.js';
+import {
+  SLOPE_CREDIT,
+  THRESHOLDS,
+  WATER_RECORD_CREDIT,
+} from '@/services/reference/reference-tables.js';
 import { getServices } from '@/services/registry.js';
 import { type CallBudget, startCallBudget } from '@/services/shared/call-budget.js';
 import type { Terrain } from '@/services/types.js';
@@ -55,7 +59,12 @@ export async function readTerrain(
     elevationValid: relief.valid,
     grid,
   };
-  const steep = heights && steepGround(heights);
+  const steep =
+    heights &&
+    steepGround(heights, {
+      abovePercent: THRESHOLDS.waterMaxSlopePercent,
+      reachM: ELEVATION_PIXEL_M,
+    });
   return {
     credits: [
       ...(record && hasFigure(record) ? [WATER_RECORD_CREDIT] : []),

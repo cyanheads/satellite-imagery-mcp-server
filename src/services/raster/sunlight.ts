@@ -6,6 +6,7 @@
 import { cellSpacing, type Grid, RADIANS } from '@/services/geo/grid.js';
 import { ELEVATION_PIXEL_M, gradients, type Heights } from '@/services/raster/slope.js';
 import { THRESHOLDS } from '@/services/reference/reference-tables.js';
+import { DAY_MS } from '@/services/shared/time.js';
 
 /** Direction to the sun. */
 export interface SunPosition {
@@ -17,7 +18,6 @@ export interface SunPosition {
 
 /** Noon on 2000-01-01 in UTC, which the formulas count days from. */
 const EPOCH_MS = Date.UTC(2000, 0, 1, 12);
-const DAY_MS = 86_400_000;
 
 /** Ground that rises less than this above the line to the sun casts no shadow, in meters. The elevation data is no more exact. */
 const SHADOW_SLACK_M = 5;
@@ -67,7 +67,7 @@ export function sunlight(heights: Heights, at: string): (cell: number) => boolea
   const east = Math.cos(elevationRad) * Math.sin(azimuthRad);
   const north = Math.cos(elevationRad) * Math.cos(azimuthRad);
 
-  const gradientAt = gradients(heights);
+  const gradientAt = gradients(heights, ELEVATION_PIXEL_M);
   const { southM, widthM } = cellSpacing(grid);
   const rowM = ((southM.at(-1) ?? 0) - (southM[0] ?? 0)) / Math.max(1, height - 1);
   const highestM = elevation.reduce(
