@@ -4,11 +4,9 @@
  */
 
 import type { BothSides } from '@/mcp-server/tools/compare-dates/sides.js';
-import { daysFrom, utcDay } from '@/mcp-server/tools/shared/dates.js';
+import { daysBetween, daysFrom, utcDay } from '@/mcp-server/tools/shared/dates.js';
 import type { Days } from '@/services/selection/pass-order.js';
 import type { Pass } from '@/services/types.js';
-
-const DAY_MS = 86_400_000;
 
 /** Radar passes of one side. */
 export interface RadarSide {
@@ -29,7 +27,9 @@ export function sharedOrbits({ after, before }: BothSides<RadarSide>): number[] 
     const second = after.passes.find(isOnOrbit);
     if (!first || !second) return [];
     const astray = daysAstray(first, before.days) + daysAstray(second, after.days);
-    return [{ apart: daysApart(first, second), astray, orbit, secondMs: timeOf(second) }];
+    // Passes of one orbit come back within seconds of the same time of day, so the days are whole.
+    const apart = daysBetween(first.takenAt, second.takenAt);
+    return [{ apart, astray, orbit, secondMs: Date.parse(second.takenAt) }];
   });
   return pairs
     .sort((a, b) => a.astray - b.astray || a.apart - b.apart || a.secondMs - b.secondMs)
@@ -39,13 +39,4 @@ export function sharedOrbits({ after, before }: BothSides<RadarSide>): number[] 
 /** Days between a pass and the days wanted, whichever comes first. */
 function daysAstray({ takenAt }: Pass, days: Days): number {
   return Math.abs(daysFrom(days, utcDay(takenAt)));
-}
-
-/** Whole days between two passes. Passes of one orbit come back within seconds of the same time of day. */
-function daysApart(first: Pass, second: Pass): number {
-  return Math.round((timeOf(second) - timeOf(first)) / DAY_MS);
-}
-
-function timeOf({ takenAt }: Pass): number {
-  return Date.parse(takenAt);
 }

@@ -6,6 +6,7 @@
 import { roundPercent, roundPixelM } from '@/mcp-server/tools/shared/outputs.js';
 import type { Grid } from '@/services/geo/grid.js';
 import { LIMITS, SOURCES } from '@/services/reference/reference-tables.js';
+import { hasView } from '@/services/selection/search-scope.js';
 import type {
   AreaCheck,
   Pass,
@@ -13,6 +14,7 @@ import type {
   SceneSource,
   ServedBy,
   SourceChoice,
+  View,
 } from '@/services/types.js';
 
 /** Parts of a notice. The ones that do not apply are `undefined`. */
@@ -74,7 +76,7 @@ export function unknownCloudNotice(
   { source }: Pick<Pass, 'source'>,
   { cloud }: AreaCheck,
 ): string | undefined {
-  if (cloud !== undefined || source === 'sentinel-1' || source === 'naip') return;
+  if (cloud !== undefined || !isCloudJudged(source)) return;
   // Most planet images do come with one.
   const lacks =
     source === 'planet'
@@ -127,6 +129,19 @@ export function adviceOf(ways: readonly (string | false | undefined)[]): string 
 /** Names in a sentence, such as `vantor, maxar, and planet`. */
 export function listed(names: readonly string[], type: 'conjunction' | 'disjunction'): string {
   return new Intl.ListFormat('en', { type }).format(names);
+}
+
+/** Says which of the sources can't show a view, and what it has instead. Nothing when all of them can. */
+export function viewProblem(sources: readonly SceneSource[], view: View): string | undefined {
+  const blind = sources.find((source) => !hasView(source, view));
+  return (
+    blind && `${blind} has no ${view} view. It has ${listed(SOURCES[blind].views, 'conjunction')}.`
+  );
+}
+
+/** True for a source whose cloud can be judged. A radar sees through cloud, and naip publishes no figure. */
+export function isCloudJudged(source: SceneSource): boolean {
+  return source !== 'sentinel-1' && source !== 'naip';
 }
 
 /** Says that sources have no image of an area whatever the date, and where they do have some. No other date can help then. */

@@ -5,6 +5,7 @@
 
 import { SOURCE_ALIASES } from '@/services/reference/reference-tables.js';
 import { normalizeText } from '@/services/shared/text.js';
+import { dayFromStamp, isDay } from '@/services/shared/time.js';
 import type { CatalogRecord, SceneSource } from '@/services/types.js';
 
 /** What a scene ID says, and what a search needs to find its pass. */
@@ -106,8 +107,7 @@ function parseLandsat(name: string): SceneReference | undefined {
 
 /** `undefined` when the digits are not a day of the calendar. */
 function onDay(source: SceneSource, date: string, name: string): SceneReference | undefined {
-  const day = date.replace(/^(\d{4})(\d{2})(\d{2})$/, '$1-$2-$3');
-  const time = new Date(`${day}T00:00:00Z`);
-  if (Number.isNaN(time.getTime()) || time.toISOString().slice(0, 10) !== day) return;
+  const day = dayFromStamp(date);
+  if (!isDay(day)) return;
   return { source, sceneId: `${source}/${name.toUpperCase()}`, day };
 }

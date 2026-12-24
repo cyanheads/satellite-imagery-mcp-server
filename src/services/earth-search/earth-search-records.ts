@@ -3,22 +3,18 @@
  * @module services/earth-search/earth-search-records
  */
 
-import {
-  recordsOf,
-  SENTINEL_2_FILES,
-  SENTINEL_2_TILE_M,
-} from '@/services/catalog/catalog-records.js';
+import { recordsOf, sentinel2Files, stripOf } from '@/services/catalog/catalog-records.js';
 import type { EarthSearchItem } from '@/services/earth-search/earth-search-items.js';
 import {
   EARTH_SEARCH_COLLECTIONS,
   EARTH_SEARCH_FILE_HOSTS,
   SOURCES,
 } from '@/services/reference/reference-tables.js';
+import { isoFromStamp } from '@/services/shared/time.js';
 import type { CatalogAsset, CatalogRecord } from '@/services/types.js';
 
 /** Product name, such as S2A_MSIL2A_20241026T105131_N0511_R051_T30SYJ_20241026T150453.SAFE. */
 const PRODUCT = /^(S2[A-Z]_MSIL2A_(\d{8}T\d{6}))_N\d{4}(_R\d{3}_(T\w{5})_(\d{8}T\d{6}))/;
-const STAMP = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})$/;
 
 /** The collection whose files hold the values of the product unchanged. */
 const [AS_PUBLISHED] = EARTH_SEARCH_COLLECTIONS;
@@ -46,7 +42,7 @@ export function recordsFrom(answers: readonly (readonly EarthSearchItem[])[]): C
       const [, run, , rest, tile] = PRODUCT.exec(item.properties['s2:product_uri']) ?? [];
       const folder = openFolder(item.assets.visual.href);
       if (!run || !rest || !folder) continue;
-      const strip = /_S(\d{8}T\d{6})_/.exec(item.properties['s2:datastrip_id'] ?? '')?.[1];
+      const strip = stripOf(item.properties['s2:datastrip_id']);
       const piece = `${run} ${tile} ${strip}`;
       const name = `${run}${rest}`;
       if (held.has(piece) || origins.has(name)) continue;
@@ -83,7 +79,7 @@ function asMainCatalog(name: string, { bbox, geometry, properties }: EarthSearch
     bbox,
     geometry,
     properties: {
-      datetime: start.replace(STAMP, '$1-$2-$3T$4:$5:$6Z'),
+      datetime: isoFromStamp(start),
       'eo:cloud_cover': properties['eo:cloud_cover'],
       's2:datastrip_id': properties['s2:datastrip_id'],
       's2:processing_baseline': properties['s2:processing_baseline'],
@@ -113,11 +109,5 @@ function openFolder(visual: string): string | undefined {
 
 /** Every file of a tile lies in one folder. A band has its own name there, and the true color image is `TCI`. */
 function filesIn(folder: string): ReadonlyMap<string, CatalogAsset> {
-  return new Map(
-    SENTINEL_2_FILES.map(([asset, title, mPerPx]) => {
-      const url = `${folder}${asset === 'visual' ? 'TCI' : asset}.tif`;
-      const side = SENTINEL_2_TILE_M / mPerPx;
-      return [asset, { url, title, mPerPx, widthPx: side, heightPx: side }];
-    }),
-  );
+  return sentinel2Files((asset) => `${folder}${asset === 'visual' ? 'TCI' : asset}.tif`);
 }

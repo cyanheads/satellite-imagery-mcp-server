@@ -6,23 +6,26 @@
 import type { Context } from '@cyanheads/mcp-ts-core';
 import { validationError } from '@cyanheads/mcp-ts-core/errors';
 import {
-  earlierOf,
   monthPeriods,
   type Period,
   pageOf,
   type Season,
-  type Window,
   yearPeriods,
 } from '@/mcp-server/tools/measure-area/periods.js';
-import { addDays, todayUtc } from '@/mcp-server/tools/shared/dates.js';
+import { earlierOf } from '@/mcp-server/tools/shared/dates.js';
 import { passDay } from '@/services/catalog/pass-grouping.js';
-import { SOURCES } from '@/services/reference/reference-tables.js';
+import { DATES, SOURCES } from '@/services/reference/reference-tables.js';
 import { getServices } from '@/services/registry.js';
+import type { Days } from '@/services/selection/pass-order.js';
 import type { CallBudget } from '@/services/shared/call-budget.js';
+import { addDays, today as todayUtc } from '@/services/shared/time.js';
 import type { Pass, ResolvedArea } from '@/services/types.js';
 
 /** Satellite families a series can be measured from. */
-export type SeriesSource = 'sentinel-2' | 'landsat';
+export const SERIES_SOURCES = ['sentinel-2', 'landsat'] as const;
+
+/** One of `SERIES_SOURCES`. */
+export type SeriesSource = (typeof SERIES_SOURCES)[number];
 
 /** The series asked for. */
 export interface SeriesRequest {
@@ -33,7 +36,7 @@ export interface SeriesRequest {
   /** Months of each year to use. Default all. */
   season?: Season | undefined;
   source: SeriesSource;
-  window: Window;
+  window: Days;
 }
 
 /** A period and the passes over the area taken in it, oldest first. */
@@ -57,6 +60,11 @@ const WHOLE_YEAR: Season = { first: 1, last: 12 };
 
 /** Days of the first search for single passes. Every further one is twice as long as the one before. */
 const FIRST_STRETCH_DAYS = 120;
+
+/** Source `auto` stands for, by the year a series starts in. */
+export function autoSource(start: string): SeriesSource {
+  return Number(start.slice(0, 4)) < DATES.landsatSeriesBeforeYear ? 'landsat' : 'sentinel-2';
+}
 
 /**
  * Finds the entries of a series.
@@ -145,7 +153,7 @@ async function passSeries(
 
 /** Every pass of a source in a window, by day and then by time, oldest first. */
 async function passesIn(
-  { from, to }: Window,
+  { from, to }: Days,
   area: ResolvedArea,
   source: SeriesSource,
   budget: CallBudget,

@@ -11,7 +11,7 @@ import {
   originalOf,
   publishersOfCopies,
 } from '@/services/catalog/oam-copies.js';
-import { dayOf, groupPasses, PASS_GAP_MS, passDay } from '@/services/catalog/pass-grouping.js';
+import { groupPasses, PASS_GAP_MS, passDay } from '@/services/catalog/pass-grouping.js';
 import { parseSceneId, type SceneReference } from '@/services/catalog/scene-id.js';
 import { searchBoxes, touchesArea } from '@/services/geo/footprint.js';
 import {
@@ -27,6 +27,7 @@ import type { CallBudget } from '@/services/shared/call-budget.js';
 import { withEarthSearchFallback } from '@/services/shared/earth-search-switch.js';
 import { failureReason } from '@/services/shared/http.js';
 import { collectionLicense, type StacItem, searchStac } from '@/services/shared/stac-client.js';
+import { addDays, DAY_MS, dayOf, MINUTE_MS, today, wholeSeconds } from '@/services/shared/time.js';
 import type {
   CatalogRecord,
   CatalogService,
@@ -38,9 +39,6 @@ import type {
   SceneSource,
   ServedBy,
 } from '@/services/types.js';
-
-const MINUTE_MS = 60_000;
-const DAY_MS = 24 * 60 * MINUTE_MS;
 
 /** Records read to find the newest pass of a source that passes every few days. No pass over the largest area holds as many. */
 const NEWEST_RECORDS = 100;
@@ -165,7 +163,7 @@ export class StacCatalogService implements CatalogService {
         asset,
         ...file,
         tile: id,
-        takenAt: `${new Date(takenAt).toISOString().slice(0, 19)}Z`,
+        takenAt: wholeSeconds(takenAt),
         ...(servedBy === 'planetary_computer' && {
           openWith: `${API_URLS.planetaryComputerSign}?href=${encodeURIComponent(file.url)}`,
         }),
@@ -226,7 +224,7 @@ export class StacCatalogService implements CatalogService {
           records: recordsOf(items, license || undefined),
           named: readsLicense ? namedOriginals(items) : new Map(),
           // The day the search stopped in may lack records, so the answer is whole from the next one.
-          ...(stoppedAt && { completeBackTo: dayAfter(dayOf(stoppedAt)) }),
+          ...(stoppedAt && { completeBackTo: addDays(dayOf(stoppedAt), 1) }),
         };
       },
     );
@@ -239,8 +237,8 @@ export class StacCatalogService implements CatalogService {
     budget: CallBudget,
     ctx: Context,
   ): Promise<Found> {
-    const from = maxItems ? daysBefore(window.to, LIMITS.defaultListDays) : window.from;
-    const wider = { to: dayAfter(window.to), ...(from && { from }) };
+    const from = maxItems ? addDays(window.to, -LIMITS.defaultListDays) : window.from;
+    const wider = { to: addDays(window.to, 1), ...(from && { from }) };
     return this.#searches.getOrLoad(
       JSON.stringify(['earth_search', wider, area.parts, area.geometry]),
       budget,
@@ -363,18 +361,6 @@ function distinctItems(items: readonly StacItem[]): StacItem[] {
 function newestFirst(a: Pass, b: Pass): number {
   if (a.takenAt !== b.takenAt) return a.takenAt < b.takenAt ? 1 : -1;
   return a.sceneId < b.sceneId ? -1 : 1;
-}
-
-function today(): string {
-  return dayOf(timeOf(Date.now()));
-}
-
-function dayAfter(day: string): string {
-  return dayOf(timeOf(Date.parse(day) + DAY_MS));
-}
-
-function daysBefore(day: string, days: number): string {
-  return dayOf(timeOf(Date.parse(day) - days * DAY_MS));
 }
 
 function timeOf(timeMs: number): string {

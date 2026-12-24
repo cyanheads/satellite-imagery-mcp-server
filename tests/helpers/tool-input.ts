@@ -5,7 +5,7 @@
 
 import { type AnyToolDefinition, tool, z } from '@cyanheads/mcp-ts-core';
 import { runToolContract } from '@cyanheads/mcp-ts-core/testing';
-import { createWorkerHandler } from '@cyanheads/mcp-ts-core/worker';
+import { listedTools } from './listed-tools.js';
 
 /** JSON Schema of one input field. */
 export type FieldSchema = Readonly<Record<string, unknown>>;
@@ -37,37 +37,10 @@ export async function readAs(
 }
 
 /** Input schema of a tool in the answer of a server to `tools/list`. */
-export async function listedSchema(definition: AnyToolDefinition): Promise<{
-  properties: Record<string, FieldSchema>;
-  required?: string[];
-}> {
-  const PROTOCOL = '2026-07-28';
-  const server = createWorkerHandler({ name: 'test', title: 'test', tools: [definition] });
-  const request = new Request('https://server.test/mcp', {
-    method: 'POST',
-    headers: {
-      Accept: 'application/json, text/event-stream',
-      'Content-Type': 'application/json',
-      'MCP-Protocol-Version': PROTOCOL,
-      'Mcp-Method': 'tools/list',
-    },
-    body: JSON.stringify({
-      jsonrpc: '2.0',
-      id: 1,
-      method: 'tools/list',
-      params: {
-        _meta: {
-          'io.modelcontextprotocol/protocolVersion': PROTOCOL,
-          'io.modelcontextprotocol/clientCapabilities': {},
-        },
-      },
-    }),
-  });
-  const settings = { LOG_LEVEL: 'error' };
-  const background = { passThroughOnException() {}, waitUntil() {} };
-  const answer = await server.fetch(request, settings as never, background as never);
-  const { result } = (await answer.json()) as { result: { tools: { inputSchema: never }[] } };
-  const [listed] = result.tools;
+export async function listedSchema(
+  definition: AnyToolDefinition,
+): Promise<{ properties: Record<string, FieldSchema>; required?: string[] }> {
+  const [listed] = await listedTools([definition]);
   if (!listed) throw new Error('The server listed no tool.');
   return listed.inputSchema;
 }

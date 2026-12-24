@@ -4,7 +4,7 @@
  */
 
 import { McpError } from '@cyanheads/mcp-ts-core/errors';
-import type { CallBudget } from '@/services/shared/call-budget.js';
+import { type CallBudget, childBudget } from '@/services/shared/call-budget.js';
 
 /**
  * Results in the order of the items, with `undefined` for every item the time did not reach.
@@ -19,13 +19,7 @@ export async function workInTurn<T, R extends NonNullable<unknown>>(
 ): Promise<(R | undefined)[]> {
   const results = items.map((): R | undefined => undefined);
   const stop = new AbortController();
-  const shared: CallBudget = {
-    signal: AbortSignal.any([budget.signal, stop.signal]),
-    remainingMs: () => budget.remainingMs(),
-    get expired() {
-      return budget.expired;
-    },
-  };
+  const shared = childBudget(budget, stop.signal);
   const waiting = items.entries();
   const run = async () => {
     for (const [index, item] of waiting) results[index] = await work(item, shared, index);

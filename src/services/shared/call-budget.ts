@@ -15,6 +15,17 @@ export interface CallBudget {
   readonly signal: AbortSignal;
 }
 
+/** The budget of a part of a call's work: the call's own time, and a signal that `stop` aborts too. */
+export function childBudget(budget: CallBudget, stop: AbortSignal): CallBudget {
+  return {
+    signal: AbortSignal.any([budget.signal, stop]),
+    remainingMs: () => budget.remainingMs(),
+    get expired() {
+      return budget.expired;
+    },
+  };
+}
+
 /**
  * Runs work that does several things at once, and cancels the others when one of them fails.
  * @param work Must use the budget it is handed: it ends when the call's own does, and when any part of the work failed.
@@ -25,15 +36,8 @@ export async function untilOneFails<T>(
   work: (shared: CallBudget) => Promise<T>,
 ): Promise<T> {
   const failure = new AbortController();
-  const shared: CallBudget = {
-    signal: AbortSignal.any([budget.signal, failure.signal]),
-    remainingMs: () => budget.remainingMs(),
-    get expired() {
-      return budget.expired;
-    },
-  };
   try {
-    return await work(shared);
+    return await work(childBudget(budget, failure.signal));
   } catch (error) {
     failure.abort(error);
     throw error;

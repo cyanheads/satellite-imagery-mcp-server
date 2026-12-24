@@ -4,10 +4,11 @@
  */
 
 import { type Context, z } from '@cyanheads/mcp-ts-core';
+import { boxPolygon } from '@/services/geo/footprint.js';
 import { API_URLS, type EARTH_SEARCH_COLLECTIONS } from '@/services/reference/reference-tables.js';
 import type { CallBudget } from '@/services/shared/call-budget.js';
 import { getJson, upstreamFor } from '@/services/shared/http.js';
-import type { Bbox, DateWindow, ResolvedArea } from '@/services/types.js';
+import type { DateWindow, ResolvedArea } from '@/services/types.js';
 
 /** Items that one request returns. With the fields below, that many take about 1.3 MB. */
 const PAGE_SIZE = 1000;
@@ -110,7 +111,7 @@ export async function searchItems(
   do {
     const body = {
       collections: [collection],
-      intersects: { type: 'MultiPolygon', coordinates: area.parts.map(polygonOf) },
+      intersects: { type: 'MultiPolygon', coordinates: area.parts.map(boxPolygon) },
       datetime: `${window.from ? `${window.from}T00:00:00Z` : '..'}/${window.to}T23:59:59Z`,
       sortby: [{ field: 'properties.datetime', direction: 'desc' }],
       fields: FIELDS,
@@ -143,23 +144,4 @@ export async function searchItems(
     });
   }
   return items;
-}
-
-/** A box as the coordinates of a polygon, with six decimals. */
-function polygonOf(box: Bbox): number[][][] {
-  const [west, south, east, north] = box.map((degrees) => Math.round(degrees * 1e6) / 1e6) as [
-    number,
-    number,
-    number,
-    number,
-  ];
-  return [
-    [
-      [west, south],
-      [east, south],
-      [east, north],
-      [west, north],
-      [west, south],
-    ],
-  ];
 }

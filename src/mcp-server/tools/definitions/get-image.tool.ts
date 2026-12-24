@@ -30,6 +30,7 @@ import {
   renderNotice,
 } from '@/mcp-server/tools/shared/format.js';
 import { blank, SourceChoiceSchema, ViewSchema } from '@/mcp-server/tools/shared/inputs.js';
+import { newestPasses } from '@/mcp-server/tools/shared/newest-passes.js';
 import {
   AREA_ERRORS,
   AreaSchema,
@@ -46,7 +47,7 @@ import { pictureBlocks } from '@/mcp-server/tools/shared/picture.js';
 import {
   cutPlaceNotice,
   cutSearchNotice,
-  listed,
+  viewProblem,
 } from '@/mcp-server/tools/shared/picture-notices.js';
 import { passAsRead } from '@/services/pixels/earth-search-copy.js';
 import {
@@ -58,7 +59,7 @@ import {
 } from '@/services/reference/reference-tables.js';
 import { getServices } from '@/services/registry.js';
 import { startBeside } from '@/services/selection/beside.js';
-import { defaultView, hasView, sourceGroups } from '@/services/selection/search-scope.js';
+import { defaultView, sourceGroups } from '@/services/selection/search-scope.js';
 import { startCallBudget } from '@/services/shared/call-budget.js';
 import type { SceneSource, SeenPass } from '@/services/types.js';
 
@@ -118,7 +119,7 @@ export const getImageTool = tool('imagery_get_image', {
       'The picture in image block 1. Absent when status is none.',
     ),
     skipped: z
-      .array(SkippedSchema.describe('A pass that was read and not used.'))
+      .array(SkippedSchema)
       .describe(
         'Passes that were read and rejected, in the order they were tried: nearest the requested date first, or within a month or year those with the lowest provider cloud figure first.',
       ),
@@ -165,13 +166,8 @@ export const getImageTool = tool('imagery_get_image', {
       }
       const view = input.view ?? defaultView(named?.source ?? choice);
       const groups = named ? [[named.source]] : sourceGroups(choice, view, date.from);
-      const blind = groups.flat().find((source) => !hasView(source, view));
-      if (blind) {
-        throw ctx.fail(
-          'view_not_available',
-          `${blind} has no ${view} view. It has ${listed(SOURCES[blind].views, 'conjunction')}.`,
-        );
-      }
+      const blind = viewProblem(groups.flat(), view);
+      if (blind) throw ctx.fail('view_not_available', blind);
 
       const requested = named ? undefined : date;
       const day = named && utcDay(named.takenAt);
@@ -214,10 +210,7 @@ export const getImageTool = tool('imagery_get_image', {
       const sharper = finishedLookup(shown ? sharperLookup.ended : await sharperLookup.end(), ctx);
       // Without any pass, the advice depends on whether the area has one at another date.
       const isEmpty = candidates.passes.length === 0;
-      using lookup = isEmpty
-        ? startBeside(budget, (own) => catalog.latestBySource(area, own, ctx))
-        : undefined;
-      const newest = await lookup?.end();
+      const newest = isEmpty ? await newestPasses(area, budget, ctx) : undefined;
       ctx.signal.throwIfAborted();
       const asked = {
         choice,
@@ -234,11 +227,7 @@ export const getImageTool = tool('imagery_get_image', {
         cutPlaceNotice(area),
         ...(shown
           ? shownNotices(shown, candidates, rejected, asked)
-          : nothingNotices(
-              candidates,
-              asked,
-              newest && 'value' in newest ? newest.value : undefined,
-            )),
+          : nothingNotices(candidates, asked, newest)),
         isUnread ? unreadNotice(picked.notChecked) : undefined,
         cutSearchNotice(candidates.completeBackTo),
         missingSharperNotice(sharper),

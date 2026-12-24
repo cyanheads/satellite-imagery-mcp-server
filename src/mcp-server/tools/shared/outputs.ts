@@ -6,7 +6,7 @@
 import { z } from '@cyanheads/mcp-ts-core';
 import { type ErrorContract, JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
 import { type DateSpan, daysFrom, utcDay } from '@/mcp-server/tools/shared/dates.js';
-import { roundBox } from '@/services/geo/area-resolver.js';
+import { roundBox } from '@/services/geo/box.js';
 import type { Grid } from '@/services/geo/grid.js';
 import {
   CLOUD_BASES,
@@ -19,6 +19,7 @@ import {
   THRESHOLDS,
   VIEWS,
 } from '@/services/reference/reference-tables.js';
+import { wholeSeconds } from '@/services/shared/time.js';
 import type { AreaCheck, CloudBasis, Pass, ResolvedArea, View } from '@/services/types.js';
 
 // --- Schemas ---
@@ -187,21 +188,23 @@ export const MethodSchema = z.object({
 });
 
 /** A pass that was looked at and not used. */
-export const SkippedSchema = z.object({
-  scene_id: z
-    .string()
-    .describe(
-      'Pass it with the same area to use this pass in spite of the reason. A no_data pass has no picture.',
-    ),
-  date: z.string().describe('UTC date of the pass.'),
-  reason: z
-    .enum(SKIP_REASONS)
-    .describe(
-      `area_cloud: more cloud over the area than accepted. partial_cover: covers under ${THRESHOLDS.usableCoverPercent}% of the area. damaged: the file holds no usable values. no_data: no pixels over the area. read_failed: the image service did not deliver it.`,
-    ),
-  area_cloud_percent: z.number().optional().describe('Cloud over the covered part of the area.'),
-  covers_area_percent: z.number().optional().describe('Share of the area the pass covers.'),
-});
+export const SkippedSchema = z
+  .object({
+    scene_id: z
+      .string()
+      .describe(
+        'Pass it with the same area to use this pass in spite of the reason. A no_data pass has no picture.',
+      ),
+    date: z.string().describe('UTC date of the pass.'),
+    reason: z
+      .enum(SKIP_REASONS)
+      .describe(
+        `area_cloud: more cloud over the area than accepted. partial_cover: covers under ${THRESHOLDS.usableCoverPercent}% of the area. damaged: the file holds no usable values. no_data: no pixels over the area. read_failed: the image service did not deliver it.`,
+      ),
+    area_cloud_percent: z.number().optional().describe('Cloud over the covered part of the area.'),
+    covers_area_percent: z.number().optional().describe('Share of the area the pass covers.'),
+  })
+  .describe('A pass that was read and not used.');
 
 /** The `area` of a result. */
 export type AreaOutput = z.infer<typeof AreaSchema>;
@@ -403,8 +406,8 @@ export function sceneOutput(pass: Pass, { check, requested }: SceneFacts = {}): 
     scene_id: pass.sceneId,
     source: pass.source,
     ...(satellite !== undefined && { satellite }),
-    taken_at: toSeconds(takenAt),
-    ...(takenUntil !== undefined && { taken_until: toSeconds(takenUntil) }),
+    taken_at: wholeSeconds(takenAt),
+    ...(takenUntil !== undefined && { taken_until: wholeSeconds(takenUntil) }),
     ...(requested && { days_from_request: daysFrom(requested, utcDay(takenAt)) }),
     m_per_px_native: roundPixelM(pass.nativeM),
     ...(orbitDirection && { orbit_direction: orbitDirection }),
@@ -477,9 +480,4 @@ function cloudBasis(pass: Pass, check: AreaCheck | undefined): CloudBasis {
 /** One decimal, and two below a kilometer, where one would hide a tenth of the side. */
 function roundSideKm(sideKm: number): number {
   return round(sideKm, sideKm < 1 ? 2 : 1);
-}
-
-/** The time without fractions of a second. */
-function toSeconds(time: string): string {
-  return `${new Date(time).toISOString().slice(0, 19)}Z`;
 }

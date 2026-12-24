@@ -4,7 +4,7 @@
  */
 
 import { isClassCode } from '@/mcp-server/tools/get-land-cover/cover-figures.js';
-import type { MeasuredArea } from '@/mcp-server/tools/shared/measured-area.js';
+import { clippedTo, type MeasuredArea } from '@/mcp-server/tools/shared/measured-area.js';
 import type { ImageOutput } from '@/mcp-server/tools/shared/outputs.js';
 import type { Grid } from '@/services/geo/grid.js';
 import { paintLandCoverMap } from '@/services/raster/change-map.js';
@@ -20,12 +20,11 @@ export interface CoverMap {
   legend: ImageOutput['legend'];
 }
 
-/** Paints a map. Ground outside a geometry gets no class color, so that the colors match the figures. */
+/** Paints a map. Ground outside a geometry gets no class color. */
 export function drawCoverMap(codes: Uint8Array, { grid, inside }: MeasuredArea): CoverMap {
-  const shown = inside ? codes.map((code, cell) => (inside[cell] === 0 ? 0 : code)) : codes;
   const times = timesRepeated(grid);
   const picture = enlargedGrid(grid, times);
-  const rgb = paintLandCoverMap(repeatPixels(shown, grid.width, times));
+  const rgb = paintLandCoverMap(repeatPixels(clippedTo(codes, inside), grid.width, times));
   return {
     grid: picture,
     jpeg: encodeJpeg(rgb, picture.width, picture.height, LIMITS.mapQuality),

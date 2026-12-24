@@ -3,6 +3,7 @@
  * @module services/pixels/crop-requests
  */
 
+import { unwrappedEast } from '@/services/geo/box.js';
 import { boxAreaKm2, boxSidesKm, type Grid } from '@/services/geo/grid.js';
 import { channelLimits, layersOfView } from '@/services/pixels/view-painting.js';
 import {
@@ -73,7 +74,7 @@ export function areaOfGrid({ bbox, parts }: Grid): ResolvedArea {
 
 /** Blocks of a grid that a box touches, one for each part of the grid. */
 export function windowsOver(grid: Grid, [west, south, right, north]: Bbox): GridWindow[] {
-  const east = right < west ? right + 360 : right;
+  const east = unwrappedEast(west, right);
   const [, gridSouth, , gridNorth] = grid.bbox;
   const rowStep = (gridNorth - gridSouth) / grid.height;
   const [row, rowEnd] = cellsBetween(

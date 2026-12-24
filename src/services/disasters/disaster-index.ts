@@ -8,8 +8,8 @@ import { JsonRpcErrorCode, McpError, serviceUnavailable } from '@cyanheads/mcp-t
 import { runDetached } from '@cyanheads/mcp-ts-core/utils';
 import { eventSpan } from '@/services/disasters/event-dates.js';
 import { cleanText, eventName } from '@/services/disasters/event-text.js';
+import { photographedAreas } from '@/services/disasters/photographed-areas.js';
 import { ringOfBox, touchesArea } from '@/services/geo/footprint.js';
-import { boxAreaKm2, boxSidesKm } from '@/services/geo/grid.js';
 import {
   API_URLS,
   isNonCommercial,
@@ -22,6 +22,9 @@ import {
 import { SharedCache } from '@/services/shared/cache.js';
 import { type CallBudget, startCallBudget } from '@/services/shared/call-budget.js';
 import { failureReason, getJson, upstreamFor } from '@/services/shared/http.js';
+import { nextToken } from '@/services/shared/stac-client.js';
+import { compareText } from '@/services/shared/text.js';
+import { DAY_MS, isDay, MINUTE_MS } from '@/services/shared/time.js';
 import type {
   Bbox,
   DisasterEvent,
@@ -30,8 +33,7 @@ import type {
   ResolvedArea,
 } from '@/services/types.js';
 
-const MINUTE_MS = 60_000;
-const KEPT_MS = 24 * 60 * MINUTE_MS;
+const KEPT_MS = DAY_MS;
 /** Time from a failed refresh, or from the start of one, to the next. */
 const RETRY_MS = 10 * MINUTE_MS;
 /** Time to read all documents of one publisher. It leaves a call half of its own time when a publisher is slow. */
@@ -276,8 +278,8 @@ async function readCollections(
       url,
       document,
       boxes: (single.length > 0 ? single : [whole]).filter((one) => one !== undefined),
-      days: extent?.temporal?.interval[0]?.map(dayOf) ?? [],
-      eventDate: dayOf(document['odp:event_date']),
+      days: extent?.temporal?.interval[0]?.map(leadingDay) ?? [],
+      eventDate: leadingDay(document['odp:event_date']),
       imageCount: links.filter(({ rel }) => rel === imageLink).length,
     });
   });
@@ -299,8 +301,8 @@ async function readPlanet(budget: CallBudget, ctx: Context): Promise<DisasterEve
       document,
       boxes: own.flatMap(({ bbox }) => (bbox ? [bbox] : [])),
       days: own.flatMap(({ properties: { datetime, end_datetime, start_datetime } }) => [
-        dayOf(start_datetime ?? datetime),
-        dayOf(end_datetime ?? datetime),
+        leadingDay(start_datetime ?? datetime),
+        leadingDay(end_datetime ?? datetime),
       ]),
       imageCount: new Set(own.map(({ id, properties }) => properties['pl:strip_id'] ?? id)).size,
     });
@@ -359,8 +361,7 @@ async function readPlanetScenes(budget: CallBudget, ctx: Context): Promise<Plane
     );
     scenes.push(...page.features.filter((scene) => scene !== undefined));
     read += page.features.length;
-    const next = page.links?.find(({ rel }) => rel === 'next')?.href;
-    token = (next && URL.parse(next)?.searchParams.get('token')) || undefined;
+    token = nextToken(page);
   } while (token && read < LIMITS.searchRecords);
   if (scenes.length === 0) throw serviceUnavailable('HOT lists no scene of Planet.');
   return scenes;
@@ -414,100 +415,16 @@ function toEvent(facts: EventFacts): DisasterEvent {
 function latestFirst(a: DisasterEvent, b: DisasterEvent): number {
   const [dayA = '', dayB = ''] = [a.lastImageDate, b.lastImageDate];
   if (dayA !== dayB) return dayA < dayB ? 1 : -1;
-  return a.eventId < b.eventId ? -1 : 1;
+  return compareText(a.eventId, b.eventId);
 }
 
 /** The first ten characters when they are a day. Some publishers write a time after it that no parser reads, such as `2026-04-24:T00.00.00Z`. */
-function dayOf(time: string | undefined): string | undefined {
+function leadingDay(time: string | undefined): string | undefined {
   const day = time?.slice(0, 10) ?? '';
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return;
-  const parsed = new Date(`${day}T00:00:00Z`);
-  // Some engines turn February 31 into March 3.
-  const isReal = !Number.isNaN(parsed.getTime()) && parsed.toISOString().startsWith(day);
-  return isReal ? day : undefined;
+  return isDay(day) ? day : undefined;
 }
 
 function retryAfterOf(error: unknown): number | undefined {
   const seconds = error instanceof McpError ? error.data?.retryAfter : undefined;
   return typeof seconds === 'number' ? seconds : undefined;
-}
-
-// --- Boxes ---
-
-/** The boxes with overlapping ones joined, largest first. Every side fits the largest area a tool accepts: a longer box is cut, and two are joined only when the box around both still fits. */
-function photographedAreas(boxes: readonly Bbox[]): Bbox[] {
-  const [reference] = boxes;
-  if (!reference) return [];
-  // Next to the 180° meridian all longitudes run on from the first box, so that boxes on its two sides can be joined.
-  const pieces = boxes.map((box) => unwrapped(box, reference[0])).flatMap(cutToFit);
-
-  const waiting = pieces.sort(largestFirst);
-  const joined: Bbox[] = [];
-  for (let next = waiting.shift(); next; next = waiting.shift()) {
-    const box = next;
-    const at = joined.findIndex((other) => overlap(other, box) && fits(around(other, box)));
-    const [partner] = at < 0 ? [] : joined.splice(at, 1);
-    // The joined box can overlap one that was too far from both.
-    if (partner) waiting.unshift(around(partner, box));
-    else joined.push(box);
-  }
-  return joined.sort(largestFirst).map(([west, south, east, north]) => {
-    const [from, to] = [turned(west), turned(east)];
-    // An edge on the meridian itself takes the sign of the side the box lies on.
-    return [from === 180 ? -180 : from, south, to === -180 ? 180 : to, north];
-  });
-}
-
-/** The box in equal parts, along each side that is too long. */
-function cutToFit(box: Bbox): Bbox[] {
-  if (fits(box)) return [box];
-  const [west, south, east, north] = box;
-  const { heightKm, widthKm } = boxSidesKm(box);
-  const parts = Math.ceil(Math.max(heightKm, widthKm) / LIMITS.maxSideKm);
-  return Array.from({ length: parts }, (_, index): Bbox => {
-    const [from, to] = [index / parts, (index + 1) / parts];
-    return widthKm > heightKm
-      ? rounded([west + from * (east - west), south, west + to * (east - west), north])
-      : rounded([west, south + from * (north - south), east, south + to * (north - south)]);
-    // A part nearer to the equator is wider than the whole was at its middle.
-  }).flatMap(cutToFit);
-}
-
-function fits(box: Bbox): boolean {
-  const { heightKm, widthKm } = boxSidesKm(box);
-  return Math.max(heightKm, widthKm) <= LIMITS.maxSideKm;
-}
-
-/** Touching edges count. */
-function overlap(a: Bbox, b: Bbox): boolean {
-  return a[0] <= b[2] && b[0] <= a[2] && a[1] <= b[3] && b[1] <= a[3];
-}
-
-function around(a: Bbox, b: Bbox): Bbox {
-  return [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])];
-}
-
-function largestFirst(a: Bbox, b: Bbox): number {
-  return boxAreaKm2(b) - boxAreaKm2(a);
-}
-
-/** The box with east above west, in the turn of the globe where its west edge is nearest to a longitude. */
-function unwrapped([west, south, east, north]: Bbox, longitude: number): Bbox {
-  const turn = 360 * Math.round((longitude - west) / 360);
-  return rounded([west + turn, south, (east < west ? east + 360 : east) + turn, north]);
-}
-
-/** The same longitude from -180 to 180. */
-function turned(longitude: number): number {
-  return Math.abs(longitude) > 180
-    ? sixDecimals(longitude - 360 * Math.sign(longitude))
-    : longitude;
-}
-
-function rounded([west, south, east, north]: Bbox): Bbox {
-  return [sixDecimals(west), sixDecimals(south), sixDecimals(east), sixDecimals(north)];
-}
-
-function sixDecimals(degrees: number): number {
-  return Number(degrees.toFixed(6));
 }

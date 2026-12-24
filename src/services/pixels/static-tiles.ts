@@ -4,7 +4,7 @@
  */
 
 import type { Context } from '@cyanheads/mcp-ts-core';
-import { boxOf, footprintOf, ringOfBox, searchBoxes } from '@/services/geo/footprint.js';
+import { boxOf, outlineOf, searchBoxes } from '@/services/geo/footprint.js';
 import type { Grid } from '@/services/geo/grid.js';
 import { fetchCrop, forEachAtOnce } from '@/services/pixels/crop-reader.js';
 import {
@@ -19,6 +19,8 @@ import { LIMITS, STATIC_COLLECTIONS } from '@/services/reference/reference-table
 import { SharedCache } from '@/services/shared/cache.js';
 import type { CallBudget } from '@/services/shared/call-budget.js';
 import { searchStac } from '@/services/shared/stac-client.js';
+import { compareText } from '@/services/shared/text.js';
+import { DAY_MS } from '@/services/shared/time.js';
 import type { Bbox, LayerStack, StaticLayer } from '@/services/types.js';
 
 /** Where a layer is stored and how it is read. */
@@ -43,8 +45,6 @@ interface StaticTile {
   /** Year the tile starts in. */
   readonly year?: number;
 }
-
-const DAY_MS = 24 * 60 * 60_000;
 
 /** What the layers of the surface water record share. They store 0 for ground that never held water. */
 const WATER_FILE = {
@@ -185,12 +185,12 @@ async function findTiles(
   );
   const tiles = new Map<string, StaticTile>();
   for (const { bbox, geometry, id, properties } of answers.flatMap(({ items }) => items)) {
-    const outline = footprintOf(geometry?.coordinates ?? []) ?? (bbox && [ringOfBox(bbox)]);
+    const outline = outlineOf({ bbox, geometry });
     if (!outline) continue;
     const year = Number(properties.start_datetime?.slice(0, 4));
     tiles.set(id, { id, collection, bbox: boxOf(outline, bbox), ...(year && { year }) });
   }
-  return [...tiles.values()].sort((a, b) => (a.id < b.id ? -1 : 1));
+  return [...tiles.values()].sort((a, b) => compareText(a.id, b.id));
 }
 
 function fileOf(layer: StaticLayer): StaticFile {

@@ -5,14 +5,14 @@
 
 import type { Context } from '@cyanheads/mcp-ts-core';
 import type { BothSides } from '@/mcp-server/tools/compare-dates/sides.js';
-import { type Grid, measureGrid, rowCellAreasM2 } from '@/services/geo/grid.js';
-import { insideOf } from '@/services/pixels/area-check.js';
+import { areasByCode, clippedTo, measuredArea } from '@/mcp-server/tools/shared/measured-area.js';
+import { type Grid, measureGrid } from '@/services/geo/grid.js';
 import { isClear, PIXEL_STATES, pixelStates } from '@/services/pixels/class-layers.js';
 import { passAsRead } from '@/services/pixels/earth-search-copy.js';
 import { openWater } from '@/services/pixels/open-water.js';
 import { burnedArea, vegetationChange, waterChange } from '@/services/raster/change-detection.js';
 import { grayBackdrop, paintChangeMap } from '@/services/raster/change-map.js';
-import { classAreasKm2, normalizedDifference, summarizeIndex } from '@/services/raster/indices.js';
+import { normalizedDifference, summarizeIndex } from '@/services/raster/indices.js';
 import { encodeJpeg } from '@/services/raster/jpeg-encoder.js';
 import { bytesFrom, floatsFrom } from '@/services/raster/pixel-values.js';
 import { newWaterByRadar } from '@/services/raster/radar-change.js';
@@ -248,9 +248,9 @@ function summarize(
   grid: Grid,
 ): MeasuredChange {
   const { classes, excluded, kind } = result;
-  const inside = insideOf(grid, area);
-  const cellAreas = rowCellAreasM2(grid);
-  const areasOf = (codes: Uint8Array) => classAreasKm2(codes, cellAreas, inside);
+  const measured = measuredArea(area, grid);
+  const { inside } = measured;
+  const areasOf = (codes: Uint8Array) => areasByCode(measured, codes);
   const groundKm2 = areasOf(excluded);
   const totalKm2 = groundKm2.values().reduce((sum, km2) => sum + km2, 0);
   const percentOf = (km2 = 0) => (100 * km2) / totalKm2;
@@ -286,9 +286,11 @@ function drawMap(
   inside: Uint8Array | undefined,
   { height, width }: Grid,
 ): Uint8Array {
-  const within = (codes: Uint8Array) =>
-    inside ? codes.map((code, pixel) => (inside[pixel] === 0 ? 0 : code)) : codes;
-  const shown = { kind, classes: within(classes), excluded: within(excluded) };
+  const shown = {
+    kind,
+    classes: clippedTo(classes, inside),
+    excluded: clippedTo(excluded, inside),
+  };
   return encodeJpeg(paintChangeMap(shown, backdrop), width, height, LIMITS.mapQuality);
 }
 

@@ -18,6 +18,7 @@ import { emptyBands } from '@/services/pixels/layer-values.js';
 import { EARTH_SEARCH_COLLECTIONS, LIMITS } from '@/services/reference/reference-tables.js';
 import { SharedCache } from '@/services/shared/cache.js';
 import { type CallBudget, untilOneFails } from '@/services/shared/call-budget.js';
+import { addDays, MINUTE_MS } from '@/services/shared/time.js';
 import type {
   CatalogRecord,
   DateWindow,
@@ -27,9 +28,6 @@ import type {
   ResolvedArea,
   SentinelFallback,
 } from '@/services/types.js';
-
-const MINUTE_MS = 60_000;
-const DAY_MS = 24 * 60 * MINUTE_MS;
 
 /** Largest grid of which several records are read side by side. Each of them holds arrays of its own until it is merged. */
 const SHARED_GRID_CELLS = LIMITS.measureGridPx ** 2;
@@ -71,10 +69,7 @@ export class EarthSearchProvider implements SentinelFallback {
   ): Promise<CatalogRecord[]> {
     const day = passDay(pass);
     // Tiles are dated by their own time, which can be half an hour after the start of the run that names the pass, and so on the next day.
-    const window = {
-      from: day,
-      to: new Date(Date.parse(day) + DAY_MS).toISOString().slice(0, 10),
-    };
+    const window = { from: day, to: addDays(day, 1) };
     const listed = await this.#days.getOrLoad(JSON.stringify([day, area.parts]), budget, (shared) =>
       this.search(area, window, shared, ctx),
     );

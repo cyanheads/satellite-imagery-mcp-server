@@ -5,17 +5,16 @@
 
 import { validationError } from '@cyanheads/mcp-ts-core/errors';
 import {
-  addDays,
   type DateSpan,
   daysBetween,
   daysFrom,
   parseDate,
   parseWindow,
-  todayUtc,
   utcDay,
 } from '@/mcp-server/tools/shared/dates.js';
 import type { SortKey } from '@/mcp-server/tools/shared/paging.js';
 import { LIMITS, SCENE_SOURCES, SOURCES } from '@/services/reference/reference-tables.js';
+import { addDays, today as todayUtc } from '@/services/shared/time.js';
 import type { DateWindow, Pass, SceneSource } from '@/services/types.js';
 
 /** Sort place of a pass without a cloud figure: after every percentage. */

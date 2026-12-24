@@ -3,20 +3,21 @@
  * @module mcp-server/tools/measure-area/series-notice
  */
 
-import type {
-  FinishedEntry,
-  MeasuredSeries,
-  Row,
+import {
+  type MeasuredSeries,
+  type Row,
+  rowsOf,
 } from '@/mcp-server/tools/measure-area/measure-series.js';
-import type {
-  Series,
-  SeriesRequest,
-  SeriesSource,
+import {
+  autoSource,
+  SERIES_SOURCES,
+  type Series,
+  type SeriesRequest,
 } from '@/mcp-server/tools/measure-area/series.js';
 import { daysBetween } from '@/mcp-server/tools/shared/dates.js';
 import { roundPercent } from '@/mcp-server/tools/shared/outputs.js';
 import { neverHereNotice, SCATTERED_GAPS } from '@/mcp-server/tools/shared/picture-notices.js';
-import { roundBox } from '@/services/geo/area-resolver.js';
+import { roundBox } from '@/services/geo/box.js';
 import { DATES, THRESHOLDS } from '@/services/reference/reference-tables.js';
 import type { Measure, Pass, SceneSource } from '@/services/types.js';
 
@@ -34,8 +35,6 @@ export interface NoticeFacts extends Pick<SeriesRequest, 'every' | 'season' | 's
   series: Series;
 }
 
-const SERIES_SOURCES = ['sentinel-2', 'landsat'] as const satisfies readonly SeriesSource[];
-
 /** Days of the longest year. A longer series holds the same months more than once. */
 const YEAR_DAYS = 366;
 
@@ -44,16 +43,6 @@ const LANDSAT_GENERATIONS = [
   ['4', '5', '7'],
   ['8', '9'],
 ] as const;
-
-/** Source `auto` stands for, by the year a series starts in. */
-export function autoSource(start: string): SeriesSource {
-  return Number(start.slice(0, 4)) < DATES.landsatSeriesBeforeYear ? 'landsat' : 'sentinel-2';
-}
-
-/** The rows of a series, oldest first. */
-export function rowsOf(finished: readonly FinishedEntry[]): Row[] {
-  return finished.flatMap(({ outcome }) => (outcome.kind === 'row' ? [outcome] : []));
-}
 
 /** Fragments of the notice, in the order they are read. */
 export function seriesNotice(facts: NoticeFacts): string[] {
@@ -101,6 +90,7 @@ function noRowsFragment({
   series: { sourceFrom },
   source,
 }: NoticeFacts): string | undefined {
+  const orLandsat = source === 'sentinel-2' ? ', or set source to landsat' : '';
   // Failed reads, and a source that began later, have a fragment of their own.
   const reasons = finished.flatMap(({ outcome }) =>
     outcome.kind === 'gap' && outcome.reason !== 'read_failed' ? [outcome.reason] : [],
@@ -111,8 +101,7 @@ function noRowsFragment({
       const [other] = SERIES_SOURCES.filter((one) => newest.has(one));
       return `${neverHereNotice([source])}${other ? ` Set source to ${other}, which has images here.` : ''}`;
     }
-    const other = source === 'sentinel-2' ? ', or set source to landsat' : '';
-    return `No ${source} pass covers this area in the periods searched. Call imagery_find_scenes with a wider start and end to see which passes exist${other}.`;
+    return `No ${source} pass covers this area in the periods searched. Call imagery_find_scenes with a wider start and end to see which passes exist${orLandsat}.`;
   }
   if (reasons.every((reason) => reason === 'no_pass' || reason === 'partial_cover')) {
     const finding = `No pass read covers ${THRESHOLDS.usableCoverPercent}% of the area.`;
@@ -126,8 +115,7 @@ function noRowsFragment({
       : `${finding} ${SCATTERED_GAPS} Choose other periods.`;
   }
   if (!reasons.includes('too_cloudy')) {
-    const other = source === 'sentinel-2' ? ', or set source to landsat' : '';
-    return `The passes found here hold no usable values. Choose other periods${other}.`;
+    return `The passes found here hold no usable values. Choose other periods${orLandsat}.`;
   }
   const wider = every === 'year' ? 'widen season' : 'set every to year';
   const others = every === 'year' && !season ? '' : `, ${wider}`;

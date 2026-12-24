@@ -5,7 +5,14 @@
 
 import type { Context } from '@cyanheads/mcp-ts-core';
 import { notFound, validationError } from '@cyanheads/mcp-ts-core/errors';
-import { boxAreaKm2, boxSidesKm, ringAreaKm2 } from '@/services/geo/grid.js';
+import { roundBox, roundDegrees, toBox, unwrappedEast } from '@/services/geo/box.js';
+import { boxAreaKm2, boxSidesKm } from '@/services/geo/grid.js';
+import {
+  boxOfRings,
+  invalidArea,
+  polygonsAreaKm2,
+  readPolygons,
+} from '@/services/geo/input-geometry.js';
 import { choosePlace } from '@/services/place/place-choice.js';
 import { LIMITS, PLACE_CREDIT } from '@/services/reference/reference-tables.js';
 import { getServices } from '@/services/registry.js';
@@ -15,7 +22,6 @@ import type {
   AreaResolver,
   Bbox,
   GeometryInput,
-  MultiPolygonRings,
   PlaceMatch,
   Position,
   ResolvedArea,
@@ -39,9 +45,6 @@ type AreaFacts = BoxFacts &
 
 /** Six decimals move an edge by up to 6 cm. Sides are compared with this allowance, so a box that was padded, or is as large as allowed, passes unchanged when it is given again. */
 const ROUNDING_KM = 0.0005;
-
-/** One square meter. A ring whose corners lie on one line encloses less. */
-const SMALLEST_GEOMETRY_KM2 = 1e-6;
 
 /** Resolves areas. The box of every area has six decimals, and passing it in again as `bbox` gives the same box and sizes. */
 export class AreaInputResolver implements AreaResolver {
@@ -108,11 +111,6 @@ export class AreaInputResolver implements AreaResolver {
       }
     }
   }
-}
-
-/** A box with six decimals, the precision of every box in results and upstream requests. */
-export function roundBox([west, south, east, north]: Bbox): Bbox {
-  return [roundDegrees(west), roundDegrees(south), roundDegrees(east), roundDegrees(north)];
 }
 
 // --- Forms ---
@@ -321,19 +319,6 @@ function boxAround([longitude, latitude]: Position, widthKm: number, heightKm: n
   return toBox(longitude - width / 2, south, longitude + width / 2, north);
 }
 
-/**
- * The form every box has: six decimals, longitudes from -180 to 180, and west greater than east only when the box crosses the 180° meridian.
- * @param east Not less than `west`: it runs on past 180.
- */
-function toBox(west: number, south: number, east: number, north: number): Bbox {
-  if (east - west >= 360) return roundBox([-180, south, 180, north]);
-  const [from, bottom, to, top] = roundBox([turned(west), south, turned(east), north]);
-  // Rounding can put both edges of a narrow box on the meridian, one from each side.
-  if (from === to || (from === 180 && to === -180)) return [from, bottom, from, top];
-  // An edge on the meridian itself takes the sign of the side the box lies on.
-  return [from === 180 ? -180 : from, bottom, to === -180 ? 180 : to, top];
-}
-
 /** The box itself, or its west and east parts when it crosses the 180° meridian. */
 function partsOf(bbox: Bbox): Bbox[] {
   const [west, south, east, north] = bbox;
@@ -348,20 +333,6 @@ function middleOf([west, south, east, north]: Bbox): Position {
   return [(west + unwrappedEast(west, east)) / 2, (south + north) / 2];
 }
 
-function unwrappedEast(west: number, east: number): number {
-  return east < west ? east + 360 : east;
-}
-
-/** The same longitude from -180 to below 180. */
-function turned(longitude: number): number {
-  return longitude - 360 * Math.round(longitude / 360);
-}
-
-/** Adding 0 turns a negative zero into zero. */
-function roundDegrees(degrees: number): number {
-  return Number(degrees.toFixed(6)) + 0;
-}
-
 function isOver(sideKm: number): boolean {
   return sideKm > LIMITS.maxSideKm + ROUNDING_KM;
 }
@@ -373,121 +344,4 @@ function upToTenths(sideKm: number): number {
 
 function boxLabel(kind: string, [west, south, east, north]: readonly number[]): string {
   return `${kind} from longitude ${west} to ${east} and latitude ${south} to ${north}`;
-}
-
-// --- Geometries ---
-
-/** The closed and unwrapped rings of every polygon, outer ring first and then its holes. Checks the nesting, the number of positions as given, and each of them. */
-function readPolygons({ coordinates, type }: GeometryInput, maxPositions: number): Position[][][] {
-  const root = 'geometry.coordinates';
-  const polygons =
-    type === 'Polygon'
-      ? [readRings(coordinates, root)]
-      : readList(coordinates, root, 'polygon').map((polygon, index) =>
-          readRings(polygon, `${root}[${index}]`),
-        );
-  const positions = polygons.flat().reduce((sum, ring) => sum + ring.length, 0);
-  if (positions > maxPositions) {
-    throw invalidArea(
-      `geometry has ${positions} positions, and ${maxPositions} are allowed. Simplify it, or pass its bbox.`,
-    );
-  }
-  return polygons.map((rings) => rings.map((ring) => unwrapped(closed(ring))));
-}
-
-function readRings(value: unknown, path: string): Position[][] {
-  return readList(value, path, 'ring').map((ring, index) => readRing(ring, `${path}[${index}]`));
-}
-
-function readRing(value: unknown, path: string): Position[] {
-  const ring = readList(value, path, 'position').map((position, index) =>
-    readPosition(position, `${path}[${index}]`),
-  );
-  const corners = closed(ring).length - 1;
-  if (corners < 3) {
-    throw invalidArea(
-      `${path} is a ring with too few corners (${corners}). A ring needs at least 3.`,
-    );
-  }
-  return ring;
-}
-
-function readPosition(value: unknown, path: string): Position {
-  const [longitude, latitude] = Array.isArray(value) ? value : [];
-  if (typeof longitude !== 'number' || typeof latitude !== 'number') {
-    throw invalidArea(
-      `${path} is not a [longitude, latitude] position. Check how deep it is nested.`,
-    );
-  }
-  if (Math.abs(longitude) > 180 || Math.abs(latitude) > 90) {
-    throw invalidArea(
-      `${path} is [${longitude}, ${latitude}], outside longitude -180 to 180 and latitude -90 to 90. The order is [longitude, latitude].`,
-    );
-  }
-  return [longitude, latitude];
-}
-
-function readList(value: unknown, path: string, entry: string): unknown[] {
-  if (Array.isArray(value) && value.length > 0) return value;
-  throw invalidArea(`${path} should be a list with at least one ${entry}.`);
-}
-
-/** The ring itself when it ends where it starts, else with its first position again at the end. */
-function closed(ring: readonly Position[]): readonly Position[] {
-  const [first] = ring;
-  const last = ring.at(-1);
-  if (!first || !last) return ring;
-  const endsAtStart = ring.length > 1 && first[0] === last[0] && first[1] === last[1];
-  return endsAtStart ? ring : [...ring, first];
-}
-
-/** The ring with longitudes that run on past 180 or -180. A jump of more than half the globe between two positions is a crossing of the meridian. */
-function unwrapped(ring: readonly Position[]): Position[] {
-  let turns = 0;
-  let previous: number | undefined;
-  return ring.map(([longitude, latitude]) => {
-    if (previous !== undefined && Math.abs(longitude - previous) > 180) {
-      turns += longitude < previous ? 1 : -1;
-    }
-    previous = longitude;
-    return [longitude + turns * 360, latitude];
-  });
-}
-
-/** Area of all polygons, holes taken out. */
-function polygonsAreaKm2(polygons: readonly Position[][][]): number {
-  const areaKm2 = polygons
-    .flatMap((rings) => rings.map((ring, index) => ringAreaKm2(ring) * (index === 0 ? 1 : -1)))
-    .reduce((sum, part) => sum + part, 0);
-  if (areaKm2 < SMALLEST_GEOMETRY_KM2) throw invalidArea('geometry encloses no ground.');
-  return areaKm2;
-}
-
-/** The narrowest box around the rings. It is what the widest gap between them leaves, so polygons cut at the 180° meridian give one box across it. */
-function boxOfRings(rings: MultiPolygonRings): Bbox {
-  const latitudes = rings.flat().map(([, latitude]) => latitude);
-  const spans = rings
-    .map((ring) => {
-      const longitudes = ring.map(([longitude]) => longitude);
-      const west = Math.min(...longitudes);
-      return { west: turned(west), width: Math.max(...longitudes) - west };
-    })
-    .sort((a, b) => a.west - b.west);
-
-  let gap = 0;
-  let west = -180;
-  let reach = Math.min(...spans.map((span) => span.west));
-  // The spans go around twice, so the gap that ends at the first one is seen too.
-  for (const span of [...spans, ...spans.map((one) => ({ ...one, west: one.west + 360 }))]) {
-    if (span.west - reach > gap) {
-      gap = span.west - reach;
-      west = span.west;
-    }
-    reach = Math.max(reach, span.west + span.width);
-  }
-  return toBox(west, Math.min(...latitudes), west + 360 - gap, Math.max(...latitudes));
-}
-
-function invalidArea(message: string) {
-  return validationError(message, { reason: 'invalid_area' });
 }

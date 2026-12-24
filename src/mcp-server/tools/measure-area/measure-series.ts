@@ -53,6 +53,11 @@ export interface FinishedEntry {
   outcome: Gap | Row;
 }
 
+/** The rows of a series, oldest first. */
+export function rowsOf(finished: readonly FinishedEntry[]): Row[] {
+  return finished.flatMap(({ outcome }) => (outcome.kind === 'row' ? [outcome] : []));
+}
+
 /** What one call found out about a series. */
 export interface MeasuredSeries {
   /** From the first row to the last. Absent with fewer than two rows, or when no ground was clear in both. */

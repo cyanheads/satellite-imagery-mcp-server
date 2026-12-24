@@ -4,8 +4,7 @@
  */
 
 import { cutPlaceNotice } from '@/mcp-server/tools/shared/picture-notices.js';
-import { type Grid, insideMask, rowCellAreasM2 } from '@/services/geo/grid.js';
-import { insideOf } from '@/services/pixels/area-check.js';
+import { type Grid, insideMask, insideOf, rowCellAreasM2 } from '@/services/geo/grid.js';
 import { classAreasKm2 } from '@/services/raster/indices.js';
 import type { ResolvedArea } from '@/services/types.js';
 
@@ -28,6 +27,11 @@ export function measuredArea(area: ResolvedArea, grid: Grid): MeasuredArea {
     ? (classAreasKm2(inside, cellAreasM2).get(1) ?? 0)
     : (cellAreasM2.reduce((sum, cellM2) => sum + cellM2, 0) * grid.width) / 1e6;
   return { areaKm2, cellAreasM2, grid, ...(inside && { inside }) };
+}
+
+/** The codes of a box with 0 for the cells outside the geometry, so that a map drawn from them matches the figures. The same array when the whole box counts. */
+export function clippedTo(codes: Uint8Array, inside: Uint8Array | undefined): Uint8Array {
+  return inside ? codes.map((code, cell) => (inside[cell] === 0 ? 0 : code)) : codes;
 }
 
 /** Square kilometers by code over the cells of an area. */

@@ -4,20 +4,20 @@
  */
 
 import type { Context } from '@cyanheads/mcp-ts-core';
-import { addDays, type DateSpan, todayUtc, utcDay } from '@/mcp-server/tools/shared/dates.js';
+import { type DateSpan, utcDay } from '@/mcp-server/tools/shared/dates.js';
 import { type Grid, pictureGrid } from '@/services/geo/grid.js';
 import { LIMITS, SOURCES } from '@/services/reference/reference-tables.js';
 import { getServices } from '@/services/registry.js';
 import {
   clearestWithinFirst,
   coveringFirst,
-  type Days,
   nearestFirst,
 } from '@/services/selection/pass-order.js';
 import { reachDays, type SourceGroup } from '@/services/selection/search-scope.js';
 import type { CallBudget } from '@/services/shared/call-budget.js';
 import { failureReason } from '@/services/shared/http.js';
 import { withRasterSlot } from '@/services/shared/raster-gate.js';
+import { addDays, today as todayUtc } from '@/services/shared/time.js';
 import type {
   AreaCheck,
   DateWindow,
@@ -185,8 +185,7 @@ export function timeToPick(budget: CallBudget, pickMs: number): number {
 
 /** The order the date asks for: nearest first, and within a month or a year the clearest first. */
 function inOrder(passes: readonly Pass[], requested: DateSpan): Pass[] {
-  const days: Days = requested;
   return requested.kind === 'month' || requested.kind === 'year'
-    ? clearestWithinFirst(passes, days)
-    : nearestFirst(passes, days);
+    ? clearestWithinFirst(passes, requested)
+    : nearestFirst(passes, requested);
 }

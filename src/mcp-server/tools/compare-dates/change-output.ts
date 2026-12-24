@@ -8,7 +8,13 @@ import {
   type MeasuredChange,
   methodInput,
 } from '@/mcp-server/tools/compare-dates/measure-change.js';
-import { fieldLine, formatMethod, formatPicture } from '@/mcp-server/tools/shared/format.js';
+import {
+  fieldLine,
+  fields,
+  formatMethod,
+  formatPicture,
+  nestedLines,
+} from '@/mcp-server/tools/shared/format.js';
 import {
   ImageSchema,
   type MethodOutput,
@@ -206,14 +212,14 @@ export function formatChange(change: ChangeOutput): string {
     `### Change: ${change.kind}`,
     fieldLine({ kind: change.kind, status: change.status, reason: change.reason }),
     fieldLine({ changed_km2: change.changed_km2, compared_percent: change.compared_percent }),
-    ...listOf(
+    ...nestedLines(
       'excluded',
-      excluded.map(({ percent, reason }) => fieldLine({ reason, percent })),
+      excluded.map(({ percent, reason }) => fields({ reason, percent })),
     ),
-    ...listOf(
+    ...nestedLines(
       'classes',
       classes.map(({ color, counted, key, km2, label, percent_of_compared }) =>
-        fieldLine({ key, label, km2, percent_of_compared, counted, color }),
+        fields({ key, label, km2, percent_of_compared, counted, color }),
       ),
     ),
     fieldLine({ before_km2: change.before_km2, after_km2: change.after_km2 }),
@@ -222,12 +228,6 @@ export function formatChange(change: ChangeOutput): string {
     ...(image ? [formatPicture(image), ''] : ['- image: not available', '']),
     formatMethod(method),
   ].join('\n');
-}
-
-function listOf(name: string, lines: readonly string[]): string[] {
-  return lines.length === 0
-    ? [`- ${name}: none`]
-    : [`- ${name}:`, ...lines.map((line) => `  ${line}`)];
 }
 
 function methodOutput(

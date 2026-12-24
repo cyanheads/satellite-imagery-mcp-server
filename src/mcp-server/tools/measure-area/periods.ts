@@ -3,9 +3,10 @@
  * @module mcp-server/tools/measure-area/periods
  */
 
-import { addDays, monthNamed } from '@/mcp-server/tools/shared/dates.js';
+import { earlierOf, laterOf, monthNamed } from '@/mcp-server/tools/shared/dates.js';
+import type { Days } from '@/services/selection/pass-order.js';
 import { normalizeText } from '@/services/shared/text.js';
-import type { DateWindow } from '@/services/types.js';
+import { addDays } from '@/services/shared/time.js';
 
 /** A stretch of days that gets one row or one gap. Days are UTC, both included. */
 export interface Period {
@@ -17,9 +18,6 @@ export interface Period {
   /** Never after today. */
   to: string;
 }
-
-/** Days from a first to a last, in UTC as YYYY-MM-DD, both included. */
-export type Window = Required<Pick<DateWindow, 'from' | 'to'>>;
 
 /** Months of a season, 1 to 12, both included. A first month after the last one means the season crosses New Year. */
 export interface Season {
@@ -47,7 +45,7 @@ export function parseSeason(text: string): Season | undefined {
 }
 
 /** The calendar months a window touches. The first and the last hold only the days inside it. */
-export function monthPeriods({ from, to }: Window, today: string): Period[] {
+export function monthPeriods({ from, to }: Days, today: string): Period[] {
   const periods: Period[] = [];
   for (let first = `${from.slice(0, 7)}-01`; first <= to; first = nextMonth(first)) {
     const last = addDays(nextMonth(first), -1);
@@ -119,13 +117,4 @@ function monthStart(year: number, month: number): string {
 function nextMonth(day: string): string {
   const [year = 0, month = 0] = day.split('-').map(Number);
   return month === 12 ? monthStart(year + 1, 1) : monthStart(year, month + 1);
-}
-
-/** The earlier of two days. */
-export function earlierOf(a: string, b: string): string {
-  return a < b ? a : b;
-}
-
-function laterOf(a: string, b: string): string {
-  return a > b ? a : b;
 }

@@ -5,12 +5,11 @@
 
 import { suppliedShares } from '@/services/geo/footprint.js';
 import { SOURCES, THRESHOLDS } from '@/services/reference/reference-tables.js';
+import { DAY_MS } from '@/services/shared/time.js';
 import type { DateWindow, Pass, ResolvedArea } from '@/services/types.js';
 
 /** A first and a last UTC day as YYYY-MM-DD, both included. */
 export type Days = Required<Pick<DateWindow, 'from' | 'to'>>;
-
-const DAY_MS = 86_400_000;
 
 /** Smallest time distance from the days first. A pass within them has distance 0. */
 export function nearestFirst(passes: readonly Pass[], days: Days): Pass[] {

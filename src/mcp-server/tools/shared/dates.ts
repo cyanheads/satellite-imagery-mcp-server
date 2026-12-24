@@ -6,6 +6,7 @@
 import { validationError } from '@cyanheads/mcp-ts-core/errors';
 import { DATES } from '@/services/reference/reference-tables.js';
 import { normalizeText } from '@/services/shared/text.js';
+import { DAY_MS, today as todayUtc } from '@/services/shared/time.js';
 import type { DateWindow } from '@/services/types.js';
 
 /** The days an input stands for, in UTC as YYYY-MM-DD, both included. */
@@ -51,8 +52,6 @@ const MONTHS = [
   'november',
   'december',
 ];
-
-const DAY_MS = 86_400_000;
 
 /** Farthest offset from UTC in use, on the Line Islands. */
 const MAX_OFFSET_MINUTES = 14 * 60;
@@ -121,19 +120,19 @@ export function parseWindow(first: DateField, last: DateField): DateWindow {
   return { from, to };
 }
 
-/** Today in UTC, as YYYY-MM-DD. */
-export function todayUtc(): string {
-  return dayOf(Date.now());
-}
-
-/** UTC day of an ISO 8601 time, as YYYY-MM-DD. */
+/** UTC day of an ISO 8601 time with any offset, as YYYY-MM-DD. */
 export function utcDay(time: string): string {
   return dayOf(Date.parse(time));
 }
 
-/** The day a number of days later, or earlier when the number is negative. */
-export function addDays(day: string, days: number): string {
-  return dayOf(Date.parse(day) + days * DAY_MS);
+/** The earlier of two days written as YYYY-MM-DD, which sort by date as text. */
+export function earlierOf(a: string, b: string): string {
+  return a < b ? a : b;
+}
+
+/** The later of two days written as YYYY-MM-DD. */
+export function laterOf(a: string, b: string): string {
+  return a > b ? a : b;
 }
 
 /** Days from a span to a day: negative before it, 0 inside it, and counted from the nearest day of the span. */

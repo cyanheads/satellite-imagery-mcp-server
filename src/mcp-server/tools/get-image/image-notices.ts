@@ -12,6 +12,7 @@ import {
   copyNotice,
   detailNotice,
   type Fragments,
+  isCloudJudged,
   listed,
   neverHereNotice,
   outOfRangeNotice,
@@ -131,8 +132,8 @@ function cloudNotice(
   rejected: Found['rejected'],
   { choice, maxAreaCloud, requested, searchDays }: Asked,
 ): string | undefined {
-  const isJudged = pass.source !== 'sentinel-1' && pass.source !== 'naip';
-  if (!isJudged || (check.cloud ?? pass.sceneCloudPercent ?? 0) <= maxAreaCloud) return;
+  const cloudPercent = check.cloud ?? pass.sceneCloudPercent ?? 0;
+  if (!isCloudJudged(pass.source) || cloudPercent <= maxAreaCloud) return;
   const cloud = cloudInWords(check, pass);
   if (!requested) return `This pass has ${cloud}. Leave scene_id out to get a clearer one.`;
 

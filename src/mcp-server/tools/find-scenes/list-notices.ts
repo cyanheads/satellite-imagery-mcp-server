@@ -5,11 +5,12 @@
 
 import type { FoundPasses } from '@/mcp-server/tools/find-scenes/find-passes.js';
 import type { PageRow, ScenePage } from '@/mcp-server/tools/find-scenes/read-page.js';
-import { neverHereNotice } from '@/mcp-server/tools/shared/picture-notices.js';
+import {
+  type Fragments,
+  listed,
+  neverHereNotice,
+} from '@/mcp-server/tools/shared/picture-notices.js';
 import type { DateWindow, Pass, SceneSource } from '@/services/types.js';
-
-/** Parts of a notice. The ones that do not apply are `undefined`. */
-type Fragments = (string | undefined)[];
 
 /** What a page was asked to hold, as far as the notice repeats it. */
 interface PageFacts {
@@ -57,7 +58,10 @@ export function foundNotices(
 ): Fragments {
   const originals = [...copies].filter(([publisher]) => !sources.includes(publisher));
   const count = originals.reduce((sum, [, copied]) => sum + copied, 0);
-  const publishers = listed(originals.map(([publisher]) => publisher));
+  const publishers = listed(
+    originals.map(([publisher]) => publisher),
+    'conjunction',
+  );
   return [
     count > 0
       ? `${count} OpenAerialMap ${count === 1 ? `entry is a copy of ${publishers} images and was` : `entries are copies of ${publishers} images and were`} left out; add ${publishers} to sources to list the originals.`
@@ -66,10 +70,10 @@ export function foundNotices(
       ? `${unknown.length} ${unknown.length === 1 ? 'scene_id matches' : 'scene_ids match'} no pass over this area; list the area without scene_ids to get valid ones.`
       : undefined,
     unanswered.length > 0
-      ? `The source of ${listed(unanswered)} did not answer; call again with ${unanswered.length === 1 ? 'that value' : 'those values'} in scene_ids.`
+      ? `The source of ${listed(unanswered, 'conjunction')} did not answer; call again with ${unanswered.length === 1 ? 'that value' : 'those values'} in scene_ids.`
       : undefined,
     failed.length > 0
-      ? `${listed(failed)} did not answer and ${failed.length === 1 ? 'is' : 'are'} missing from this list; call again with sources set to ${failed.length === 1 ? 'it' : 'them'}.`
+      ? `${listed(failed, 'conjunction')} did not answer and ${failed.length === 1 ? 'is' : 'are'} missing from this list; call again with sources set to ${failed.length === 1 ? 'it' : 'them'}.`
       : undefined,
     completeBackTo === undefined
       ? undefined
@@ -105,8 +109,4 @@ export function pageNotices(
       ? `Planetary Computer did not answer, so ${copies === 1 ? '1 Sentinel-2 pass comes' : `${copies} Sentinel-2 passes come`} from the Earth Search copy.`
       : undefined,
   ];
-}
-
-function listed(names: readonly string[]): string {
-  return new Intl.ListFormat('en', { type: 'conjunction' }).format(names);
 }

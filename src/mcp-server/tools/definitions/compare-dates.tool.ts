@@ -34,9 +34,11 @@ import {
   countedFrom,
   eventText,
   namedDays,
+  onBoth,
   orderProblem,
   readEvent,
   readSide,
+  SIDES,
   type Side,
   type SideInput,
 } from '@/mcp-server/tools/compare-dates/sides.js';
@@ -53,18 +55,21 @@ import {
   SHARED_ERRORS,
 } from '@/mcp-server/tools/shared/outputs.js';
 import { pictureBlocks } from '@/mcp-server/tools/shared/picture.js';
-import { copyNotice, cutPlaceNotice, listed } from '@/mcp-server/tools/shared/picture-notices.js';
+import {
+  copyNotice,
+  cutPlaceNotice,
+  listed,
+  viewProblem,
+} from '@/mcp-server/tools/shared/picture-notices.js';
 import {
   CHANGE_KINDS,
   CHANGE_METHODS,
   DATES,
   LIMITS,
   SOURCE_ALIASES,
-  SOURCES,
   VIEW_ALIASES,
 } from '@/services/reference/reference-tables.js';
 import { getServices } from '@/services/registry.js';
-import { hasView } from '@/services/selection/search-scope.js';
 import { startCallBudget } from '@/services/shared/call-budget.js';
 import { failureReason } from '@/services/shared/http.js';
 
@@ -166,17 +171,14 @@ export const compareDatesTool = tool('imagery_compare_dates', {
     const size = applyCap('size_px', input.size_px, LIMITS.maxPicturePx);
     const days = applyCap('search_days', input.search_days, LIMITS.maxSearchDays);
     const event = readEvent(input.event_date);
-    const missing = (['before', 'after'] as const).filter((name) => input[name] === undefined);
+    const missing = SIDES.filter((name) => input[name] === undefined);
     if (!event && missing.length > 0) {
       throw ctx.fail(
         'dates_required',
         `There is no event_date to fill ${listed(missing, 'conjunction')}.`,
       );
     }
-    const written = {
-      before: readSide('before', input.before),
-      after: readSide('after', input.after),
-    };
+    const written = onBoth((name) => readSide(name, input[name]));
 
     try {
       const area = await areas.resolve(input, budget, ctx);
@@ -211,13 +213,8 @@ export const compareDatesTool = tool('imagery_compare_dates', {
           `${change} cannot be measured from ${unfit}. It needs ${fit}.${hint}`,
         );
       }
-      const blind = sources.find((source) => !hasView(source, view));
-      if (blind) {
-        throw ctx.fail(
-          'view_not_available',
-          `${blind} has no ${view} view. It has ${listed(SOURCES[blind].views, 'conjunction')}.`,
-        );
-      }
+      const blind = viewProblem(sources, view);
+      if (blind) throw ctx.fail('view_not_available', blind);
       const mismatch = mismatchOf(sides, plan, change);
       if (mismatch) throw ctx.fail('sides_do_not_match', mismatch);
 
@@ -232,7 +229,7 @@ export const compareDatesTool = tool('imagery_compare_dates', {
       };
       const pair = await pickPair({ ...asked, ...plan, area }, budget, ctx);
       const both = [pair.before, pair.after];
-      const empty = (['before', 'after'] as const).find(
+      const empty = SIDES.find(
         (name) => sides[name].by === 'scene' && pair[name].status === 'none',
       );
       if (empty) {
@@ -241,7 +238,7 @@ export const compareDatesTool = tool('imagery_compare_dates', {
           `${empty} is ${input[empty]}, which holds no image of this area.`,
         );
       }
-      const passes = { before: checkedOf(pair.before), after: checkedOf(pair.after) };
+      const passes = onBoth((name) => checkedOf(pair[name]));
       const hasPass = passes.before !== undefined || passes.after !== undefined;
       if (!hasPass && both.some(({ status }) => status === 'not_finished')) {
         throw ctx.fail(
@@ -277,10 +274,10 @@ export const compareDatesTool = tool('imagery_compare_dates', {
       }
 
       const add = pictureBlocks(ctx);
-      const shown = {
-        before: sideOutput('before', pair, made, view, countedFrom(before, event), add),
-        after: sideOutput('after', pair, made, view, countedFrom(after, event), add),
-      };
+      // `before` comes first, so its picture is the first image block.
+      const shown = onBoth((name) =>
+        sideOutput(name, pair, made, view, countedFrom(sides[name], event), add),
+      );
       const found = both.flatMap(({ pass }) => pass ?? []);
       const facts = change && {
         area,

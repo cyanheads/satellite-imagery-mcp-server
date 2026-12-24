@@ -5,8 +5,8 @@
 
 import { createHash } from 'node:crypto';
 import type { Context } from '@cyanheads/mcp-ts-core';
-import { checkGrid, type Grid, pictureGrid } from '@/services/geo/grid.js';
-import { countArea, insideOf } from '@/services/pixels/area-check.js';
+import { checkGrid, type Grid, insideOf, pictureGrid } from '@/services/geo/grid.js';
+import { countArea } from '@/services/pixels/area-check.js';
 import { classSourceOf, isClear, pixelStates } from '@/services/pixels/class-layers.js';
 import { inTileOrder, type MergedCrops, readCrops } from '@/services/pixels/crop-reader.js';
 import { cropUrl, planCrops, wholeWindows } from '@/services/pixels/crop-requests.js';
@@ -20,6 +20,7 @@ import { getServices } from '@/services/registry.js';
 import { SharedCache } from '@/services/shared/cache.js';
 import type { CallBudget } from '@/services/shared/call-budget.js';
 import { getBytes, upstreamFor } from '@/services/shared/http.js';
+import { DAY_MS } from '@/services/shared/time.js';
 import type {
   AreaCheck,
   CatalogRecord,
@@ -32,8 +33,6 @@ import type {
   StaticLayer,
   View,
 } from '@/services/types.js';
-
-const DAY_MS = 24 * 60 * 60_000;
 
 /** Pictures are kept for the call that goes on from an unfinished one. The largest have about 2 MB. */
 const PICTURES = { maxAgeMs: 15 * 60_000, maxEntries: 16 } as const;

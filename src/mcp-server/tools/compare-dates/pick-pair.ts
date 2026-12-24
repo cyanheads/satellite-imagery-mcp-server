@@ -14,6 +14,7 @@ import { sharedOrbits } from '@/mcp-server/tools/compare-dates/shared-orbits.js'
 import {
   type BothSides,
   namedDays,
+  onBoth,
   type SideName,
 } from '@/mcp-server/tools/compare-dates/sides.js';
 import { timeToPick } from '@/mcp-server/tools/get-image/find-picture.js';
@@ -266,8 +267,4 @@ async function pickOnOrbit(
 /** Smaller of the shares the two passes cover. A side without a pass covers nothing. */
 function leastCover({ after, before }: BothSides<PickedSide>): number {
   return Math.min(before.check?.covers ?? -1, after.check?.covers ?? -1);
-}
-
-function onBoth<T>(of: (name: SideName) => T): BothSides<T> {
-  return { before: of('before'), after: of('after') };
 }

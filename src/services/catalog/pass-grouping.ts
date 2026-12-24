@@ -7,6 +7,8 @@ import { landsatSensor, sceneIdOf, sentinelCode } from '@/services/catalog/scene
 import { suppliedShares } from '@/services/geo/footprint.js';
 import { ringAreaKm2 } from '@/services/geo/grid.js';
 import { SOURCE_LICENSES, sceneCredit } from '@/services/reference/reference-tables.js';
+import { compareText } from '@/services/shared/text.js';
+import { dayFromStamp, dayOf, wholeSeconds } from '@/services/shared/time.js';
 import type { CatalogRecord, Pass, ResolvedArea, SceneSource, ServedBy } from '@/services/types.js';
 
 /** Longest time between two records of one pass. Neighboring scenes are seconds apart, and the next pass on the same track days. */
@@ -36,15 +38,10 @@ export function groupPasses(
     .map((group) => passOf(latestCopies(group), source, servedBy, area));
 }
 
-/** UTC day of an ISO 8601 time, as YYYY-MM-DD. */
-export function dayOf(time: string): string {
-  return time.slice(0, 10);
-}
-
 /** Day of a pass as its ID gives it, as YYYY-MM-DD. Sentinel-2 passes go by the start of the sensing run, which every service states alike. */
 export function passDay({ records, takenAt }: Pick<Pass, 'records' | 'takenAt'>): string {
   const start = records[0]?.sensingStart;
-  return start ? start.replace(/^(\d{4})(\d{2})(\d{2}).*$/, '$1-$2-$3') : dayOf(takenAt);
+  return start ? dayFromStamp(start) : dayOf(takenAt);
 }
 
 function groupKey(source: SceneSource, record: CatalogRecord): string {
@@ -162,14 +159,4 @@ function byTime(a: CatalogRecord, b: CatalogRecord): number {
 
 function processedMs({ processedAt }: CatalogRecord): number {
   return processedAt ? Date.parse(processedAt) : 0;
-}
-
-/** Order by code unit, the same on every machine. */
-function compareText(a: string, b: string): number {
-  if (a === b) return 0;
-  return a < b ? -1 : 1;
-}
-
-function wholeSeconds(time: string): string {
-  return `${new Date(time).toISOString().slice(0, 19)}Z`;
 }

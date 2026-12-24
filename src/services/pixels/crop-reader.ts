@@ -24,6 +24,7 @@ import { type Crop, readCrop } from '@/services/pixels/npy.js';
 import { LIMITS, SOURCES } from '@/services/reference/reference-tables.js';
 import { type CallBudget, untilOneFails } from '@/services/shared/call-budget.js';
 import { getBytes, type ReadKind, upstreamFor } from '@/services/shared/http.js';
+import { compareText } from '@/services/shared/text.js';
 import type { CatalogRecord, LayerName, LayerStack } from '@/services/types.js';
 
 /** What to read of the records of one pass. */
@@ -128,10 +129,7 @@ export async function fetchCrop(
 /** Records sorted by tile name, so that one tile feeds the same ground on every date. */
 export function inTileOrder(records: readonly CatalogRecord[]): CatalogRecord[] {
   const nameOf = ({ id, tile }: CatalogRecord) => `${tile} ${id}`;
-  return records.toSorted((a, b) => {
-    if (nameOf(a) === nameOf(b)) return 0;
-    return nameOf(a) < nameOf(b) ? -1 : 1;
-  });
+  return records.toSorted((a, b) => compareText(nameOf(a), nameOf(b)));
 }
 
 /**

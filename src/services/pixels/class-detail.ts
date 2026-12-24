@@ -4,14 +4,15 @@
  */
 
 import type { Grid } from '@/services/geo/grid.js';
+import type { LayerChoice } from '@/services/pixels/layer-values.js';
 import type { Crop } from '@/services/pixels/npy.js';
 import { bytesFrom } from '@/services/raster/pixel-values.js';
 import { SENTINEL_2_CLASS_FULL_M } from '@/services/reference/reference-tables.js';
-import type { BandValues, LayerName, SceneSource } from '@/services/types.js';
+import type { BandValues } from '@/services/types.js';
 
 /** Reads for every cell of a grid, along each side, that keep the class layer on the full image. 1 for a source whose reduced copies hold true codes. */
 export function classDetail(
-  { layers, source }: { readonly layers: readonly LayerName[]; readonly source: SceneSource },
+  { layers, source }: LayerChoice,
   { pixelM }: Pick<Grid, 'pixelM'>,
   most: number,
 ): number {

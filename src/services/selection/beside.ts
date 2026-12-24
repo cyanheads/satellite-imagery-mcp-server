@@ -3,7 +3,7 @@
  * @module services/selection/beside
  */
 
-import type { CallBudget } from '@/services/shared/call-budget.js';
+import { type CallBudget, childBudget } from '@/services/shared/call-budget.js';
 
 /** How a piece of work ended. */
 export type Outcome<T> = { readonly value: T } | { readonly failure: unknown };
@@ -25,13 +25,7 @@ export function startBeside<T>(
   work: (own: CallBudget) => Promise<T>,
 ): BesideWork<T> {
   const stop = new AbortController();
-  const own: CallBudget = {
-    signal: AbortSignal.any([budget.signal, stop.signal]),
-    remainingMs: () => budget.remainingMs(),
-    get expired() {
-      return budget.expired;
-    },
-  };
+  const own = childBudget(budget, stop.signal);
   let ended: Outcome<T> | undefined;
   const ending = Promise.try(work, own).then(
     (value): Outcome<T> => {

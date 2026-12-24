@@ -271,7 +271,8 @@ function toFailure(error: unknown, upstream: Upstream, kind: ReadKind): unknown 
   }
   const { name: host } = upstream;
   // When the time limit ended the retries, the last answer of the upstream is the cause.
-  const last = error.cause instanceof McpError && isOutOfTime(error) ? error.cause : error;
+  const isOutOfTime = failureReason(error) === 'retry_deadline_exceeded';
+  const last = isOutOfTime && error.cause instanceof McpError ? error.cause : error;
   const status = typeof last.data?.status === 'number' ? last.data.status : undefined;
   const retryAfter = retryAfterSeconds(last.data?.retryAfter);
   const facts = {
@@ -317,10 +318,6 @@ function isSourceDown({ code }: McpError): boolean {
     code === JsonRpcErrorCode.Timeout ||
     code === JsonRpcErrorCode.RateLimited
   );
-}
-
-function isOutOfTime(error: McpError): boolean {
-  return failureReason(error) === 'retry_deadline_exceeded';
 }
 
 function describe(error: McpError, host: string, status: number | undefined): string {

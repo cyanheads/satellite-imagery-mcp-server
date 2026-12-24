@@ -8,7 +8,13 @@ import { isMade, type MadePair } from '@/mcp-server/tools/compare-dates/make-pai
 import type { PickedPair } from '@/mcp-server/tools/compare-dates/pick-pair.js';
 import type { SideName } from '@/mcp-server/tools/compare-dates/sides.js';
 import { utcDay } from '@/mcp-server/tools/shared/dates.js';
-import { fieldLine, formatPicture, formatScene } from '@/mcp-server/tools/shared/format.js';
+import {
+  fieldLine,
+  fields,
+  formatPicture,
+  formatScene,
+  nestedLines,
+} from '@/mcp-server/tools/shared/format.js';
 import {
   ImageSchema,
   roundPercent,
@@ -106,16 +112,19 @@ export function sideOutput(
 /** The text of a side. */
 export function formatSide(name: SideName, side: SideOutput): string {
   const { image, runners_up, scene, status } = side;
-  const others = runners_up.map(
-    ({ scene_id, date, area_cloud_percent, area_clear_percent, ...other }) =>
-      `  ${fieldLine({ scene_id, date, area_cloud_percent, area_clear_percent, covers_area_percent: other.covers_area_percent, orbit_direction: other.orbit_direction })}`,
+  // Every field is named, so that an absent one reads `not available`.
+  const others = runners_up.map((other) =>
+    fields({
+      scene_id: other.scene_id,
+      date: other.date,
+      area_cloud_percent: other.area_cloud_percent,
+      area_clear_percent: other.area_clear_percent,
+      covers_area_percent: other.covers_area_percent,
+      orbit_direction: other.orbit_direction,
+    }),
   );
   const shown = image
     ? [formatPicture(image, scene)]
     : [`### No picture: ${name}`, ...(scene ? [formatScene(scene)] : ['- scene: not available'])];
-  return [
-    ...shown,
-    fieldLine({ status }),
-    ...(others.length > 0 ? ['- runners_up:', ...others] : ['- runners_up: none']),
-  ].join('\n');
+  return [...shown, fieldLine({ status }), ...nestedLines('runners_up', others)].join('\n');
 }

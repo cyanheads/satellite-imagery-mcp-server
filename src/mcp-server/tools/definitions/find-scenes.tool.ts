@@ -22,8 +22,10 @@ import { applyCap } from '@/mcp-server/tools/shared/caps.js';
 import { utcDay } from '@/mcp-server/tools/shared/dates.js';
 import {
   fieldLine,
+  fields,
   formatArea,
   formatScene,
+  nestedLines,
   renderNotice,
 } from '@/mcp-server/tools/shared/format.js';
 import { blank, SceneSourceSchema } from '@/mcp-server/tools/shared/inputs.js';
@@ -291,11 +293,9 @@ export const findScenesTool = tool('imagery_find_scenes', {
 function formatLatest(
   latest: readonly { date: string; scene_id: string; source: string }[] | undefined,
 ): string[] {
-  if (!latest || latest.length === 0) {
-    return [fieldLine({ latest_by_source: latest ? 'none' : undefined })];
-  }
-  return [
-    '- latest_by_source:',
-    ...latest.map(({ date, scene_id, source }) => `  ${fieldLine({ source, date, scene_id })}`),
-  ];
+  if (!latest) return [fieldLine({ latest_by_source: undefined })];
+  return nestedLines(
+    'latest_by_source',
+    latest.map(({ date, scene_id, source }) => fields({ source, date, scene_id })),
+  );
 }

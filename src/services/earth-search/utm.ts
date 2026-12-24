@@ -3,6 +3,8 @@
  * @module services/earth-search/utm
  */
 
+import { EQUATOR_RADIUS_M, FLATTENING, RADIANS } from '@/services/geo/grid.js';
+
 /** A UTM zone. The northings of the southern half count from 10,000 km south of the equator. */
 export interface UtmZone {
   /** 1 to 60, from 180° west. */
@@ -10,12 +12,9 @@ export interface UtmZone {
   readonly south: boolean;
 }
 
-const EQUATOR_RADIUS_M = 6_378_137;
-const FLATTENING = 1 / 298.257223563;
 const SCALE = 0.9996;
 const FALSE_EASTING_M = 500_000;
 const FALSE_NORTHING_SOUTH_M = 10_000_000;
-const RADIANS = Math.PI / 180;
 
 /** Third flattening and its powers. */
 const N = FLATTENING / (2 - FLATTENING);

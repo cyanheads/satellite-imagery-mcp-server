@@ -5,12 +5,12 @@
 
 import { describe, expect, it } from 'vitest';
 import {
-  earlierOf,
   monthPeriods,
   pageOf,
   parseSeason,
   yearPeriods,
 } from '@/mcp-server/tools/measure-area/periods.js';
+import { earlierOf } from '@/mcp-server/tools/shared/dates.js';
 
 describe('parseSeason', () => {
   it.each([

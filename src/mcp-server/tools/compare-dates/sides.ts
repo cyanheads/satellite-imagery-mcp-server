@@ -5,17 +5,18 @@
 
 import { validationError } from '@cyanheads/mcp-ts-core/errors';
 import {
-  addDays,
   type DateSpan,
   daysBetween,
+  earlierOf,
+  laterOf,
   parseDate,
   parseDateOrRange,
-  todayUtc,
   utcDay,
 } from '@/mcp-server/tools/shared/dates.js';
 import { parseSceneId } from '@/services/catalog/scene-id.js';
 import { DATES, SOURCE_ALIASES } from '@/services/reference/reference-tables.js';
 import type { Days } from '@/services/selection/pass-order.js';
+import { addDays, today as todayUtc } from '@/services/shared/time.js';
 import type { Pass } from '@/services/types.js';
 
 /** Name of a side. */
@@ -24,17 +25,22 @@ export type SideName = 'before' | 'after';
 /** One value for each side. */
 export type BothSides<T> = Readonly<Record<SideName, T>>;
 
-/** What a side input holds. `event` stands for one that was left out, which the event fills. */
-export type SideInput =
-  | { readonly by: 'event' }
-  | { readonly by: 'date'; readonly span: DateSpan }
-  | { readonly by: 'scene'; readonly sceneId: string };
+/** Both names, earlier first. */
+export const SIDES = ['before', 'after'] as const satisfies readonly SideName[];
+
+/** A value for each side, made for `before` first. */
+export function onBoth<T>(of: (name: SideName) => T): BothSides<T> {
+  return { before: of('before'), after: of('after') };
+}
+
+/** A side that is not given as a scene. `event` stands for one that was left out, which the event fills. */
+type Unnamed = { readonly by: 'event' } | { readonly by: 'date'; readonly span: DateSpan };
+
+/** What a side input holds. */
+export type SideInput = Unnamed | { readonly by: 'scene'; readonly sceneId: string };
 
 /** What names a side, once the pass of a scene ID was looked up. */
-export type Side =
-  | { readonly by: 'event' }
-  | { readonly by: 'date'; readonly span: DateSpan }
-  | { readonly by: 'scene'; readonly pass: Pass };
+export type Side = Unnamed | { readonly by: 'scene'; readonly pass: Pass };
 
 /**
  * Reads one side. A value that starts with a source name and a slash, or is a product name, is a scene ID. Every other value is a date.
@@ -115,11 +121,11 @@ export function sideWindow(
     return side.by === 'event' && isOutward ? reach - 1 : 0;
   };
   const from = addDays(days.from, -away(name === 'before'));
-  const to = earliestOf(addDays(days.to, away(name === 'after')), todayUtc());
+  const to = earlierOf(addDays(days.to, away(name === 'after')), todayUtc());
   const window =
     name === 'before'
-      ? { from, to: earliestOf(to, lastBefore) }
-      : { from: latestOf(from, firstAfter), to };
+      ? { from, to: earlierOf(to, lastBefore) }
+      : { from: laterOf(from, firstAfter), to };
   return window.from <= window.to ? window : undefined;
 }
 
@@ -139,8 +145,8 @@ export function namedDays(name: SideName, side: Side, event: DateSpan | undefine
   const { from, to } = side.span;
   if (!event || isDay(side)) return { from, to };
   return name === 'before'
-    ? { from, to: earliestOf(to, addDays(event.from, -1)) }
-    : { from: latestOf(from, addDays(event.to, 1)), to };
+    ? { from, to: earlierOf(to, addDays(event.from, -1)) }
+    : { from: laterOf(from, addDays(event.to, 1)), to };
 }
 
 /** Days that the distance of a pass is counted from: the event, or else the side's own date. `latest` and a scene ID have none. */
@@ -188,22 +194,13 @@ function edgesOf(
   }
   // A day is no edge: its pass can lie on either side of it, up to the edge that the event or the other side sets.
   return {
-    lastBefore: earliestOf(
+    lastBefore: earlierOf(
       event ? addDays(event.from, -1) : todayUtc(),
       isDay(after) ? todayUtc() : addDays(second.from, -1),
     ),
-    firstAfter: latestOf(
+    firstAfter: laterOf(
       event ? addDays(event.to, 1) : DATES.earliestDay,
       isDay(before) ? DATES.earliestDay : addDays(first.to, 1),
     ),
   };
-}
-
-/** Days written as YYYY-MM-DD sort by date. */
-function earliestOf(a: string, b: string): string {
-  return [a, b].sort()[0] ?? a;
-}
-
-function latestOf(a: string, b: string): string {
-  return [a, b].sort()[1] ?? a;
 }

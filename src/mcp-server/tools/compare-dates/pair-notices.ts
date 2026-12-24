@@ -14,17 +14,12 @@ import {
 import {
   type BothSides,
   namedDays,
+  SIDES,
   type Side,
   type SideName,
   sideWindow,
 } from '@/mcp-server/tools/compare-dates/sides.js';
-import {
-  addDays,
-  type DateSpan,
-  daysBetween,
-  todayUtc,
-  utcDay,
-} from '@/mcp-server/tools/shared/dates.js';
+import { type DateSpan, daysBetween, utcDay } from '@/mcp-server/tools/shared/dates.js';
 import { roundPercent } from '@/mcp-server/tools/shared/outputs.js';
 import {
   adviceOf,
@@ -32,6 +27,7 @@ import {
   cutSearchNotice,
   detailNotice,
   type Fragments,
+  isCloudJudged,
   listed,
   outOfRangeNotice,
   radarAdvice,
@@ -44,6 +40,7 @@ import { LIMITS, SOURCES, THRESHOLDS } from '@/services/reference/reference-tabl
 import type { Outcome } from '@/services/selection/beside.js';
 import { reachDays } from '@/services/selection/search-scope.js';
 import { failureReason } from '@/services/shared/http.js';
+import { addDays, today as todayUtc } from '@/services/shared/time.js';
 import type { ChangeKind, Pass, SourceChoice } from '@/services/types.js';
 
 /** What the caller asked for, as far as the notice repeats it. */
@@ -62,8 +59,6 @@ const SEASONAL_DAYS = 60;
 
 /** Below this share of compared ground the figures say little about the whole area. */
 const MOST_COMPARED_PERCENT = 70;
-
-const SIDES = ['before', 'after'] as const;
 
 /** Says what the search and the choice of the passes left out. */
 export function pickNotices(pair: PickedPair, asked: PairAsked): Fragments {
@@ -223,10 +218,9 @@ function sideNotices(name: SideName, pair: PickedPair, asked: PairAsked): Fragme
   if (!side.pass || !side.check || isAccepted(side)) return [];
   const { check, notChecked, pass } = side;
   const { change, maxAreaCloud } = asked;
-  const isRadar = pass.source === 'sentinel-1' || pass.source === 'naip';
   const hidden = change && check.clear !== undefined ? 100 - check.clear : undefined;
   const cloud = hidden ?? check.cloud ?? pass.sceneCloudPercent ?? 0;
-  const isCloudy = !isRadar && cloud > maxAreaCloud;
+  const isCloudy = isCloudJudged(pass.source) && cloud > maxAreaCloud;
   const inWords =
     hidden === undefined
       ? cloudInWords(check, pass)

@@ -3,10 +3,11 @@
  * @module services/catalog/catalog-records
  */
 
-import { boxOf, footprintOf, ringOfBox } from '@/services/geo/footprint.js';
+import { boxOf, outlineOf } from '@/services/geo/footprint.js';
 import { boxSidesKm } from '@/services/geo/grid.js';
 import { LAYER_ASSETS, SENTINEL_2_OFFSET, SOURCES } from '@/services/reference/reference-tables.js';
 import type { StacAsset, StacItem } from '@/services/shared/stac-client.js';
+import { dayFromStamp, isoFromStamp } from '@/services/shared/time.js';
 import type { Bbox, CatalogAsset, CatalogRecord, SceneSource } from '@/services/types.js';
 
 /** What HOT is asked for. Files come whole, because publishers name them freely. */
@@ -83,14 +84,10 @@ const LANDSAT_ITEM = /^L[A-Z](\d{2})_L2S[PR]_(\d{3})(\d{3})_/;
 const NAIP_ITEM = /_m_(\d{7}_[ns][ew])_\d+_[\w.]+?_\d{8}(?:_(\d{8}))?$/;
 
 /** Side of a Sentinel-2 tile in meters. */
-export const SENTINEL_2_TILE_M = 109_800;
+const SENTINEL_2_TILE_M = 109_800;
 
 /** Files of a Sentinel-2 tile: title and ground size of a pixel in meters. */
-export const SENTINEL_2_FILES: readonly (readonly [
-  asset: string,
-  title: string,
-  mPerPx: number,
-])[] = [
+const SENTINEL_2_FILES: readonly (readonly [asset: string, title: string, mPerPx: number])[] = [
   ['visual', 'True color image', 10],
   ['B01', 'Band 1 - Coastal aerosol', 60],
   ['B02', 'Band 2 - Blue', 10],
@@ -137,11 +134,29 @@ export function recordsOf(items: readonly StacItem[], collectionLicense?: string
   const strips = new Map<string, string>();
   const records = items.flatMap((item) => {
     const record = recordOf(item, collectionLicense);
-    const strip = /_S(\d{8}T\d{6})_/.exec(item.properties['s2:datastrip_id'] ?? '')?.[1];
+    const strip = stripOf(item.properties['s2:datastrip_id']);
     if (record && strip) strips.set(record.id, strip);
     return record ?? [];
   });
   return tellHalvesApart(records, strips);
+}
+
+/** Time of the data strip that a Sentinel-2 item was cut from, such as 20241026T105131. */
+export function stripOf(datastripId: string | undefined): string | undefined {
+  return /_S(\d{8}T\d{6})_/.exec(datastripId ?? '')?.[1];
+}
+
+/** Files of a Sentinel-2 tile by asset name, for those `urlOf` has an address for. */
+export function sentinel2Files(
+  urlOf: (asset: string, mPerPx: number) => string | undefined,
+): ReadonlyMap<string, CatalogAsset> {
+  return new Map(
+    SENTINEL_2_FILES.flatMap(([asset, title, mPerPx]): [string, CatalogAsset][] => {
+      const url = urlOf(asset, mPerPx);
+      const side = SENTINEL_2_TILE_M / mPerPx;
+      return url ? [[asset, { url, title, mPerPx, widthPx: side, heightPx: side }]] : [];
+    }),
+  );
 }
 
 /**
@@ -191,7 +206,7 @@ function recordOf(
 function commonOf({ bbox, collection, geometry, id, properties }: StacItem): Common | undefined {
   const { datetime, end_datetime, start_datetime } = properties;
   const takenAt = utcTime(datetime) ?? utcTime(start_datetime) ?? utcTime(end_datetime);
-  const footprint = footprintOf(geometry?.coordinates ?? []) ?? (bbox && [ringOfBox(bbox)]);
+  const footprint = outlineOf({ bbox, geometry });
   if (!takenAt || !footprint) return;
   const end = datetime ? undefined : utcTime(end_datetime);
   return {
@@ -212,7 +227,7 @@ function sentinel2Record(
   const [, satellite, sensingStart, orbit, tile, processed] = SENTINEL_2_ITEM.exec(id) ?? [];
   const baseline = Number(properties['s2:processing_baseline']);
   if (!sensingStart || !tile || !processed || Number.isNaN(baseline)) return;
-  const processedAt = utcTime(processed.replace(STAMP, '$1-$2-$3T$4:$5:$6Z'));
+  const processedAt = utcTime(isoFromStamp(processed));
   const visual = assets?.visual?.href;
   return {
     ...common,
@@ -226,7 +241,7 @@ function sentinel2Record(
     ...(processedAt && { processedAt }),
     // Worked out when read, for the file list alone.
     get assets() {
-      return sentinel2Files(visual);
+      return filesBeside(visual);
     },
   };
 }
@@ -291,8 +306,7 @@ function naipRecord(
   const image = assets?.[asset];
   if (!gsd || year === undefined || !image?.href) return;
   const [, quarterQuad = id, made] = NAIP_ITEM.exec(id) ?? [];
-  const processedAt =
-    made && utcTime(made.replace(/^(\d{4})(\d{2})(\d{2})$/, '$1-$2-$3T00:00:00Z'));
+  const processedAt = made && utcTime(`${dayFromStamp(made)}T00:00:00Z`);
   return {
     ...common,
     passId: String(year),
@@ -350,17 +364,10 @@ function releaseRecord(
 }
 
 /** Addresses of a Sentinel-2 tile's files. They differ from the one of `visual` in the band and its pixel size alone. */
-function sentinel2Files(visual: string | undefined): ReadonlyMap<string, CatalogAsset> {
+function filesBeside(visual: string | undefined): ReadonlyMap<string, CatalogAsset> {
   const [, folder, name] = /^(.+\/)R10m\/(\w+)_TCI_10m\.tif$/.exec(visual ?? '') ?? [];
-  return new Map(
-    SENTINEL_2_FILES.flatMap(([asset, title, mPerPx]): [string, CatalogAsset][] => {
-      const url =
-        asset === 'visual'
-          ? visual
-          : folder && `${folder}R${mPerPx}m/${name}_${asset}_${mPerPx}m.tif`;
-      const side = SENTINEL_2_TILE_M / mPerPx;
-      return url ? [[asset, { url, title, mPerPx, widthPx: side, heightPx: side }]] : [];
-    }),
+  return sentinel2Files((asset, mPerPx) =>
+    asset === 'visual' ? visual : folder && `${folder}R${mPerPx}m/${name}_${asset}_${mPerPx}m.tif`,
   );
 }
 
@@ -433,6 +440,3 @@ function utcTime(value: string | undefined): string | undefined {
   if (value === undefined || Number.isNaN(time.getTime())) return;
   return /^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/.test(value) ? value : time.toISOString();
 }
-
-/** A time as Sentinel names write it, such as 20241026T105131. */
-const STAMP = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})$/;

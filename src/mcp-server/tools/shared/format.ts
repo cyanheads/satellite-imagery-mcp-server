@@ -113,14 +113,15 @@ export function fieldLine(record: Readonly<Record<string, FieldValue>>): string 
   return `- ${fields(record)}`;
 }
 
-function fields(record: Readonly<Record<string, FieldValue>>): string {
+/** `name: value` for every field named, as in `fieldLine` but without the list marker, for an entry of `nestedLines`. */
+export function fields(record: Readonly<Record<string, FieldValue>>): string {
   return Object.entries(record)
     .map(([name, value]) => `${name}: ${valueText(value)}`)
     .join('; ');
 }
 
-/** A list under its name, or `none` when it is empty. */
-function nestedLines(name: string, entries: readonly string[]): string[] {
+/** A list item with the entries as items under it, or `none` when there are none. The entries are Markdown already. */
+export function nestedLines(name: string, entries: readonly string[]): string[] {
   if (entries.length === 0) return [`- ${name}: none`];
   return [`- ${name}:`, ...entries.map((entry) => `  - ${entry}`)];
 }

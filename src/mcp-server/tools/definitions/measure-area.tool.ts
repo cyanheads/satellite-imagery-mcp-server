@@ -10,16 +10,17 @@ import {
   type FinishedEntry,
   measureSeries,
   type Row,
+  rowsOf,
 } from '@/mcp-server/tools/measure-area/measure-series.js';
 import { GAP_REASONS } from '@/mcp-server/tools/measure-area/period-pick.js';
-import { parseSeason, type Window } from '@/mcp-server/tools/measure-area/periods.js';
-import { findSeries, type SeriesSource } from '@/mcp-server/tools/measure-area/series.js';
+import { parseSeason } from '@/mcp-server/tools/measure-area/periods.js';
 import {
   autoSource,
-  landsatNumber,
-  rowsOf,
-  seriesNotice,
-} from '@/mcp-server/tools/measure-area/series-notice.js';
+  findSeries,
+  SERIES_SOURCES,
+  type SeriesSource,
+} from '@/mcp-server/tools/measure-area/series.js';
+import { landsatNumber, seriesNotice } from '@/mcp-server/tools/measure-area/series-notice.js';
 import { areaInput } from '@/mcp-server/tools/shared/area-input.js';
 import { applyCap } from '@/mcp-server/tools/shared/caps.js';
 import { parseDate, parseWindow } from '@/mcp-server/tools/shared/dates.js';
@@ -32,6 +33,7 @@ import {
 import { unlessTimeIsUp } from '@/mcp-server/tools/shared/in-turn.js';
 import { blank } from '@/mcp-server/tools/shared/inputs.js';
 import { areaNotes, measuredArea } from '@/mcp-server/tools/shared/measured-area.js';
+import { newestPasses } from '@/mcp-server/tools/shared/newest-passes.js';
 import {
   AREA_ERRORS,
   AreaSchema,
@@ -57,7 +59,7 @@ import {
   WATER_TRANSITIONS,
 } from '@/services/reference/reference-tables.js';
 import { getServices } from '@/services/registry.js';
-import { startBeside } from '@/services/selection/beside.js';
+import type { Days } from '@/services/selection/pass-order.js';
 import { startCallBudget } from '@/services/shared/call-budget.js';
 import type { WaterRecord } from '@/services/types.js';
 
@@ -175,10 +177,7 @@ export const measureAreaTool = tool('imagery_measure_area', {
     min_clear_percent: blank(
       z.number().min(1).max(100).default(LIMITS.defaultMinClearPercent),
     ).describe('Least clear share of the area for a row, in percent.'),
-    source: blank(
-      z.enum(['auto', 'sentinel-2', 'landsat']).default('auto'),
-      SOURCE_ALIASES,
-    ).describe(
+    source: blank(z.enum(['auto', ...SERIES_SOURCES]).default('auto'), SOURCE_ALIASES).describe(
       `auto (default) uses Landsat for the whole series when it starts before ${DATES.landsatSeriesBeforeYear}, otherwise Sentinel-2.`,
     ),
     max_points: blank(z.number().int().min(1).default(LIMITS.defaultPoints)).describe(
@@ -191,7 +190,7 @@ export const measureAreaTool = tool('imagery_measure_area', {
       .describe('no_usable_dates means no period produced a row; gaps gives the reason for each.'),
     area: AreaSchema.describe('The area measured.'),
     measure: z.enum(MEASURES).describe('What was measured.'),
-    source: z.enum(['sentinel-2', 'landsat']).describe('Satellite family used for every row.'),
+    source: z.enum(SERIES_SOURCES).describe('Satellite family used for every row.'),
     rows: z
       .array(RowSchema.describe('One measured pass.'))
       .describe('One row per period with a usable pass, oldest first.'),
@@ -275,18 +274,9 @@ export const measureAreaTool = tool('imagery_measure_area', {
       const result = await measureSeries(series.entries, request, budget, ctx);
       // Without any pass, the advice depends on whether the area has one at another date.
       const isEmpty = series.entries.every(({ passes }) => passes.length === 0);
-      using lookup = isEmpty
-        ? startBeside(budget, (own) => getServices().catalog.latestBySource(area, own, ctx))
-        : undefined;
-      const newest = await lookup?.end();
+      const newest = isEmpty ? await newestPasses(area, budget, ctx) : undefined;
       ctx.signal.throwIfAborted();
-      return {
-        area,
-        measured,
-        newest: newest && 'value' in newest ? newest.value : undefined,
-        result,
-        series,
-      };
+      return { area, measured, newest, result, series };
     });
     if (!work || (work.result.unfinished && work.result.finished.length === 0)) {
       throw ctx.fail(
@@ -395,7 +385,7 @@ type WaterRecordOutput = z.infer<typeof WaterRecordSchema>;
  * Days the series runs over.
  * @throws `invalid_date`
  */
-function seriesWindow(start: string, end: string | undefined): Window {
+function seriesWindow(start: string, end: string | undefined): Days {
   const { to } = parseWindow(['start', start], ['end', end]);
   const { from, kind } = parseDate('start', start);
   if (kind === 'latest') {

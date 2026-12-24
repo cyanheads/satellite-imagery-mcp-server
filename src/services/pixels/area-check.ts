@@ -3,7 +3,7 @@
  * @module services/pixels/area-check
  */
 
-import { type Grid, insideMask } from '@/services/geo/grid.js';
+import { type Grid, insideOf } from '@/services/geo/grid.js';
 import { isClear, PIXEL_STATES } from '@/services/pixels/class-layers.js';
 import { THRESHOLDS } from '@/services/reference/reference-tables.js';
 import type { AreaCheck, Bbox, LayerStack, ResolvedArea } from '@/services/types.js';
@@ -52,12 +52,6 @@ export function countArea(
       ...(unclassified > 0 && { unclassified: share(unclassified) }),
     }),
   };
-}
-
-/** The cells to count. A geometry thinner than a cell can miss the center of every one, and then its box stands for it. */
-export function insideOf(grid: Grid, area: ResolvedArea): Uint8Array | undefined {
-  const inside = insideMask(grid, area);
-  return inside?.includes(1) ? inside : undefined;
 }
 
 /** Box around the marked cells. `undefined` when none is marked, and when it is nearly the whole grid: the gaps then lie inside it. */

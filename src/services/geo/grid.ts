@@ -29,14 +29,15 @@ export interface Grid {
   width: number;
 }
 
-const EQUATOR_RADIUS_M = 6_378_137;
-const FLATTENING = 1 / 298.257223563;
+/** The WGS84 ellipsoid. */
+export const EQUATOR_RADIUS_M = 6_378_137;
+export const FLATTENING = 1 / 298.257223563;
 /** First eccentricity squared, and the eccentricity. */
 const E2 = FLATTENING * (2 - FLATTENING);
 const E = Math.sqrt(E2);
 /** Half the square of the polar radius. */
 const HALF_B2 = (EQUATOR_RADIUS_M ** 2 * (1 - E2)) / 2;
-const RADIANS = Math.PI / 180;
+export const RADIANS = Math.PI / 180;
 
 /** Size of the box in kilometers: east to west at its middle latitude, and north to south along the meridian. */
 export function boxSidesKm(bbox: Bbox): { heightKm: number; widthKm: number } {
@@ -102,6 +103,12 @@ export function rowCellAreasM2(grid: Grid): Float64Array {
 /** 1 for every cell whose center lies inside the area's geometry, else 0. `undefined` when the area is its box. */
 export function insideMask(grid: Grid, area: ResolvedArea): Uint8Array | undefined {
   return area.geometry && maskOfRings(grid, area.geometry);
+}
+
+/** The cells to count: `insideMask`, except that a geometry thinner than a cell can miss the center of every one, and then its box stands for it. */
+export function insideOf(grid: Grid, area: ResolvedArea): Uint8Array | undefined {
+  const inside = insideMask(grid, area);
+  return inside?.includes(1) ? inside : undefined;
 }
 
 function gridOf(area: ResolvedArea, maxPx: number, finestM: number): Grid {

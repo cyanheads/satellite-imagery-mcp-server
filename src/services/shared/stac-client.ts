@@ -4,6 +4,7 @@
  */
 
 import { type Context, z } from '@cyanheads/mcp-ts-core';
+import { boxPolygon } from '@/services/geo/footprint.js';
 import { API_URLS, type SourceFacts } from '@/services/reference/reference-tables.js';
 import type { CallBudget } from '@/services/shared/call-budget.js';
 import { getJson, upstreamFor } from '@/services/shared/http.js';
@@ -187,7 +188,7 @@ const REQUESTS: Readonly<Record<StacSearch['catalog'], BuildRequest>> = {
     url: API_URLS.planetaryComputerSearch,
     body: {
       collections,
-      intersects: polygonOf(box),
+      intersects: geometryOf(box),
       ...(interval && { datetime: interval }),
       sortby: [{ field: 'datetime', direction: 'desc' }],
       fields: { include: [...ALWAYS_RETURNED, ...fields], exclude: ['links'] },
@@ -199,7 +200,7 @@ const REQUESTS: Readonly<Record<StacSearch['catalog'], BuildRequest>> = {
     const url = new URL(API_URLS.hotSearch);
     url.search = new URLSearchParams({
       collections: collections.join(','),
-      intersects: JSON.stringify(polygonOf(box)),
+      intersects: JSON.stringify(geometryOf(box)),
       ...(interval && { datetime: interval }),
       ...(ids && { ids: ids.join(',') }),
       sortby: '-datetime',
@@ -211,21 +212,15 @@ const REQUESTS: Readonly<Record<StacSearch['catalog'], BuildRequest>> = {
   },
 };
 
-/** The box as GeoJSON, with six decimals. A `bbox` parameter is refused past 180 degrees, and a geometry is not. */
-function polygonOf(box: Bbox) {
-  const [west, south, east, north] = box.map((degrees) => Math.round(degrees * 1e6) / 1e6);
-  const ring = [
-    [west, south],
-    [east, south],
-    [east, north],
-    [west, north],
-    [west, south],
-  ];
-  return { type: 'Polygon', coordinates: [ring] };
+/** The box as GeoJSON. A `bbox` parameter is refused past 180 degrees, and a geometry is not. */
+function geometryOf(box: Bbox) {
+  return { type: 'Polygon', coordinates: boxPolygon(box) };
 }
 
 /** Token of the next page: in the body of the link on Planetary Computer, in its address on HOT. The link itself is never followed. */
-function nextToken({ links }: z.infer<typeof PageSchema>): string | undefined {
+export function nextToken({
+  links,
+}: Pick<z.infer<typeof PageSchema>, 'links'>): string | undefined {
   const next = links?.find(({ rel }) => rel === 'next');
   const inAddress = next?.href && URL.parse(next.href)?.searchParams.get('token');
   return next?.body?.token ?? (inAddress || undefined);

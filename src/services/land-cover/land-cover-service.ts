@@ -5,7 +5,6 @@
 
 import type { Context } from '@cyanheads/mcp-ts-core';
 import { type Grid, measureGrid } from '@/services/geo/grid.js';
-import { bytesFrom } from '@/services/raster/pixel-values.js';
 import { getServices } from '@/services/registry.js';
 import type { CallBudget } from '@/services/shared/call-budget.js';
 import type { LandCoverService, ResolvedArea } from '@/services/types.js';
@@ -27,15 +26,15 @@ export class AnnualLandCoverService implements LandCoverService {
     ctx: Context,
   ): Promise<{ classes: Uint8Array; grid: Grid }> {
     const grid = measureGrid(area, MAP_PIXEL_M);
-    const { bands, valid } = await getServices().pixels.readStatic(
+    const { bands } = await getServices().pixels.readStatic(
       [{ landCoverYear: year }],
       grid,
       budget,
       ctx,
     );
-    const [codes] = bands;
-    // Pixels that no map tile supplied count as no data, whatever the array holds there.
-    const classes = bytesFrom(valid, (isValid, cell) => (isValid ? (codes?.[cell] ?? 0) : 0));
+    // One byte layer, in which the merge leaves 0, no data, where no map tile supplied the pixel.
+    const [classes] = bands;
+    if (!(classes instanceof Uint8Array)) throw new Error('A land cover map is read as bytes.');
     return { classes, grid };
   }
 }

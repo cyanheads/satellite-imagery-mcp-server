@@ -4,8 +4,7 @@
  */
 
 import type { Context } from '@cyanheads/mcp-ts-core';
-import { measureGrid, rowCellAreasM2 } from '@/services/geo/grid.js';
-import { insideOf } from '@/services/pixels/area-check.js';
+import { insideOf, measureGrid, rowCellAreasM2 } from '@/services/geo/grid.js';
 import {
   DATES,
   THRESHOLDS,

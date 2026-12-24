@@ -6,15 +6,14 @@
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  addDays,
   daysBetween,
   daysFrom,
   parseDate,
   parseDateOrRange,
   parseWindow,
-  todayUtc,
   utcDay,
 } from '@/mcp-server/tools/shared/dates.js';
+import { addDays, today as todayUtc } from '@/services/shared/time.js';
 import { failureOf } from '../../../helpers/failure.js';
 
 const TODAY = '2026-12-23';

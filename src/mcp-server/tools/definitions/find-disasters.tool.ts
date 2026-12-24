@@ -25,6 +25,7 @@ import {
   type SortKey,
   writeCursor,
 } from '@/mcp-server/tools/shared/paging.js';
+import { listed } from '@/mcp-server/tools/shared/picture-notices.js';
 import { eventsTouching, otherReleases } from '@/services/disasters/disaster-index.js';
 import { eventSpan } from '@/services/disasters/event-dates.js';
 import { matchEvents, nearMatches } from '@/services/disasters/event-text.js';
@@ -292,7 +293,7 @@ function emptyNotice(
   if (worded === 0) {
     return `No released event matches every word. ${nearNotice(query, eligible)}Use fewer words, or give place or bbox instead of query.`;
   }
-  const others = new Intl.ListFormat('en', { type: 'disjunction' }).format(filters);
+  const others = listed(filters, 'disjunction');
   return `${worded === 1 ? '1 event matches the words of query, but it does' : `${worded} events match the words of query, but they do`} not fit the ${others} given. Leave that out to see ${worded === 1 ? 'it' : 'them'}.`;
 }
 
@@ -303,14 +304,17 @@ function nearNotice(query: string, events: readonly DisasterEvent[]): string {
     const count = found.length === 1 ? '1 event matches' : `${found.length} events match`;
     const ids =
       found.length <= NAMED_EVENTS ? `: ${found.map(({ eventId }) => eventId).join(', ')}` : '';
-    const words = new Intl.ListFormat('en').format(lacking.map((word) => `"${word}"`));
+    const words = listed(
+      lacking.map((word) => `"${word}"`),
+      'conjunction',
+    );
     return `Without ${words}, ${count}${ids}. `;
   });
   return parts.join('');
 }
 
 function missingNotice(publishers: readonly string[]): string {
-  const names = new Intl.ListFormat('en', { type: 'conjunction' }).format(publishers);
+  const names = listed(publishers, 'conjunction');
   return publishers.length === 1
     ? `The ${names} catalog could not be read, so its events are not listed; call again in a few minutes.`
     : `The ${names} catalogs could not be read, so their events are not listed; call again in a few minutes.`;

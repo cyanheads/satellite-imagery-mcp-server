@@ -3,6 +3,7 @@
  * @module services/geo/footprint
  */
 
+import { boxesMeet, roundBox, unwrapBox } from '@/services/geo/box.js';
 import type { Bbox, MultiPolygonRings, Position, ResolvedArea } from '@/services/types.js';
 
 /** Longest side of a scene in kilometers, rounded up. It bounds how far an outline can run past the 180° meridian. */
@@ -45,6 +46,22 @@ export function ringOfBox(bbox: Bbox): Position[] {
     [west, north],
     [west, south],
   ];
+}
+
+/** A box as the coordinates of a GeoJSON polygon, with six decimals. */
+export function boxPolygon(box: Bbox): Position[][] {
+  return [ringOfBox(roundBox(box))];
+}
+
+/** Outline of a catalog item: its geometry, else the ring of its box. `undefined` when it has neither. */
+export function outlineOf({
+  bbox,
+  geometry,
+}: {
+  bbox?: Bbox | undefined;
+  geometry?: { coordinates: readonly unknown[] } | undefined;
+}): MultiPolygonRings | undefined {
+  return footprintOf(geometry?.coordinates ?? []) ?? (bbox && [ringOfBox(bbox)]);
 }
 
 /** Box of a record, with west above east across the 180° meridian. The outline decides when the catalog's box is missing or spans the globe, as it does for scenes cut at the meridian. */
@@ -111,8 +128,8 @@ function positionOf(value: unknown): Position | undefined {
     : undefined;
 }
 
-/** Removes the jump of 360 degrees from a ring that crosses the 180° meridian. */
-function unwrapRing(ring: readonly Position[]): Position[] {
+/** Removes the jump of 360 degrees from a ring that crosses the 180° meridian: a step of more than half the globe between two positions is a crossing. */
+export function unwrapRing(ring: readonly Position[]): Position[] {
   let offset = 0;
   let previous = ring[0]?.[0] ?? 0;
   return ring.map(([longitude, latitude]) => {
@@ -156,10 +173,6 @@ function extentOf(rings: MultiPolygonRings): Bbox {
     }
   }
   return [west, south, east, north];
-}
-
-function boxesMeet(a: Bbox, b: Bbox): boolean {
-  return a[0] <= b[2] && b[0] <= a[2] && a[1] <= b[3] && b[1] <= a[3];
 }
 
 /** Without a crossing of edges a ring lies wholly inside or outside the other polygon, so one vertex of it settles the question. */
@@ -221,9 +234,4 @@ function sideOf(a: Position, b: Position, point: Position): number {
 function wrap(longitude: number): number {
   if (longitude > 180) return longitude - 360;
   return longitude < -180 ? longitude + 360 : longitude;
-}
-
-/** The box with its east side past 180 instead of west above east. */
-function unwrapBox([west, south, east, north]: Bbox): Bbox {
-  return [west, south, east < west ? east + 360 : east, north];
 }
