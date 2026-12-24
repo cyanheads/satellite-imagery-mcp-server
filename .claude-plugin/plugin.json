@@ -33,6 +33,22 @@
     "land-cover",
     "ndvi"
   ],
+  "userConfig": {
+    "geocoder_url": {
+      "type": "string",
+      "title": "Geocoder URL",
+      "description": "Base URL of a Nominatim-compatible geocoder that looks up place names. Leave blank for the public OpenStreetMap service.",
+      "required": false,
+      "default": ""
+    },
+    "clamp_limits": {
+      "type": "boolean",
+      "title": "Lower counts to their caps",
+      "description": "On: a count above its cap is lowered and the answer says so. Off: the call is rejected.",
+      "required": false,
+      "default": true
+    }
+  },
   "mcpServers": {
     "satellite-imagery-mcp-server": {
       "command": "npx",
@@ -41,7 +57,9 @@
         "@cyanheads/satellite-imagery-mcp-server"
       ],
       "env": {
-        "MCP_TRANSPORT_TYPE": "stdio"
+        "MCP_TRANSPORT_TYPE": "stdio",
+        "IMAGERY_GEOCODER_URL": "${user_config.geocoder_url}",
+        "IMAGERY_CLAMP_LIMITS": "${user_config.clamp_limits}"
       }
     }
   }

@@ -43,7 +43,9 @@
       "env": {
         "MCP_TRANSPORT_TYPE": "stdio",
         "MCP_AUTH_MODE": "none",
-        "NODE_ENV": "production"
+        "NODE_ENV": "production",
+        "IMAGERY_GEOCODER_URL": "${user_config.geocoder_url}",
+        "IMAGERY_CLAMP_LIMITS": "${user_config.clamp_limits}"
       }
     }
   },
@@ -54,5 +56,20 @@
   },
   "tools_generated": true,
   "prompts_generated": true,
-  "user_config": {}
+  "user_config": {
+    "geocoder_url": {
+      "type": "string",
+      "title": "Geocoder URL",
+      "description": "Base URL of a Nominatim-compatible geocoder that looks up place names. Leave blank for the public OpenStreetMap service.",
+      "required": false,
+      "default": ""
+    },
+    "clamp_limits": {
+      "type": "boolean",
+      "title": "Lower counts to their caps",
+      "description": "On: a count above its cap is lowered and the answer says so. Off: the call is rejected.",
+      "required": false,
+      "default": true
+    }
+  }
 }

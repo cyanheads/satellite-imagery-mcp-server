@@ -1,0 +1,107 @@
+/**
+ * @fileoverview When a disaster was, as closely as its publisher says: from the date of the event, its ID, and its images.
+ * @module services/disasters/event-dates
+ */
+
+import type { DisasterEvent } from '@/services/types.js';
+
+/** The dates a publisher gives for an event. */
+type EventDates = Pick<DisasterEvent, 'eventDate' | 'eventId' | 'firstImageDate' | 'lastImageDate'>;
+
+/** A month that a publisher names, with its day when that is published. */
+interface NamedMonth {
+  day?: number | undefined;
+  month: number;
+  year: number;
+}
+
+const MONTHS = [
+  'january',
+  'february',
+  'march',
+  'april',
+  'may',
+  'june',
+  'july',
+  'august',
+  'september',
+  'october',
+  'november',
+  'december',
+];
+
+/** The date of an event in the forms people type: 2024-10, October 2024, Oct 24. Without a month of its own, the event goes by that of its latest image. */
+export function dateNames(event: EventDates): string {
+  const [year, month] = event.lastImageDate?.split('-').map(Number) ?? [];
+  const time = namedMonth(event) ?? { year, month, day: undefined };
+  const name = time.month && MONTHS[time.month - 1];
+  return [
+    ...(time.year ? [time.year, time.year % 100] : []),
+    ...(name ? [time.month, name, name.slice(0, 3)] : []),
+    ...(time.day ? [time.day] : []),
+  ].join(' ');
+}
+
+/**
+ * First and last day an event can stand for, as YYYY-MM-DD. The images alone don't tell: publishers add older ones that show the ground before.
+ *
+ * It begins on the published day. Without one it begins a month before the month in the ID, because some releases carry the month they came out in, or with the year in the ID, or with the first image. It ends with the event or the last image, whichever is later.
+ */
+export function eventSpan(event: EventDates): { from?: string; to?: string } {
+  const { eventDate, firstImageDate, lastImageDate } = event;
+  const named = namedMonth(event);
+  const year = named ? undefined : yearInId(event);
+  const from =
+    eventDate ??
+    (named && dayText(named.year, named.month - 1, 1)) ??
+    (year ? dayText(year, 1, 1) : firstImageDate);
+  const over = eventDate ?? (named && dayText(named.year, named.month + 1, 0));
+  const to = over && lastImageDate ? laterOf(over, lastImageDate) : (over ?? lastImageDate);
+  return { ...(from && { from }), ...(to && { to }) };
+}
+
+/** The published day, else the month in the ID. */
+function namedMonth({ eventDate, eventId, lastImageDate }: EventDates): NamedMonth | undefined {
+  if (eventDate) {
+    const [year = 0, month = 0, day] = eventDate.split('-').map(Number);
+    return { year, month, day };
+  }
+
+  const iso = /(?<!\d)(\d{4})-(0[1-9]|1[0-2])(?!\d)/.exec(eventId);
+  if (iso) return { year: Number(iso[1]), month: Number(iso[2]) };
+
+  const [lastYear, lastMonth] = lastImageDate?.split('-').map(Number) ?? [];
+  for (const [, word = '', digits = ''] of eventId.matchAll(/(\p{L}{3,})-?(\d{4}|\d\d)(?!\d)/gu)) {
+    const month = MONTHS.findIndex((name) => name.startsWith(word.toLowerCase())) + 1;
+    if (month === 0) continue;
+    const year = digits.length === 4 ? Number(digits) : 2000 + Number(digits);
+    if (digits.length === 4 || !lastYear || !lastMonth || Math.abs(year - lastYear) <= 1) {
+      return { year, month };
+    }
+    // Two digits can be a day: the images of Vanuatu-Earthquake-Dec17 are from 2024.
+    return { year: month > lastMonth ? lastYear - 1 : lastYear, month };
+  }
+
+  // Maxar writes the month first, as in Hurricane-Ian-9-26-2022.
+  const numbers = /(?<!\d)(\d{1,2})-\d{1,2}-(\d{4}|\d\d)(?!\d)/.exec(eventId);
+  if (numbers) return { year: 2000 + (Number(numbers[2]) % 100), month: Number(numbers[1]) };
+  return;
+}
+
+/** The year in an ID without a month, such as tonga-volcano21. Two digits count when the images are from that year or the next to it. */
+function yearInId({ eventId, lastImageDate }: EventDates): number | undefined {
+  const [, digits] = /(?<!\d)(\d{4}|\d\d)(?!\d)/.exec(eventId) ?? [];
+  if (!digits) return;
+  if (digits.length === 4) return Number(digits);
+  const year = 2000 + Number(digits);
+  return Math.abs(year - Number(lastImageDate?.slice(0, 4))) <= 1 ? year : undefined;
+}
+
+/** A day as YYYY-MM-DD. Month 0 is the last one of the year before, and day 0 the last one of the month before. */
+function dayText(year: number, month: number, day: number): string {
+  return new Date(Date.UTC(year, month - 1, day)).toISOString().slice(0, 10);
+}
+
+function laterOf(a: string, b: string): string {
+  return a > b ? a : b;
+}

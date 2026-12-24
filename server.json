@@ -16,6 +16,20 @@
       "version": "0.1.0",
       "environmentVariables": [
         {
+          "name": "IMAGERY_GEOCODER_URL",
+          "description": "Base URL of a Nominatim-compatible geocoder that looks up place names.",
+          "format": "string",
+          "isRequired": false,
+          "default": "https://nominatim.openstreetmap.org"
+        },
+        {
+          "name": "IMAGERY_CLAMP_LIMITS",
+          "description": "true lowers a count above its cap and says so; false rejects the call.",
+          "format": "boolean",
+          "isRequired": false,
+          "default": "true"
+        },
+        {
           "name": "MCP_LOG_LEVEL",
           "description": "Sets the minimum log level for output (e.g., 'debug', 'info', 'warn').",
           "format": "string",
@@ -67,6 +81,20 @@
           "format": "string",
           "isRequired": false,
           "default": "none"
+        },
+        {
+          "name": "IMAGERY_GEOCODER_URL",
+          "description": "Base URL of a Nominatim-compatible geocoder that looks up place names.",
+          "format": "string",
+          "isRequired": false,
+          "default": "https://nominatim.openstreetmap.org"
+        },
+        {
+          "name": "IMAGERY_CLAMP_LIMITS",
+          "description": "true lowers a count above its cap and says so; false rejects the call.",
+          "format": "boolean",
+          "isRequired": false,
+          "default": "true"
         },
         {
           "name": "MCP_LOG_LEVEL",

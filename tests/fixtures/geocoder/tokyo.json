@@ -1,0 +1,15 @@
+[
+  {
+    "place_id": 261527214,
+    "osm_type": "relation",
+    "osm_id": 1543125,
+    "lat": "35.6768601",
+    "lon": "139.7638947",
+    "type": "administrative",
+    "importance": 0.8337626616070368,
+    "addresstype": "province",
+    "name": "Tokyo",
+    "display_name": "Tokyo, Japan",
+    "boundingbox": ["20.2145811", "35.8984245", "135.8536855", "154.2055410"]
+  }
+]

@@ -1,0 +1,833 @@
+/**
+ * @fileoverview Tests of `imagery_find_scenes` as a client calls it. The catalogs, the crop services, the open files, and the geocoder are fakes of `fetch`; everything between is the server's own code.
+ * @module tests/mcp-server/tools/definitions/find-scenes.tool.test
+ */
+
+import type { z } from '@cyanheads/mcp-ts-core';
+import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
+import { runToolContract } from '@cyanheads/mcp-ts-core/testing';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { findScenesTool } from '@/mcp-server/tools/definitions/find-scenes.tool.js';
+import { disposeServices, initServices } from '@/services/init-services.js';
+import { HOT, HOT_LICENSE, type Item, PLANETARY, searchIn } from '../../../helpers/catalog.js';
+import { runToEnd } from '../../../helpers/clock.js';
+import {
+  EARTH_SEARCH,
+  earthItem,
+  earthSearchOf,
+  FIRST_FILES,
+} from '../../../helpers/earth-search.js';
+import {
+  delayed,
+  FakeNetwork,
+  json,
+  type Reply,
+  silent,
+  status,
+} from '../../../helpers/fake-network.js';
+import { useFreshClock } from '../../../helpers/fresh-clock.js';
+import { GEOCODER, match, recordedPlace } from '../../../helpers/geocoder.js';
+import { plainText } from '../../../helpers/markdown.js';
+import { openTiles } from '../../../helpers/open-tiles.js';
+import { cropIn, HOT_CROPS, PLANETARY_CROPS } from '../../../helpers/renderer.js';
+import {
+  cropsOf,
+  PAIPORTA,
+  type Scene,
+  sceneOf,
+  searchOf,
+  serveScenes,
+} from '../../../helpers/scenes.js';
+import { callTool, failingCall, missingFromText } from '../../../helpers/tool-call.js';
+
+type Listed = z.infer<typeof findScenesTool.output> & { complete: boolean; notice?: string };
+
+const network = new FakeNetwork();
+
+beforeEach(() => {
+  useFreshClock('2026-12-23T12:00:00Z');
+  network.install();
+  initServices();
+});
+
+afterEach(() => {
+  disposeServices();
+  vi.useRealTimers();
+  network.restore();
+});
+
+const list = (args: Record<string, unknown> = {}) =>
+  callTool<Listed>(findScenesTool, { bbox: PAIPORTA, ...args });
+const fails = (args: Record<string, unknown>) =>
+  failingCall(findScenesTool, { bbox: PAIPORTA, ...args });
+/** Sends a call that mostly waits, with a clock that jumps from one timer to the next. */
+async function waitingCall(args: Record<string, unknown>) {
+  const { elapsedMs, error, value } = await runToEnd(() =>
+    runToolContract(findScenesTool, { bbox: PAIPORTA, ...args }),
+  );
+  if (!value) throw error;
+  const text = value.content.map((block) => (block.type === 'text' ? block.text : '')).join('\n');
+  return { elapsedMs, structured: value.structuredContent as unknown, text: plainText(text) };
+}
+const idsOf = ({ scenes }: Pick<Listed, 'scenes'>) => scenes.map(({ scene_id }) => scene_id);
+
+const s2 = (day: string) => `sentinel-2/S2B_${day.replaceAll('-', '')}T105109_R051`;
+const landsat = (day: string) => `landsat/LC08_198_${day.replaceAll('-', '')}`;
+const sentinel2On = (day: string, facts?: Parameters<typeof sceneOf>[2]) =>
+  sceneOf('sentinel2Tile30', day, facts);
+const landsatOn = (day: string, facts?: Parameters<typeof sceneOf>[2]) =>
+  sceneOf('landsat', day, facts);
+
+/** Fails a reply for the collections named, and answers the others. */
+const failingFor = (collections: string[], reply: Reply): Reply => {
+  const down = status(503);
+  return (request) =>
+    (searchIn(request).collections.some((one) => collections.includes(one)) ? down : reply)(
+      request,
+    );
+};
+
+/** One scene of every source. */
+const everySource = (): Scene[] => [
+  sentinel2On('2026-12-20', { cloud: 25, sceneCloud: 61.24 }),
+  landsatOn('2026-12-15', { cloud: 50, covers: 50 }),
+  sceneOf('sentinel1', '2026-12-18'),
+  sceneOf('naipWest', '2023-10-07', { covers: 75 }),
+  sceneOf('vantor', '2026-11-05'),
+  sceneOf('maxar', '2024-10-31'),
+  sceneOf('planetSouth', '2026-12-18', { cloud: 50 }),
+  sceneOf('drone', '2024-10-01'),
+];
+
+describe('a plain call', () => {
+  it('lists the passes of every source but radar, newest first, as checked over the area', async () => {
+    serveScenes(network, everySource());
+    const { result } = await list();
+    expect(idsOf(result)).toEqual([
+      s2('2026-12-20'),
+      'planet/9171091',
+      landsat('2026-12-15'),
+      'vantor/B110001101732410',
+      'maxar/10300101074E6F00',
+      'openaerialmap/67556e969da8040001df9950',
+      'naip/2023',
+    ]);
+    expect(result).toMatchObject({
+      start: '2026-10-24',
+      end: '2026-12-23',
+      total_passes: 7,
+      filtered_out: 0,
+      unknown_scene_ids: [],
+      complete: true,
+    });
+    expect(result).not.toHaveProperty('next_cursor');
+    expect(result).not.toHaveProperty('notice');
+    expect(result.scenes[0]).toMatchObject({
+      source: 'sentinel-2',
+      satellite: 'Sentinel-2B',
+      taken_at: '2026-12-20T10:51:09Z',
+      m_per_px_native: 10,
+      covers_area_percent: 100,
+      area_cloud_percent: 25,
+      area_clear_percent: 75,
+      scene_cloud_percent: 61.2,
+      area_checked: true,
+      served_by: 'planetary_computer',
+      credit: 'Contains modified Copernicus Sentinel data 2026',
+    });
+    expect(result.scenes[2]).toMatchObject({
+      covers_area_percent: 50,
+      area_cloud_percent: 50,
+      covers_bbox: [-0.43, 39.41, -0.415, 39.433],
+    });
+    expect(result.scenes[6]).toMatchObject({ covers_area_percent: 75, area_checked: true });
+    expect(result.scenes[6]).not.toHaveProperty('area_cloud_percent');
+    expect(result.scenes[0]).not.toHaveProperty('days_from_request');
+    expect(result.scenes[0]).not.toHaveProperty('files');
+  });
+
+  it('names the newest pass of every source, radar among them', async () => {
+    serveScenes(network, [...everySource(), sentinel2On('2026-09-01')]);
+    const { result } = await list({ end: '2026-10', start: '2026-10' });
+    expect(result.scenes).toEqual([]);
+    expect(result.latest_by_source).toEqual([
+      { source: 'sentinel-2', date: '2026-12-20', scene_id: s2('2026-12-20') },
+      { source: 'landsat', date: '2026-12-15', scene_id: landsat('2026-12-15') },
+      { source: 'sentinel-1', date: '2026-12-18', scene_id: 'sentinel-1/S1A_20261218_R110' },
+      { source: 'naip', date: '2023-10-07', scene_id: 'naip/2023' },
+      { source: 'vantor', date: '2026-11-05', scene_id: 'vantor/B110001101732410' },
+      { source: 'maxar', date: '2024-10-31', scene_id: 'maxar/10300101074E6F00' },
+      { source: 'planet', date: '2026-12-18', scene_id: 'planet/9171091' },
+      {
+        source: 'openaerialmap',
+        date: '2024-10-01',
+        scene_id: 'openaerialmap/67556e969da8040001df9950',
+      },
+    ]);
+  });
+
+  it('shows every field in the text too', async () => {
+    serveScenes(network, everySource());
+    const { result, text } = await list({
+      include_files: true,
+      near_date: '2026-12-01',
+      limit: 3,
+    });
+    const { complete, ...fields } = result;
+    expect(complete).toBe(true);
+    expect(result.next_cursor).toBeTypeOf('string');
+    expect(missingFromText(fields, text)).toEqual([]);
+    expect(text).toContain('Passes on this page: 3');
+  });
+
+  it('takes blank fields of a form as left out', async () => {
+    serveScenes(network, [landsatOn('2026-12-15')]);
+    const blanks = { place: '', start: '', end: ' ', sort: '', near_date: '', cursor: '' };
+    const { result } = await list({ ...blanks, scene_ids: ['', ' '] });
+    expect(idsOf(result)).toEqual([landsat('2026-12-15')]);
+  });
+});
+
+describe('sources and dates', () => {
+  it('limit the list, under any name people use for a source', async () => {
+    serveScenes(network, everySource());
+    const { result } = await list({ sources: ['S1', ' Landsat '] });
+    expect(idsOf(result)).toEqual(['sentinel-1/S1A_20261218_R110', landsat('2026-12-15')]);
+    expect(result.scenes[0]).not.toHaveProperty('area_cloud_percent');
+  });
+
+  it('take a month or a year as a whole', async () => {
+    serveScenes(network, [
+      landsatOn('2024-09-28'),
+      landsatOn('2024-10-14'),
+      landsatOn('2024-10-30'),
+      landsatOn('2024-11-07'),
+    ]);
+    const { result } = await list({ start: '2024-10', end: '2024/10' });
+    expect(result).toMatchObject({ start: '2024-10-01', end: '2024-10-31', total_passes: 2 });
+    expect(idsOf(result)).toEqual([landsat('2024-10-30'), landsat('2024-10-14')]);
+  });
+
+  it('have no first day for the sources that hold few images', async () => {
+    serveScenes(network, everySource());
+    const { result, text } = await list({ sources: ['maxar', 'naip'] });
+    expect(idsOf(result)).toEqual(['maxar/10300101074E6F00', 'naip/2023']);
+    expect(result).not.toHaveProperty('start');
+    expect(text).toContain('start: not available');
+  });
+});
+
+describe('the order', () => {
+  const autumn = () => [
+    landsatOn('2024-10-14', { sceneCloud: 5, cloud: 50 }),
+    landsatOn('2024-10-30', { sceneCloud: 10, cloud: 0 }),
+    landsatOn('2024-11-07', { sceneCloud: 90, cloud: 0 }),
+    landsatOn('2024-11-15', { sceneCloud: 20, cloud: 25, covers: 50 }),
+  ];
+  const PERIOD = { start: '2024-10', end: '2024-11', sources: ['landsat'] };
+
+  it('clearest reads the least cloudy scenes, and puts the most clear ground first', async () => {
+    serveScenes(network, autumn());
+    const first = await list({ ...PERIOD, sort: 'clearest', limit: 3 });
+    // The three with the lowest figures of the provider. Clear ground in the area: 100%, 50%, and
+    // 75% of the half that the last one covers.
+    expect(idsOf(first.result)).toEqual([
+      landsat('2024-10-30'),
+      landsat('2024-10-14'),
+      landsat('2024-11-15'),
+    ]);
+    const cursor = first.result.next_cursor;
+    const second = await list({ ...PERIOD, sort: 'clearest', limit: 3, cursor });
+    expect(idsOf(second.result)).toEqual([landsat('2024-11-07')]);
+  });
+
+  it('near_date puts the nearest first and tells the distance of each', async () => {
+    serveScenes(network, autumn());
+    const { result, text } = await list({ near_date: '2024-10-29', sources: ['landsat'] });
+    expect(
+      result.scenes.map(({ days_from_request, scene_id }) => [scene_id, days_from_request]),
+    ).toEqual([
+      [landsat('2024-10-30'), 1],
+      [landsat('2024-11-07'), 9],
+      [landsat('2024-10-14'), -15],
+      [landsat('2024-11-15'), 17],
+    ]);
+    expect(result).toMatchObject({ start: '2024-08-30', end: '2024-12-28' });
+    expect(text).toContain('days_from_request: -15');
+  });
+});
+
+describe('max_area_cloud', () => {
+  it('leaves out what is cloudier over the area, and keeps passes without a figure', async () => {
+    serveScenes(network, [
+      landsatOn('2026-12-15', { cloud: 25, sceneCloud: 99 }),
+      landsatOn('2026-12-07', { cloud: 50, sceneCloud: 0 }),
+      sceneOf('sentinel1', '2026-12-18'),
+    ]);
+    const { result } = await list({ sources: ['landsat', 'sentinel-1'], max_area_cloud: 25 });
+    expect(idsOf(result)).toEqual(['sentinel-1/S1A_20261218_R110', landsat('2026-12-15')]);
+    expect(result).toMatchObject({ total_passes: 3, filtered_out: 1, complete: true });
+  });
+
+  it('reads three passes for every row asked for, and the next page goes on behind them', async () => {
+    const cloudy = ['2026-12-20', '2026-12-18', '2026-12-16', '2026-12-14'].map((day) =>
+      landsatOn(day, { cloud: 100 }),
+    );
+    serveScenes(network, [...cloudy, landsatOn('2026-12-01')]);
+    const args = { sources: ['landsat'], max_area_cloud: 20, limit: 1 };
+    const first = await list(args);
+    expect(first.result).toMatchObject({ scenes: [], filtered_out: 3, total_passes: 5 });
+    expect(first.result.notice).toBe(
+      'All 3 passes read had more than 20% cloud over the area. Raise max_area_cloud, or add sentinel-1 to sources. More passes follow on the page of next_cursor.',
+    );
+    expect(first.text).toContain('Raise max_area_cloud');
+    const second = await list({ ...args, cursor: first.result.next_cursor });
+    expect(idsOf(second.result)).toEqual([landsat('2026-12-01')]);
+    expect(second.result.filtered_out).toBe(1);
+    // What the notice advises brings the passes back.
+    const raised = await list({ ...args, max_area_cloud: 100 });
+    expect(idsOf(raised.result)).toEqual([landsat('2026-12-20')]);
+  });
+});
+
+describe('scene_ids', () => {
+  it('list these passes in their order, whatever the other inputs say', async () => {
+    serveScenes(network, everySource());
+    const ids = ['naip/2023', s2('2026-12-20'), ' naip/2023 ', 'planet/9171091'];
+    const { result } = await list({
+      scene_ids: ids,
+      start: '1990',
+      end: '1991',
+      sources: ['landsat'],
+      max_area_cloud: 0,
+      limit: 1,
+    });
+    expect(idsOf(result)).toEqual(['naip/2023', s2('2026-12-20'), 'planet/9171091']);
+    expect(result).toMatchObject({ total_passes: 3, filtered_out: 0, complete: true });
+    for (const field of ['start', 'end', 'next_cursor']) expect(result).not.toHaveProperty(field);
+  });
+
+  it('take the name of a product, and give one pass once', async () => {
+    serveScenes(network, everySource());
+    const { result } = await list({
+      scene_ids: ['LC08_L2SP_198033_20261215_20261220_02_T1', landsat('2026-12-15')],
+    });
+    expect(idsOf(result)).toEqual([landsat('2026-12-15')]);
+  });
+
+  it('that name no pass here are listed beside those that do', async () => {
+    serveScenes(network, everySource());
+    const { result, text } = await list({
+      scene_ids: ['naip/2023', 'naip/1999', 'the clear one'],
+    });
+    expect(idsOf(result)).toEqual(['naip/2023']);
+    expect(result).toMatchObject({
+      unknown_scene_ids: ['naip/1999', 'the clear one'],
+      complete: false,
+      notice:
+        '2 scene_ids match no pass over this area; list the area without scene_ids to get valid ones.',
+    });
+    expect(text).toContain('unknown_scene_ids: naip/1999, the clear one');
+  });
+
+  it('that name no pass at all fail the call', async () => {
+    serveScenes(network, everySource());
+    const failure = await fails({ scene_ids: ['naip/1999', 'nonsense'] });
+    expect(failure).toMatchObject({
+      code: JsonRpcErrorCode.NotFound,
+      data: { reason: 'unknown_scene' },
+      message: 'None of the scene_ids given (2) names a pass over this area.',
+    });
+    expect(failure.text).toContain('Call again without scene_ids');
+  });
+
+  it('whose source does not answer are named, and the others listed', async () => {
+    serveScenes(network, everySource());
+    network.on(HOT, status(503));
+    const { result } = await list({ scene_ids: ['naip/2023', 'maxar/10300101074E6F00'] });
+    expect(idsOf(result)).toEqual(['naip/2023']);
+    expect(result).toMatchObject({
+      complete: false,
+      unknown_scene_ids: [],
+      notice:
+        'The source of maxar/10300101074E6F00 did not answer; call again with that value in scene_ids.',
+    });
+    expect((await fails({ scene_ids: ['maxar/10300101074E6F00'] })).data.reason).toBe(
+      'source_unavailable',
+    );
+  });
+
+  it('are 50 at most', async () => {
+    const { code, text } = await fails({ scene_ids: Array(51).fill('naip/2023') });
+    expect(code).toBe(JsonRpcErrorCode.InvalidParams);
+    expect(text).toContain('scene_ids');
+  });
+});
+
+describe('include_files', () => {
+  it('lists the files of each source, with a signing address for Planetary Computer alone', async () => {
+    serveScenes(network, everySource());
+    const { result, text } = await list({
+      include_files: true,
+      sources: ['s2', 'landsat', 's1', 'naip', 'vantor', 'maxar', 'planet', 'openaerialmap'],
+    });
+    const filesOf = (source: string) =>
+      result.scenes.find((scene) => scene.source === source)?.files ?? [];
+    const names = (source: string) => filesOf(source).map(({ asset }) => asset);
+    // The picture, twelve bands, and the scene classes.
+    expect(names('sentinel-2')).toHaveLength(14);
+    expect(names('sentinel-2')).toEqual(expect.arrayContaining(['visual', 'B04', 'B8A', 'SCL']));
+    expect(names('landsat')).toEqual(expect.arrayContaining(['red', 'nir08', 'qa_pixel']));
+    expect(names('sentinel-1')).toEqual(['vv', 'vh']);
+    expect(names('naip')).toEqual(['image']);
+    expect(names('vantor')).toEqual(['visual']);
+    expect(names('maxar')).toEqual(['visual']);
+    expect(names('planet').sort()).toEqual(['udm2', 'visual']);
+    expect(names('openaerialmap')).toEqual(['visual']);
+
+    for (const source of ['sentinel-2', 'landsat', 'sentinel-1', 'naip']) {
+      for (const { open_with, url } of filesOf(source)) {
+        expect(open_with).toBe(
+          `https://planetarycomputer.microsoft.com/api/sas/v1/sign?href=${encodeURIComponent(url)}`,
+        );
+      }
+    }
+    for (const source of ['vantor', 'maxar', 'planet', 'openaerialmap']) {
+      for (const file of filesOf(source)) expect(file).not.toHaveProperty('open_with');
+    }
+    expect(filesOf('openaerialmap')[0]).toMatchObject({
+      size_bytes: 649_223_085,
+      width_px: 64_088,
+      height_px: 51_306,
+      tile: '67556e969da8040001df9950',
+      taken_at: '2024-10-01T13:00:00Z',
+    });
+    expect(missingFromText(result.scenes, text)).toEqual([]);
+  });
+});
+
+describe('a walk through the pages', () => {
+  const DAYS = ['2026-12-20', '2026-12-18', '2026-12-16', '2026-12-14', '2026-12-12'];
+  const five = () => DAYS.map((day) => landsatOn(day));
+  const LANDSAT = { sources: ['landsat'] };
+
+  it('gives each pass once, also when limit changes, and ends without a cursor', async () => {
+    serveScenes(network, five());
+    const seen: string[] = [];
+    let cursor: string | undefined;
+    for (const limit of [2, 1, 2]) {
+      const { result } = await list({ ...LANDSAT, limit, ...(cursor && { cursor }) });
+      expect(result).toMatchObject({ total_passes: 5, complete: true });
+      seen.push(...idsOf(result));
+      cursor = result.next_cursor;
+    }
+    expect(seen).toEqual(DAYS.map(landsat));
+    expect(cursor).toBeUndefined();
+  });
+
+  it('gives each pass once when a newer one is published between two pages', async () => {
+    serveScenes(network, five());
+    const first = await list({ ...LANDSAT, limit: 2 });
+    serveScenes(network, [landsatOn('2026-12-22'), ...five()]);
+    // The search is kept for ten minutes.
+    vi.advanceTimersByTime(11 * 60_000);
+    const { result } = await list({ ...LANDSAT, limit: 5, cursor: first.result.next_cursor });
+    expect(result.total_passes).toBe(6);
+    expect(idsOf(result)).toEqual(DAYS.slice(2).map(landsat));
+  });
+
+  it('keeps its period over midnight', async () => {
+    vi.setSystemTime(new Date('2026-12-23T23:55:00Z'));
+    serveScenes(network, [...five(), landsatOn('2026-10-24')]);
+    const first = await list({ ...LANDSAT, limit: 5 });
+    vi.advanceTimersByTime(10 * 60_000);
+    const { result } = await list({ ...LANDSAT, limit: 5, cursor: first.result.next_cursor });
+    expect(result).toMatchObject({ start: '2026-10-24', end: '2026-12-23' });
+    expect(idsOf(result)).toEqual([landsat('2026-10-24')]);
+  });
+
+  // 24 October is the first of the 60 days before 23 December, and of those before 24 December no longer.
+  it.each([
+    ['latest', [...DAYS, '2026-10-24']],
+    ['today', [...DAYS, '2026-10-24']],
+    // 2, 0, 2, 4, and 6 days away, the later of two as near first.
+    ['2026-12-18', [DAYS[1], DAYS[0], ...DAYS.slice(2), '2026-10-24']],
+  ])('goes on over midnight with near_date %s, without a repeat or a gap', async (day, days) => {
+    vi.setSystemTime(new Date('2026-12-23T23:55:00Z'));
+    serveScenes(network, [...five(), landsatOn('2026-10-24')]);
+    const args = { ...LANDSAT, near_date: day };
+    const first = await list({ ...args, limit: 2 });
+    vi.advanceTimersByTime(10 * 60_000);
+    const second = await list({ ...args, limit: 10, cursor: first.result.next_cursor });
+    expect([...idsOf(first.result), ...idsOf(second.result)]).toEqual(
+      days.map((one = '') => landsat(one)),
+    );
+    expect(second.result).toMatchObject({
+      start: first.result.start,
+      end: '2026-12-23',
+      total_passes: 6,
+    });
+    expect(second.result).not.toHaveProperty('next_cursor');
+  });
+
+  it('goes on with the box that a place gave', async () => {
+    serveScenes(network, five());
+    network.on(GEOCODER, json([match('Paiporta, Valencia, Spain', PAIPORTA)]));
+    const first = await list({ ...LANDSAT, limit: 3, bbox: undefined, place: 'Paiporta' });
+    const { result } = await list({
+      ...LANDSAT,
+      bbox: first.result.area.bbox,
+      cursor: first.result.next_cursor,
+    });
+    expect(idsOf(result)).toEqual(DAYS.slice(3).map(landsat));
+  });
+
+  it.each([
+    ['other sources', { sources: ['naip'] }],
+    ['another period', { ...LANDSAT, start: '2026-12' }],
+    ['another order', { ...LANDSAT, sort: 'clearest' }],
+    ['another cloud limit', { ...LANDSAT, max_area_cloud: 50 }],
+    ['another area', { ...LANDSAT, bbox: [-0.43, 39.41, -0.41, 39.433] }],
+  ])('refuses the cursor with %s', async (_, args) => {
+    serveScenes(network, five());
+    const { result } = await list({ ...LANDSAT, limit: 1 });
+    const failure = await fails({ ...args, limit: 1, cursor: result.next_cursor });
+    expect(failure).toMatchObject({
+      code: JsonRpcErrorCode.ValidationError,
+      data: { reason: 'cursor_mismatch' },
+    });
+    expect(failure.text).toContain('leave cursor out to start again');
+  });
+
+  it('refuses a cursor that cannot be read', async () => {
+    serveScenes(network, five());
+    expect((await fails({ cursor: 'page-2' })).data.reason).toBe('invalid_cursor');
+  });
+});
+
+describe('limit', () => {
+  it('above 50 is lowered with a notice', async () => {
+    serveScenes(network, [landsatOn('2026-12-15')]);
+    const { result } = await list({ sources: ['landsat'], limit: 200 });
+    expect(result).toMatchObject({
+      complete: true,
+      notice: 'limit was lowered from 200 to 50, the largest value accepted.',
+    });
+  });
+
+  it('above 50 fails on a server that rejects values above a cap', async () => {
+    vi.stubEnv('IMAGERY_CLAMP_LIMITS', 'false');
+    vi.resetModules();
+    const { findScenesTool: strict } = await import(
+      '@/mcp-server/tools/definitions/find-scenes.tool.js'
+    );
+    const services = await import('@/services/init-services.js');
+    services.initServices();
+    const failure = await failingCall(strict, { bbox: PAIPORTA, limit: 51 });
+    services.disposeServices();
+    vi.unstubAllEnvs();
+    expect(failure.data).toMatchObject({ reason: 'over_limit', field: 'limit', cap: 50 });
+    expect(failure.text).toContain('Lower the field named');
+  });
+});
+
+describe('an empty list', () => {
+  it('points to the newest passes, and a wider period reaches them', async () => {
+    serveScenes(network, [landsatOn('2024-10-30')]);
+    const { result, text } = await list({ sources: ['landsat'] });
+    expect(result).toMatchObject({
+      total_passes: 0,
+      complete: true,
+      latest_by_source: [{ source: 'landsat', scene_id: landsat('2024-10-30') }],
+      notice:
+        'No pass in this period. The newest pass of each source here is in latest_by_source; widen start and end to reach it.',
+    });
+    expect(text).toContain('The newest pass of each source here is in latest_by_source');
+    const wider = await list({ sources: ['landsat'], start: '2024' });
+    expect(idsOf(wider.result)).toEqual([landsat('2024-10-30')]);
+  });
+
+  it('says when no source has any image here', async () => {
+    serveScenes(network, []);
+    const { result, text } = await list();
+    expect(result.notice).toBe(
+      'No source has an image of this area at any date. They cover land and coast.',
+    );
+    expect(result.latest_by_source).toEqual([]);
+    expect(text).toContain('latest_by_source: none');
+  });
+
+  it('makes no claim about other dates when the newest passes were not found out', async () => {
+    serveScenes(network, []);
+    network.on(HOT, status(503));
+    const { result, text } = await list({ sources: ['landsat'] });
+    expect(result.notice).toBe('No pass in this period. Widen start and end to look further.');
+    expect(result).not.toHaveProperty('latest_by_source');
+    expect(text).toContain('latest_by_source: not available');
+  });
+});
+
+describe('a source that fails', () => {
+  it('is named, and the others are listed without waiting for the newest passes', async () => {
+    serveScenes(network, everySource());
+    network.on(HOT, silent());
+    const { result, text } = await list({ sources: ['landsat'] });
+    expect(idsOf(result)).toEqual([landsat('2026-12-15')]);
+    expect(result).not.toHaveProperty('latest_by_source');
+    expect(text).toContain('latest_by_source: not available');
+    expect(result.complete).toBe(true);
+  });
+
+  it('is missing from the list, and the notice says how to ask for it', async () => {
+    serveScenes(network, everySource());
+    network.on(PLANETARY, failingFor(['landsat-c2-l2'], searchOf(everySource())));
+    const { result, text } = await list({ sources: ['landsat', 'naip'] });
+    expect(idsOf(result)).toEqual(['naip/2023']);
+    expect(result).toMatchObject({
+      complete: false,
+      notice:
+        'landsat did not answer and is missing from this list; call again with sources set to it.',
+    });
+    expect(text).toContain('landsat did not answer');
+  });
+
+  it('fails the call when it is the only one', async () => {
+    serveScenes(network, []);
+    network.on(PLANETARY, status(503, { 'Retry-After': '20' }));
+    // The newest passes of Sentinel-2 are looked up there meanwhile.
+    network.on(EARTH_SEARCH, earthSearchOf());
+    const failure = await fails({ sources: ['landsat'] });
+    expect(failure).toMatchObject({
+      code: JsonRpcErrorCode.ServiceUnavailable,
+      data: { reason: 'source_unavailable', retryable: true, retryAfter: 20 },
+    });
+    expect(failure.text).toContain('set sources to others');
+  });
+});
+
+describe('copies on OpenAerialMap', () => {
+  it('are left out with a word on the originals, and adding their source lists these', async () => {
+    serveScenes(network, [sceneOf('maxarCopy', '2024-10-31'), sceneOf('maxar', '2024-10-31')]);
+    const { result } = await list({ sources: ['openaerialmap'] });
+    expect(result).toMatchObject({ total_passes: 0, scenes: [] });
+    expect(result.notice).toContain(
+      '1 OpenAerialMap entry is a copy of maxar images and was left out; add maxar to sources to list the originals.',
+    );
+    const both = await list({ sources: ['openaerialmap', 'maxar'] });
+    expect(idsOf(both.result)).toEqual(['maxar/10300101074E6F00']);
+    expect(both.result).not.toHaveProperty('notice');
+  });
+});
+
+describe('rows that are not read', () => {
+  const every = (count: number, stepDays = 2) =>
+    Array.from({ length: count }, (_, index) =>
+      landsatOn(
+        new Date(Date.parse('2026-12-22') - index * stepDays * 86_400_000)
+          .toISOString()
+          .slice(0, 10),
+        { cloud: 25 },
+      ),
+    );
+
+  it('for lack of time come back unread, and a call with their IDs reads them', async () => {
+    const scenes = every(18);
+    serveScenes(network, scenes);
+    const town = json([match('Paiporta, Valencia, Spain', PAIPORTA)]);
+    network.on(GEOCODER, delayed(7900, town));
+    network.on(PLANETARY, delayed(7900, searchOf(scenes)));
+    network.on(PLANETARY_CROPS, delayed(7900, cropsOf(scenes)));
+    const { elapsedMs, structured, text } = await waitingCall({
+      bbox: undefined,
+      place: 'Paiporta',
+      sources: ['landsat'],
+      limit: 18,
+    });
+    const result = structured as Listed;
+    // The lookup and the search take 15.8 of the 48 seconds. Four rounds of four reads fit the rest.
+    const unread = result.scenes.filter(({ area_checked }) => !area_checked);
+    expect(result.scenes).toHaveLength(18);
+    expect(unread).toHaveLength(2);
+    expect(unread[0]).not.toHaveProperty('covers_area_percent');
+    expect(elapsedMs).toBeLessThan(50_000);
+    expect(result).toMatchObject({
+      complete: false,
+      notice: '2 rows were not read over the area in time; call again with their scene_ids.',
+    });
+    expect(text).toContain('area_checked: false');
+    network.on(PLANETARY, searchOf(scenes));
+    network.on(PLANETARY_CROPS, cropsOf(scenes));
+    const again = await list({ scene_ids: unread.map(({ scene_id }) => scene_id) });
+    expect(again.result.complete).toBe(true);
+    expect(again.result.scenes.map(({ area_checked }) => area_checked)).toEqual([true, true]);
+  });
+
+  it('because the image service is down are named, and after four failures it is not asked again', async () => {
+    serveScenes(network, every(20));
+    network.on(PLANETARY_CROPS, status(503));
+    const { result } = await list({ sources: ['landsat'], limit: 20 });
+    expect(result.scenes.map(({ area_checked }) => area_checked)).toEqual(Array(20).fill(false));
+    expect(result).toMatchObject({
+      complete: false,
+      notice:
+        'The image service did not deliver 20 rows, so cover and cloud over the area are missing there; call again with their scene_ids.',
+    });
+    const asked = new Set(network.sentTo(PLANETARY_CROPS).map((sent) => cropIn(sent).items[0]));
+    // Four reads run at once, so three more are under way when the fourth one fails.
+    expect(asked.size).toBe(7);
+  });
+
+  it('are only the failed ones while the image service still answers in between', async () => {
+    const scenes = every(14);
+    serveScenes(network, scenes);
+    // Three fail, then four are read, and then three more fail: six in all, but never four in a row.
+    const failing = new Set([0, 1, 2, 7, 8, 9].map((index) => scenes[index]?.item.id));
+    const [down, crops] = [status(503), delayed(3000, cropsOf(scenes))];
+    network.on(PLANETARY_CROPS, (request) =>
+      (cropIn(request).items.some((id) => failing.has(id)) ? down : crops)(request),
+    );
+    const { structured } = await waitingCall({ sources: ['landsat'], limit: 14 });
+    const { notice, scenes: rows } = structured as Listed;
+    expect(rows.flatMap(({ area_checked }, index) => (area_checked ? [] : [index]))).toEqual([
+      0, 1, 2, 7, 8, 9,
+    ]);
+    expect(notice).toContain('The image service did not deliver 6 rows');
+  });
+
+  it('because the image service has no such image are told apart from failed ones', async () => {
+    const scenes = every(3);
+    serveScenes(network, scenes);
+    const [newest] = scenes;
+    const crops = cropsOf(scenes);
+    network.on(PLANETARY_CROPS, (request) =>
+      (cropIn(request).items.includes(newest?.item.id ?? '') ? status(404) : crops)(request),
+    );
+    const { result } = await list({ sources: ['landsat'] });
+    expect(result.scenes.map(({ area_checked }) => area_checked)).toEqual([false, true, true]);
+    expect(result.notice).toBe(
+      'The image service has no image of 1 row over this area, so that pass cannot be shown.',
+    );
+    expect(result.complete).toBe(false);
+  });
+
+  it('stay on the page when a cloud limit is set', async () => {
+    serveScenes(network, every(2));
+    network.on(PLANETARY_CROPS, status(503));
+    const { result } = await list({ sources: ['landsat'], max_area_cloud: 0 });
+    expect(result).toMatchObject({ filtered_out: 0, total_passes: 2 });
+    expect(result.scenes).toHaveLength(2);
+  });
+});
+
+describe('Sentinel-2 while Planetary Computer is down', () => {
+  it('comes from the Earth Search copy, with files that open directly', async () => {
+    const item: Item = earthItem('firstCollection');
+    serveScenes(network, []);
+    network.on(PLANETARY, status(503));
+    network.on(EARTH_SEARCH, earthSearchOf(item));
+    // 10 km around the area, in the zone of the tile. Class 9 is cloud.
+    const place = { epsg: 32_630, origin: [718_000, 4_372_000], pixelM: 40, sizePx: 256 } as const;
+    network.on(FIRST_FILES, openTiles({ [item.id]: { ...place, files: { SCL: 9 } } }));
+    const { result, text } = await list({
+      sources: ['sentinel-2'],
+      start: '2024-10-26',
+      end: '2024-10-26',
+      include_files: true,
+    });
+    expect(result).toMatchObject({
+      scenes: [
+        {
+          scene_id: 'sentinel-2/S2A_20241026T105131_R051',
+          served_by: 'earth_search',
+          area_cloud_percent: 100,
+        },
+      ],
+      notice:
+        'Planetary Computer did not answer, so 1 Sentinel-2 pass comes from the Earth Search copy.',
+      complete: true,
+    });
+    expect(result.scenes[0]?.files?.some(({ open_with }) => open_with !== undefined)).toBe(false);
+    expect(text).toContain('served_by: earth_search');
+  });
+});
+
+describe('a period with more records than one search returns', () => {
+  it('is counted back to the first whole day, and the notice names it', async () => {
+    const [recent, old] = [landsatOn('2026-12-20'), landsatOn('2026-12-10')];
+    const items = Array.from({ length: 10_001 }, (_, index) => {
+      const { item } = index < 6000 ? recent : old;
+      return index === 0 || index === 6000 ? item : { ...item, id: `${item.id}-${index}` };
+    });
+    serveScenes(network, [recent, old]);
+    const search = searchOf(items.map((item) => ({ cloud: 0, covers: 100, item })));
+    network.on(PLANETARY, search);
+    const { result } = await list({ sources: ['landsat'] });
+    expect(result).toMatchObject({ total_passes: 1, complete: false });
+    expect(result.notice).toContain(
+      'The period holds more records than one search returns; total_passes counts back to 2026-12-11. Shorten the period for the rest.',
+    );
+  });
+});
+
+describe('a call that fails', () => {
+  const { NotFound, ServiceUnavailable, Timeout, ValidationError } = JsonRpcErrorCode;
+
+  it.each([
+    ['invalid_area', ValidationError, { bbox: undefined }, 'Pass exactly one of place'],
+    ['area_too_large', ValidationError, { bbox: [-2, 38, 1, 40] }, 'split the area'],
+    ['invalid_date', ValidationError, { start: 'last week' }, 'Pass near_date as YYYY-MM-DD'],
+    ['invalid_date', ValidationError, { near_date: '2024-10' }, 'pass start and end'],
+    ['invalid_date', ValidationError, { start: '2025', end: '2024' }, 'between 1982-08 and today'],
+  ])('gives %s with advice on both surfaces', async (reason, code, args, advice) => {
+    const failure = await fails(args);
+    expect(failure).toMatchObject({ code, data: { reason } });
+    expect(failure.data.recovery).toMatchObject({ hint: expect.any(String) });
+    expect(failure.text).toContain(advice);
+    expect(failure.text).toContain(String((failure.data.recovery as { hint: string }).hint));
+  });
+
+  it.each([
+    ['ambiguous_place', ValidationError, recordedPlace('springfield'), 'intended candidate'],
+    ['place_not_found', NotFound, json([]), 'Check the spelling of place'],
+    ['geocoder_unavailable', ServiceUnavailable, status(503), 'need no place lookup'],
+  ])('gives %s for a place', async (reason, code, reply, advice) => {
+    network.on(GEOCODER, reply);
+    const failure = await fails({ bbox: undefined, place: 'Springfield' });
+    expect(failure).toMatchObject({ code, data: { reason } });
+    expect(failure.text).toContain(advice);
+  });
+
+  it('gives deadline_exceeded when the time of the call is up', async () => {
+    for (const address of [PLANETARY, HOT, HOT_LICENSE, EARTH_SEARCH]) {
+      network.on(address, silent());
+    }
+    // Each day is a search of its own that is given up after 12 seconds, and four run at once.
+    const days = Array.from({ length: 28 }, (_, day) => String(day + 1).padStart(2, '0'));
+    const { elapsedMs, structured, text } = await waitingCall({
+      scene_ids: days.map((day) => landsat(`2024-02-${day}`)),
+    });
+    expect(elapsedMs).toBe(50_000);
+    expect(structured).toMatchObject({
+      error: {
+        code: Timeout,
+        data: { reason: 'deadline_exceeded', retryable: true },
+        message: 'The search did not finish within 50 s.',
+      },
+    });
+    expect(text).toContain('Call again with a smaller area or a shorter date range');
+  });
+
+  it('is a cancelled one when the client left while rows were read', async () => {
+    serveScenes(network, [landsatOn('2026-12-15')]);
+    network.on(PLANETARY_CROPS, silent());
+    network.on(HOT_CROPS, silent());
+    const client = new AbortController();
+    setTimeout(() => client.abort(), 3000);
+    const { code } = await failingCall(
+      findScenesTool,
+      { bbox: PAIPORTA, sources: ['landsat'] },
+      client.signal,
+    );
+    expect(code).toBe(JsonRpcErrorCode.RequestCancelled);
+  });
+});

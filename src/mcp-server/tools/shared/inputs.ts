@@ -1,0 +1,60 @@
+/**
+ * @fileoverview Building blocks of the tool inputs: wrappers that tidy what a caller sent before it is validated, and the enums that several tools share.
+ * @module mcp-server/tools/shared/inputs
+ */
+
+import { z } from '@cyanheads/mcp-ts-core';
+import { SCENE_SOURCES, SOURCE_CHOICES, VIEWS } from '@/services/reference/reference-tables.js';
+import { normalizeText } from '@/services/shared/text.js';
+
+/** Values of a `source` input. Wrap it with `blank` and `SOURCE_ALIASES`. */
+export const SourceChoiceSchema = z.enum(SOURCE_CHOICES);
+
+/** Values of one entry of a `sources` input. Wrap it with `blank` and `SOURCE_ALIASES`. */
+export const SceneSourceSchema = z.enum(SCENE_SOURCES);
+
+/** Values of a `view` input. Wrap it with `blank` and `VIEW_ALIASES`. */
+export const ViewSchema = z.enum(VIEWS);
+
+/**
+ * Trims a string, reads an empty one as left out, and replaces an accepted spelling by its value. Around a field of another type it reads the empty string of a form as left out.
+ *
+ * `.optional()` and `.default()` go on the schema inside and `.describe()` on the result. `tools/list` loses the default of a wrapper that sits inside another one.
+ * @param aliases Every accepted spelling in lowercase, the values themselves included.
+ */
+export function blank<T extends z.ZodType>(schema: T, aliases?: ReadonlyMap<string, string>) {
+  return z.preprocess((value) => {
+    if (typeof value !== 'string') return value;
+    const text = value.trim();
+    if (text === '') return;
+    return aliases?.get(text.toLowerCase()) ?? text;
+  }, schema);
+}
+
+/** The four edges of a box in the order of `bbox`. */
+const EDGES = ['west', 'south', 'east', 'north'] as const;
+
+/**
+ * The input field for a box: four numbers, `[west, south, east, north]`.
+ *
+ * It also reads them from text, with commas or spaces between and with or without brackets around, and from an object that names the four edges. A place left empty between two commas is refused, because the number that belongs there is not known.
+ */
+export function boxInput() {
+  const error = `Takes four numbers in decimal degrees, in this order: [${EDGES.join(', ')}].`;
+  return z.preprocess(boxOf, z.array(z.number(), { error }).length(4, { error }).optional());
+}
+
+function boxOf(value: unknown): unknown {
+  if (typeof value === 'object' && value !== null && !Array.isArray(value)) {
+    const edges = new Map(Object.entries(value));
+    return EDGES.every((edge) => edges.has(edge)) ? EDGES.map((edge) => edges.get(edge)) : value;
+  }
+  if (typeof value !== 'string') return value;
+  const text = normalizeText(value);
+  if (text === '') return;
+  const inside = text.replace(/^[[(] ?/, '').replace(/ ?[\])]$/, '');
+  const numbers = inside
+    .split(/ ?[,;] ?| /)
+    .map((part) => (part === '' ? Number.NaN : Number(part)));
+  return numbers.length === EDGES.length && numbers.every(Number.isFinite) ? numbers : value;
+}

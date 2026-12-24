@@ -1,0 +1,418 @@
+{
+  "documents": {
+    "https://vantor-opendata.s3.amazonaws.com/events/catalog.json": {
+      "id": "vantor-opendata",
+      "links": [
+        {
+          "rel": "child",
+          "href": "https://vantor-opendata.s3.amazonaws.com/events/Nepal-Flooding-Aug-2026/collection.json"
+        },
+        {
+          "rel": "child",
+          "href": "https://vantor-opendata.s3.amazonaws.com/events/Bordeaux-France-Wildfire-July-2026/collection.json"
+        },
+        {
+          "rel": "child",
+          "href": "https://vantor-opendata.s3.amazonaws.com/events/Marianas-Typhoon-Bavi-Jul-2026/collection.json"
+        },
+        {
+          "rel": "child",
+          "href": "https://vantor-opendata.s3.amazonaws.com/events/Spain-Portugal-Flooding-Feb-2026/collection.json"
+        },
+        {
+          "rel": "root",
+          "href": "https://vantor-opendata.s3.amazonaws.com/events/catalog.json"
+        }
+      ]
+    },
+    "https://vantor-opendata.s3.amazonaws.com/events/Nepal-Flooding-Aug-2026/collection.json": {
+      "id": "Nepal-Flooding-Aug-2026",
+      "title": "Nepal-Flooding-Aug-2026",
+      "description": "On August 26, 2026, a major flash flood caused by a glacier collapse struck Rasuwa District in northern Nepal after a sudden and intense surge of water entered the Bhote Koshi River from the Tibet (China) side at approximately 9:15 AM local time. The event rapidly affected the border areas of Timure and Rasuwagadhi before moving downstream towards Syabrubesi and the Trishuli River corridor.",
+      "license": "CC-BY-NC-4.0",
+      "odp:event_date": "2026-08-26T03:30:00Z",
+      "links": [
+        {
+          "rel": "item",
+          "href": "https://vantor-opendata.s3.amazonaws.com/events/Nepal-Flooding-Aug-2026/10300100C86CED00.json"
+        },
+        {
+          "rel": "item",
+          "href": "https://vantor-opendata.s3.amazonaws.com/events/Nepal-Flooding-Aug-2026/10300100FCB83600.json"
+        }
+      ],
+      "extent": {
+        "spatial": {
+          "bbox": [
+            [84.35541227950617, 26.924453383659284, 85.82023439067271, 29.03598409372348],
+            [85.13175930998167, 27.930997697280908, 85.3889584236428, 29.03598409372348],
+            [84.35541227950617, 28.108356458952176, 85.82023439067271, 28.260531694886254]
+          ]
+        },
+        "temporal": {
+          "interval": [["2021-10-16T05:22:48.18818Z", "2026-09-18T01:21:57.49959Z"]]
+        }
+      }
+    },
+    "https://vantor-opendata.s3.amazonaws.com/events/Bordeaux-France-Wildfire-July-2026/collection.json": {
+      "id": "Bordeaux-France-Wildfire-July-2026",
+      "title": "Bordeaux-France-Wildfire-July-2026",
+      "description": "Around July 23rd,a wildfire started outside of Bordeaux, France. The fire spread to become the largest wildfire to date in the country's history. Approximately 250,000 people were evacuated.",
+      "license": "CC-BY-NC-4.0",
+      "odp:event_date": "2026-07-23T00:00:00Z",
+      "links": [
+        {
+          "rel": "item",
+          "href": "https://vantor-opendata.s3.amazonaws.com/events/Bordeaux-France-Wildfire-July-2026/B1400011003A5A10.json"
+        },
+        {
+          "rel": "item",
+          "href": "https://vantor-opendata.s3.amazonaws.com/events/Bordeaux-France-Wildfire-July-2026/B13000110028C410.json"
+        }
+      ],
+      "extent": {
+        "spatial": {
+          "bbox": [
+            [-1.2742225653789223, 43.49679588933845, -0.6395789564247755, 45.13192945640946],
+            [-1.0866046100839646, 43.49679588933845, -0.9482780049262116, 45.01681050076998],
+            [-1.1651334377781184, 44.483883169540796, -1.0344149566724423, 45.017163362105414],
+            [-0.8010187896300898, 44.628686090502505, -0.6395789564247755, 45.018655307399364]
+          ]
+        },
+        "temporal": {
+          "interval": [["2025-06-28T11:12:56.499706Z", "2026-08-02T13:01:20.124598Z"]]
+        }
+      }
+    },
+    "https://vantor-opendata.s3.amazonaws.com/events/Marianas-Typhoon-Bavi-Jul-2026/collection.json": {
+      "id": "Marianas-Typhoon-Bavi-Jul-2026",
+      "title": "Marianas-Typhoon-Bavi-Jul-2026",
+      "description": "Typhoon Bavi has been intesifying as it travels westwards across the Pacific ocean. It is expected to reach the Mariana Islands on Monday July 6th and may strengthen to a Category 4 or 5 storm.",
+      "license": "CC-BY-NC-4.0",
+      "odp:event_date": "2026-07-06:00:00:00Z",
+      "links": [
+        {
+          "rel": "item",
+          "href": "https://vantor-opendata.s3.amazonaws.com/events/Marianas-Typhoon-Bavi-Jul-2026/B1200011008D3910.json"
+        }
+      ],
+      "extent": {
+        "spatial": {
+          "bbox": [
+            [144.56106591096918, 12.97700911916687, 145.83083131046354, 15.518327558196063],
+            [145.54526925807716, 14.927682799197173, 145.69245166827872, 15.053585157499985]
+          ]
+        },
+        "temporal": {
+          "interval": [["2026-04-25T00:47:06.952968Z", "2026-07-03T00:46:39.466741Z"]]
+        }
+      }
+    },
+    "https://vantor-opendata.s3.amazonaws.com/events/Spain-Portugal-Flooding-Feb-2026/collection.json": {
+      "id": "Spain-Portugal-Flooding-Feb-2026",
+      "title": "",
+      "description": "Heavy rains in early 2026 caused severe flooding across Spain and Portugal.",
+      "license": "CC-BY-NC-4.0",
+      "links": [
+        {
+          "rel": "item",
+          "href": "https://vantor-opendata.s3.amazonaws.com/events/Spain-Portugal-Flooding-Feb-2026/103001012263FC00.json"
+        }
+      ],
+      "extent": {
+        "spatial": {
+          "bbox": [[-5.356694321354673, 36.64943761047809, -4.957435645240557, 36.85502905263383]]
+        },
+        "temporal": {
+          "interval": [["2026-02-15T11:41:24.955033Z", "2026-02-15T11:41:24.955033Z"]]
+        }
+      }
+    },
+    "https://maxar-opendata.s3.amazonaws.com/events/catalog.json": {
+      "id": "maxar-opendata",
+      "links": [
+        { "rel": "child", "href": "./Floods-Spain-Oct24/collection.json" },
+        { "rel": "child", "href": "./Hurricane-Ian-9-26-2022/collection.json" },
+        { "rel": "child", "href": "./Hurricane-Melissa-Oct-2025/collection.json" },
+        { "rel": "child", "href": "./HurricaneHelene-Oct24/collection.json" },
+        { "rel": "child", "href": "./Vanuatu-Earthquake-Dec17/collection.json" },
+        { "rel": "child", "href": "./tonga-volcano21/collection.json" },
+        { "rel": "root", "href": "./catalog.json" }
+      ]
+    },
+    "https://maxar-opendata.s3.amazonaws.com/events/Floods-Spain-Oct24/collection.json": {
+      "id": "Floods-Spain-Oct24",
+      "title": "Floods Spain Oct24",
+      "description": "Floods Spain Oct24",
+      "license": "CC-BY-NC-4.0",
+      "links": [
+        {
+          "rel": "child",
+          "href": "./ard/acquisition_collections/10300101074E6F00_collection.json"
+        },
+        {
+          "rel": "child",
+          "href": "./ard/acquisition_collections/1030010107742A00_collection.json"
+        }
+      ],
+      "extent": {
+        "spatial": {
+          "bbox": [
+            [-2.18592147, 38.292627, -0.30273657, 39.52737334],
+            [-0.47726342, 39.39262666, -0.30273657, 39.52737334],
+            [-0.47726342, 39.40448358123464, -0.325207104942058, 39.52737334]
+          ]
+        },
+        "temporal": { "interval": [["2024-03-14 11:15:15Z", "2024-11-10 11:01:43Z"]] }
+      }
+    },
+    "https://maxar-opendata.s3.amazonaws.com/events/Hurricane-Ian-9-26-2022/collection.json": {
+      "id": "Hurricane-Ian-9-26-2022",
+      "title": "Hurricane Ian 9-26-2022",
+      "description": "Hurricane Ian 9-26-2022",
+      "license": "CC-BY-NC-4.0",
+      "links": [
+        {
+          "rel": "child",
+          "href": "./ard/acquisition_collections/10200100B01E7400_collection.json"
+        }
+      ],
+      "extent": {
+        "spatial": {
+          "bbox": [
+            [-83.901156, 22.179453, -78.76563736022848, 33.96944669284327],
+            [-82.0198065782888, 26.464945002172342, -81.74089679642375, 26.88739117754846],
+            [-81.98115622654164, 25.999567441531866, -81.6012435447469, 26.601251377033204]
+          ]
+        },
+        "temporal": { "interval": [["2021-04-29 18:51:09Z", "2022-10-08 19:09:10Z"]] }
+      }
+    },
+    "https://maxar-opendata.s3.amazonaws.com/events/Hurricane-Melissa-Oct-2025/collection.json": {
+      "id": "Hurricane-Melissa-Oct-2025",
+      "title": "Hurricane Melissa October 2025",
+      "description": "Hurricane Melissa, the strongest tropical cyclone of 2025 to date, reached category 5 intensity and caused flooding and wind damage across the Caribbean.",
+      "license": "CC-BY-NC-4.0",
+      "links": [
+        {
+          "rel": "child",
+          "href": "./ard/acquisition_collections/1020010117C6EA00_collection.json"
+        },
+        {
+          "rel": "child",
+          "href": "./ard/acquisition_collections/102001011845AE00_collection.json"
+        }
+      ],
+      "extent": {
+        "spatial": {
+          "bbox": [
+            [-78.95731036656554, 17.38232594, -70.76681396, 22.78060282],
+            [-77.63743403326168, 17.76725974446515, -77.410872, 17.968870135583796],
+            [-77.8893088438426, 17.92509405531586, -77.61994431386042, 19.124238777283797],
+            [-71.33025103361283, 20.899976657723148, -70.9921853882351, 22.085583417406276],
+            [-71.84179669580027, 18.768616601419932, -71.61102926310737, 18.983481526040073]
+          ]
+        },
+        "temporal": { "interval": [["2022-10-13 15:53:19Z", "2025-11-09 15:53:51Z"]] }
+      }
+    },
+    "https://maxar-opendata.s3.amazonaws.com/events/HurricaneHelene-Oct24/collection.json": {
+      "id": "HurricaneHelene-Oct24",
+      "title": "Hurricane Helene",
+      "description": "Hurricane Helene made landfall in the Big Bend area of the Florida Gulf Coast as a Category 4 storm late in the evening of September 26, 2024. Helene caused significant impacts across a large portion of the Southeast U.S., especially around the southern Appalachians.",
+      "license": "CC-BY-NC-4.0",
+      "links": [
+        {
+          "rel": "child",
+          "href": "./ard/acquisition_collections/103001009D035500_collection.json"
+        }
+      ],
+      "extent": {
+        "spatial": {
+          "bbox": [
+            [-85.892966, 29.095084, -81.56043235039225, 38.352289],
+            [-82.642849, 35.522627, -82.52560514158047, 35.657373],
+            [-82.53979839581523, 35.522627, -82.477151, 35.657373]
+          ]
+        },
+        "temporal": { "interval": [["2019-11-09 16:12:05Z", "2024-10-06 16:34:55Z"]] }
+      }
+    },
+    "https://maxar-opendata.s3.amazonaws.com/events/Vanuatu-Earthquake-Dec17/collection.json": {
+      "id": "Vanuatu-Earthquake-Dec17",
+      "title": "Vanuatu Earthquake 2024",
+      "description": "A magnitude 7.3 earthquake off the coast of Vanuatu rocked the Pacific island nation, causing landslides and widespread structural damage.",
+      "license": "CC-BY-NC-4.0",
+      "links": [
+        {
+          "rel": "child",
+          "href": "./ard/acquisition_collections/1030010105395900_collection.json"
+        }
+      ],
+      "extent": {
+        "spatial": {
+          "bbox": [
+            [168.27284203, -17.78491556, 168.36715797, -17.69508444],
+            [168.27284203, -17.78491556, 168.36715797, -17.706810690784003]
+          ]
+        },
+        "temporal": { "interval": [["2024-09-21 23:05:30Z", "2024-12-02 23:03:43Z"]] }
+      }
+    },
+    "https://maxar-opendata.s3.amazonaws.com/events/tonga-volcano21/collection.json": {
+      "id": "tonga-volcano21",
+      "title": "Tonga Volcano",
+      "description": "Scientists are calling the eruption of an underwater volcano the biggest recorded anywhere on the planet in more than 30 years. Tonga's Hunga-Tonga-Hunga-Haa'pai volcano erupted on Saturday, January 15, 2022, with a huge plume of ash, gas and steam that spewed up to 13 miles into the atmosphere.",
+      "license": "CC-BY-NC-4.0",
+      "links": [
+        {
+          "rel": "child",
+          "href": "./ard/acquisition_collections/10300100BC131900_collection.json"
+        }
+      ],
+      "extent": {
+        "spatial": {
+          "bbox": [
+            [-175.49649373471422, -21.811907325731685, -174.721635878772, -20.383888258830613],
+            [-175.49649373471422, -20.632285358245205, -175.31504768957404, -20.455178651309947],
+            [-174.8975325973413, -21.811907325731685, -174.721635878772, -21.07769157051795]
+          ]
+        },
+        "temporal": { "interval": [["2021-03-27 21:58:24Z", "2022-01-18 21:43:51Z"]] }
+      }
+    },
+    "https://data.source.coop/planet/disasterdata/catalog.json": {
+      "id": "disasterdata",
+      "links": [
+        { "rel": "root", "href": "./catalog.json" },
+        { "rel": "child", "href": "./nepal-flash-flood-2026-08-26/catalog.json" },
+        { "rel": "child", "href": "./gironde-wildfire-2026/catalog.json" },
+        { "rel": "child", "href": "./hurricane-melissa-2025/catalog.json" },
+        { "rel": "describedby", "href": "./README.md" }
+      ]
+    },
+    "https://data.source.coop/planet/disasterdata/nepal-flash-flood-2026-08-26/catalog.json": {
+      "id": "nepal-flash-flood-2026-08-26",
+      "title": "Planet Crisis Response — Bhote Koshi–Trishuli Outburst Flood, Nepal (2026)",
+      "description": "On 26 August 2026, an outburst flood swept the Bhote Koshi–Trishuli river corridor across the Nepal–China border, killing at least 160 people and leaving hundreds missing, including tourists and workers.",
+      "links": [
+        {
+          "rel": "license",
+          "href": "https://creativecommons.org/licenses/by-nc/4.0/",
+          "title": "CC-BY-NC-4.0"
+        }
+      ]
+    },
+    "https://data.source.coop/planet/disasterdata/gironde-wildfire-2026/catalog.json": {
+      "id": "gironde-wildfire-2026",
+      "title": "Planet Crisis Response — Gironde/Landes Wildfire, France (2026)",
+      "description": "Post-fire Planet SkySat imagery of the Gironde/Landes Atlantic wildfire complex near Bordeaux, southwestern France (the Le Porge → Arès run of the July 2026 fires).",
+      "links": [
+        {
+          "rel": "license",
+          "href": "https://creativecommons.org/licenses/by-nc/4.0/",
+          "title": "CC-BY-NC-4.0"
+        }
+      ]
+    },
+    "https://data.source.coop/planet/disasterdata/hurricane-melissa-2025/catalog.json": {
+      "id": "hurricane-melissa-2025",
+      "title": "Planet Crisis Response — Hurricane Melissa, Jamaica (2025)",
+      "description": "Planet Crisis Response Program imagery documenting Hurricane Melissa's impact on Jamaica. Melissa made landfall in southwestern Jamaica on 28 October 2025 as a catastrophic Category 5 hurricane.",
+      "links": [
+        {
+          "rel": "license",
+          "href": "https://creativecommons.org/licenses/by-nc/4.0/",
+          "title": "CC-BY-NC-4.0"
+        }
+      ]
+    }
+  },
+  "scenes": [
+    {
+      "id": "20261019_093004_ssc9_u0002",
+      "bbox": [85.48710822022291, 28.199316925221318, 85.55206557373803, 28.259140740597093],
+      "assets": {
+        "visual": {
+          "href": "https://data.source.coop/planet/disasterdata/nepal-flash-flood-2026-08-26/post-event/skysat-2026-10-19/items/20261019_093004_ssc9_u0002/20261019_093004_ssc9_u0002_visual.tif"
+        }
+      },
+      "properties": {
+        "datetime": "2026-10-19T09:30:04.500000Z",
+        "pl:strip_id": "s109_20261019T093004Z"
+      }
+    },
+    {
+      "id": "20260729_150922_ssc6_u0002",
+      "bbox": [-0.974765309388399, 44.623972686544064, -0.837506675867231, 44.71107081143005],
+      "assets": {
+        "visual": {
+          "href": "https://data.source.coop/planet/disasterdata/gironde-wildfire-2026/post-event/2026-07-29/items/20260729_150922_ssc6_u0002/20260729_150922_ssc6_u0002_visual.tif"
+        }
+      },
+      "properties": {
+        "datetime": "2026-07-29T15:09:22.817000Z",
+        "pl:strip_id": "s106_20260729T150922Z"
+      }
+    },
+    {
+      "id": "20260729_150922_ssc6_u0001",
+      "bbox": [-0.91295559236834, 44.65333318163558, -0.626905958051471, 44.811666985380484],
+      "assets": {
+        "visual": {
+          "href": "https://data.source.coop/planet/disasterdata/gironde-wildfire-2026/post-event/2026-07-29/items/20260729_150922_ssc6_u0001/20260729_150922_ssc6_u0001_visual.tif"
+        }
+      },
+      "properties": {
+        "datetime": "2026-07-29T15:09:22.817000Z",
+        "pl:strip_id": "s106_20260729T150922Z"
+      }
+    },
+    {
+      "id": "20260708_105606_00_2544",
+      "bbox": [-1.213054946386209, 44.514612914240736, -0.7213659457176727, 44.76849613474324],
+      "assets": {
+        "visual": {
+          "href": "https://data.source.coop/planet/disasterdata/gironde-wildfire-2026/pre-event/2026-07-08/items/20260708_105606_00_2544/20260708_105606_00_2544_visual.tif"
+        }
+      },
+      "properties": { "datetime": "2026-07-08T10:56:06.005529Z", "pl:strip_id": "8893289" }
+    },
+    {
+      "id": "20260527_053226_41_254a",
+      "bbox": [85.00658166921005, 27.79480621616208, 85.3731194072136, 28.028221214872758],
+      "assets": {
+        "visual": {
+          "href": "https://data.source.coop/planet/disasterdata/nepal-flash-flood-2026-08-26/pre-event/planetscope-2026-05-27/items/20260527_053226_41_254a/20260527_053226_41_254a_visual.tif"
+        }
+      },
+      "properties": { "datetime": "2026-05-27T05:32:26.413863Z", "pl:strip_id": "8808878" }
+    },
+    {
+      "id": "20251104_195001_ssc6d2_0013",
+      "bbox": [-77.8792073051714, 18.01693697239019, -77.86294722558536, 18.04399957788207],
+      "assets": {
+        "visual": {
+          "href": "https://data.source.coop/planet/disasterdata/hurricane-melissa-2025/post-event/black-river/items/20251104_195001_ssc6d2_0013/20251104_195001_ssc6d2_0013_visual.tif"
+        }
+      },
+      "properties": {
+        "datetime": "2025-11-04T19:50:01.019000Z",
+        "pl:strip_id": "s106_20251104T195001Z"
+      }
+    },
+    {
+      "id": "20231011_152840_ssc1d3_0009",
+      "bbox": [-77.88021579959474, 18.010178612050233, -77.85853343732752, 18.019904060710555],
+      "assets": {
+        "visual": {
+          "href": "https://data.source.coop/planet/disasterdata/hurricane-melissa-2025/pre-event/black-river/items/20231011_152840_ssc1d3_0009/20231011_152840_ssc1d3_0009_visual.tif"
+        }
+      },
+      "properties": {
+        "datetime": "2023-10-11T15:28:40.187000Z",
+        "pl:strip_id": "s3_20231011T152840Z"
+      }
+    }
+  ]
+}

@@ -1,0 +1,62 @@
+[
+  {
+    "place_id": 97683695,
+    "licence": "Data © OpenStreetMap contributors, ODbL 1.0. http://osm.org/copyright",
+    "osm_type": "relation",
+    "osm_id": 71525,
+    "lat": "48.8534951",
+    "lon": "2.3483915",
+    "category": "boundary",
+    "type": "administrative",
+    "importance": 0.897098092136026,
+    "addresstype": "city",
+    "name": "Paris",
+    "display_name": "Paris, Ile-de-France, Metropolitan France, France",
+    "boundingbox": ["48.8155755", "48.9021560", "2.2241220", "2.4697602"]
+  },
+  {
+    "place_id": 97644102,
+    "licence": "Data © OpenStreetMap contributors, ODbL 1.0. http://osm.org/copyright",
+    "osm_type": "relation",
+    "osm_id": 7444,
+    "lat": "48.8588897",
+    "lon": "2.3200410",
+    "category": "boundary",
+    "type": "administrative",
+    "importance": 0.897098092136026,
+    "addresstype": "suburb",
+    "name": "Paris",
+    "display_name": "Paris, Ile-de-France, Metropolitan France, France",
+    "boundingbox": ["48.8155755", "48.9021560", "2.2241220", "2.4697602"]
+  },
+  {
+    "place_id": 333846024,
+    "licence": "Data © OpenStreetMap contributors, ODbL 1.0. http://osm.org/copyright",
+    "osm_type": "relation",
+    "osm_id": 115357,
+    "lat": "33.6617962",
+    "lon": "-95.5555130",
+    "category": "boundary",
+    "type": "administrative",
+    "importance": 0.5298648354283636,
+    "addresstype": "town",
+    "name": "Paris",
+    "display_name": "Paris, Lamar County, Texas, United States",
+    "boundingbox": ["33.6206314", "33.7383126", "-95.6279045", "-95.4354005"]
+  },
+  {
+    "place_id": 97919129,
+    "licence": "Data © OpenStreetMap contributors, ODbL 1.0. http://osm.org/copyright",
+    "osm_type": "relation",
+    "osm_id": 1641193,
+    "lat": "48.8588897",
+    "lon": "2.3200410",
+    "category": "boundary",
+    "type": "administrative",
+    "importance": 0.4594627538257798,
+    "addresstype": "city_district",
+    "name": "Paris",
+    "display_name": "Paris, Ile-de-France, Metropolitan France, France",
+    "boundingbox": ["48.8155755", "48.9021560", "2.2241220", "2.4697602"]
+  }
+]

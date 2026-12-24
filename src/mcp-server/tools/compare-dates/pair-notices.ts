@@ -1,0 +1,298 @@
+/**
+ * @fileoverview What the notice of `imagery_compare_dates` says about the two sides, the pictures, and the change between them.
+ * @module mcp-server/tools/compare-dates/pair-notices
+ */
+
+import type { ChangeOutput } from '@/mcp-server/tools/compare-dates/change-output.js';
+import { isMade, type MadePair } from '@/mcp-server/tools/compare-dates/make-pair.js';
+import {
+  isAccepted,
+  type PickedPair,
+  type PickedSide,
+  type ReleasesPassedOver,
+} from '@/mcp-server/tools/compare-dates/pick-pair.js';
+import {
+  type BothSides,
+  namedDays,
+  type Side,
+  type SideName,
+  sideWindow,
+} from '@/mcp-server/tools/compare-dates/sides.js';
+import {
+  addDays,
+  type DateSpan,
+  daysBetween,
+  todayUtc,
+  utcDay,
+} from '@/mcp-server/tools/shared/dates.js';
+import { roundPercent } from '@/mcp-server/tools/shared/outputs.js';
+import {
+  adviceOf,
+  cloudInWords,
+  cutSearchNotice,
+  detailNotice,
+  type Fragments,
+  listed,
+  outOfRangeNotice,
+  radarAdvice,
+  smallNotice,
+  unknownCloudNotice,
+} from '@/mcp-server/tools/shared/picture-notices.js';
+import type { Grid } from '@/services/geo/grid.js';
+import { LIMITS, SOURCES, THRESHOLDS } from '@/services/reference/reference-tables.js';
+import type { Outcome } from '@/services/selection/beside.js';
+import { reachDays } from '@/services/selection/search-scope.js';
+import { failureReason } from '@/services/shared/http.js';
+import type { ChangeKind, SourceChoice } from '@/services/types.js';
+
+/** What the caller asked for, as far as the notice repeats it. */
+export interface PairAsked {
+  readonly change: ChangeKind | undefined;
+  readonly choice: SourceChoice;
+  readonly event: DateSpan | undefined;
+  readonly maxAreaCloud: number;
+  readonly searchDays: number;
+  readonly sides: BothSides<Side>;
+  readonly sizePx: number;
+}
+
+/** Passes further apart than this also show the change of the seasons. */
+const SEASONAL_DAYS = 60;
+
+/** Below this share of compared ground the figures say little about the whole area. */
+const MOST_COMPARED_PERCENT = 70;
+
+const SIDES = ['before', 'after'] as const;
+
+/** Says what the search and the choice of the passes left out. */
+export function pickNotices(pair: PickedPair, asked: PairAsked): Fragments {
+  const { after, before, completeBackTo, releasesPassedOver, searched } = pair;
+  const passes = [before.pass, after.pass].filter((pass) => pass !== undefined);
+  const [first, second] = passes.map(({ source }) => source);
+  return [
+    ...SIDES.flatMap((name) => sideNotices(name, pair, asked)),
+    searched.length > 1 && passes.some(({ source }) => source === 'landsat')
+      ? 'Sentinel-2 does not have a pass on both sides here, so Landsat at 30 m was used.'
+      : undefined,
+    second && first !== second
+      ? `Before is from ${first} and after from ${second}; their cameras differ in color and sharpness.`
+      : undefined,
+    releasesPassedOver && releasesNotice(releasesPassedOver, asked.maxAreaCloud),
+    ...new Set(
+      [before, after].map(({ check, pass }) => check && pass && unknownCloudNotice(pass, check)),
+    ),
+    cutSearchNotice(completeBackTo),
+  ];
+}
+
+/** Says how to see more in the pictures. */
+export function gridNotices(grid: Grid, pair: PickedPair, { sizePx }: PairAsked): Fragments {
+  const [sharper] = [pair.before.pass, pair.after.pass]
+    .filter((pass) => pass !== undefined)
+    .sort((a, b) => a.nativeM - b.nativeM);
+  if (!sharper) return [];
+  return [detailNotice(grid, sharper.nativeM), smallNotice(grid, sharper, sizePx)];
+}
+
+/** Says how far the figures of a change reach. */
+export function changeNotices(
+  { compared_percent: compared, excluded, kind, reason, status }: ChangeOutput,
+  { after, before }: PickedPair,
+): Fragments {
+  if (compared === undefined || !before.pass || !after.pass) return [];
+  const leftOut = excluded
+    .filter(({ percent }) => percent > 0)
+    .sort((a, b) => b.percent - a.percent)
+    .map((one) => `${one.reason.replaceAll('_', ' ')} ${one.percent}%`)
+    .join(', ');
+  if (reason === 'steep_terrain') {
+    const steep = excluded.find((one) => one.reason === 'steep_terrain')?.percent;
+    return [
+      `Slopes over ${THRESHOLDS.maxSlopePercent}% fill ${steep}% of the area, and there radar cannot tell new water from terrain. Compare the two radar pictures, and call again with source sentinel-2, change none, and view left out for the first clear pass after the event.`,
+    ];
+  }
+  if (status === 'not_measured') {
+    const advice =
+      kind === 'new_water_radar'
+        ? ''
+        : ' Pass clearer passes from runners_up as before or after, or raise search_days.';
+    return [
+      `Only ${compared}% of the area could be judged on both dates, so no change was measured. Left out: ${leftOut}.${advice}`,
+    ];
+  }
+  const daysApart = daysBetween(utcDay(before.pass.takenAt), utcDay(after.pass.takenAt));
+  const isSeasonal = kind === 'burned_area' || kind === 'vegetation';
+  return [
+    isSeasonal && daysApart > SEASONAL_DAYS
+      ? `The passes are ${daysApart} days apart, so seasonal change is part of the result.`
+      : undefined,
+    compared < MOST_COMPARED_PERCENT
+      ? `The method could judge ${compared}% of the area; changed_km2 covers that part alone. Left out: ${leftOut}.`
+      : undefined,
+  ];
+}
+
+/** Says what was not finished, and which passes to name to go on from there. */
+export function unfinishedNotices(pair: PickedPair, made: MadePair): Fragments {
+  const problems = [
+    ...SIDES.map((name) => {
+      if (pair[name].status === 'not_finished') {
+        return `No pass for ${name} could be read for cloud in time.`;
+      }
+      const cause = causeOf(made.pictures[name]);
+      return cause && `The ${name} picture was not made ${cause}.`;
+    }),
+    made.change && !isMade(made.change)
+      ? `The change was not measured ${causeOf(made.change)}.`
+      : undefined,
+  ].filter((problem) => problem !== undefined);
+  return problems.length > 0 ? [...problems, resumeAdvice(pair, made)] : [];
+}
+
+/** Which passes to name in the next call. One that the image service does not have gives way to the next that can stand beside the other side, or to another day. */
+export function resumeAdvice(pair: PickedPair, made?: MadePair): string {
+  const known = SIDES.flatMap((name) => {
+    const { pass, runnersUp } = pair[name];
+    if (!pass) return [];
+    const picture = made?.pictures[name];
+    const isMissing =
+      picture && !isMade(picture) && failureReason(picture.failure) === 'image_not_found';
+    if (!isMissing) return [`${name} set to ${pass.sceneId}`];
+    // Radar passes are compared within one orbit, and the runners-up of radar come from the others.
+    const next = runnersUp.find(
+      ({ pass: { relativeOrbit, source } }) =>
+        source !== 'sentinel-1' || relativeOrbit === pass.relativeOrbit,
+    );
+    return [`${name} set to ${next?.pass.sceneId ?? 'another day'}`];
+  });
+  return known.length > 0
+    ? `Call again with ${known.join(' and ')} to go on from there.`
+    : 'Send the same call again to go on from there.';
+}
+
+/** Why a step was not finished, or nothing when it was. */
+function causeOf(outcome: Outcome<unknown> | undefined): string | undefined {
+  if (!outcome || isMade(outcome)) return;
+  switch (failureReason(outcome.failure)) {
+    case 'source_unavailable':
+      return 'because the image service failed';
+    case 'image_not_found':
+      return 'because the image service does not have it';
+    default:
+      return 'in time';
+  }
+}
+
+function sideNotices(name: SideName, pair: PickedPair, asked: PairAsked): Fragments {
+  const side = pair[name];
+  if (side.status === 'none') return missingNotices(name, pair, asked);
+  if (!side.pass || !side.check || isAccepted(side)) return [];
+  const { check, notChecked, pass } = side;
+  const { maxAreaCloud } = asked;
+  const isRadar = pass.source === 'sentinel-1' || pass.source === 'naip';
+  const isCloudy = !isRadar && (check.cloud ?? pass.sceneCloudPercent ?? 0) > maxAreaCloud;
+  return [
+    isCloudy ? `The ${name} picture has ${cloudInWords(check, pass)}.` : undefined,
+    isCloudy ? clearerAdvice(name, side, asked) : undefined,
+    check.covers < THRESHOLDS.usableCoverPercent
+      ? `The ${name} picture covers ${roundPercent(check.covers)}% of the area. Pass its covers_bbox as bbox to compare that part alone.`
+      : undefined,
+    notChecked > 0 ? unreadNotice(name, notChecked) : undefined,
+  ];
+}
+
+/** Ways to a side with less cloud that work with what was asked for. */
+function clearerAdvice(
+  name: SideName,
+  { pass, runnersUp }: PickedSide,
+  { change, choice, event, searchDays, sides }: PairAsked,
+): string | undefined {
+  const side = sides[name];
+  const radar = radarAdvice(choice, namedDays(name, side, event).to);
+  const isRegular = pass !== undefined && SOURCES[pass.source].kind === 'regular';
+  const canWiden = isRegular && searchDays < LIMITS.maxSearchDays && looksAround(side);
+  return adviceOf([
+    runnersUp.length > 0 && 'pick another from runners_up',
+    canWiden && 'raise search_days',
+    side.by === 'scene' && 'call imagery_find_scenes for a clearer pass',
+    side.by !== 'scene' && !change && radar,
+    change === 'open_water' && radar && 'set change to new_water_radar, which works through cloud',
+  ]);
+}
+
+/** Says that a side has no pass, over which days that holds, and what to try. */
+function missingNotices(
+  name: SideName,
+  { lacksSharedOrbit, searched, [name]: { notChecked } }: PickedPair,
+  { choice, event, searchDays, sides }: PairAsked,
+): Fragments {
+  if (lacksSharedOrbit) {
+    return [
+      `The sentinel-1 passes before and after are from different orbits, which see the ground from different sides, so none is shown for ${name}. Raise search_days to reach an orbit that both sides share, or call imagery_get_image with a scene_id from runners_up.`,
+    ];
+  }
+  const side = sides[name];
+  const [first = 'sentinel-2'] = searched;
+  const window = sideWindow(name, sides, event, reachDays(first, searchDays));
+  if (!window) {
+    return [
+      `No day ${name} ${event ? 'the event' : 'the other side'} has passed yet, so no pass exists. Call again in a few days.`,
+    ];
+  }
+  const outOfRange = outOfRangeNotice(searched, window.from, window.to);
+  const isBesideEvent = side.by === 'event' && event;
+  const daysSearched = `from ${window.from} to ${window.to}`;
+  const unread = notChecked > 0 ? unreadNotice(name, notChecked) : undefined;
+
+  if (SOURCES[first].kind === 'occasional') {
+    const names = listed(searched, 'conjunction');
+    const [has, it] = searched.length > 1 ? ['have', 'they have'] : ['has', 'it has'];
+    return [
+      `${names} ${has} no image ${isBesideEvent ? `${name} the event here` : `here ${daysSearched}`}.`,
+      outOfRange,
+      `Set source to ${choice === 'auto' ? 'another value' : 'auto'}, or call imagery_find_scenes with sources set to ${names} for every date ${it}.`,
+      unread,
+    ];
+  }
+  const names = listed(searched, 'disjunction');
+  // Passes after a recent event are still to come.
+  const isCutByToday =
+    name === 'after' && isBesideEvent && addDays(event.to, searchDays) > todayUtc();
+  if (isCutByToday) {
+    return [
+      `No ${names} pass was found after the event up to today, ${todayUtc()}. New passes come every few days, so call again later, or call imagery_find_scenes to see which passes of other sources exist.`,
+      unread,
+    ];
+  }
+  const canWiden = searchDays < LIMITS.maxSearchDays && !outOfRange;
+  const wider = looksAround(side) ? 'Raise search_days' : `Give a longer period as ${name}`;
+  return [
+    `No ${names} pass was found ${isBesideEvent ? `${name} the event within ${searchDays} days` : `for ${name} ${daysSearched}`}.`,
+    outOfRange,
+    `${canWiden ? `${wider}, or call` : 'Call'} imagery_find_scenes to see which passes exist.`,
+    unread,
+  ];
+}
+
+/** True for a side whose window grows with `search_days`. */
+function looksAround(side: Side): boolean {
+  return side.by === 'event' || (side.by === 'date' && ['day', 'latest'].includes(side.span.kind));
+}
+
+function unreadNotice(name: SideName, notChecked: number): string {
+  return `${notChecked} more passes for ${name} were not read; shorten search_days or name a day as ${name} to reach them.`;
+}
+
+/** Says that sharper images exist and why they are not shown, or that nobody could tell. */
+function releasesNotice(why: ReleasesPassedOver, maxAreaCloud: number): string {
+  switch (why) {
+    case 'cover':
+      return `Sharper disaster images exist here but do not cover ${THRESHOLDS.usableCoverPercent}% of the area on both sides. Pass a smaller bbox, or set source to disaster_release.`;
+    case 'cloud':
+      return `Sharper disaster images exist here but have more than ${maxAreaCloud}% cloud on a side. Set source to disaster_release to see them.`;
+    case 'time':
+      return 'Sharper disaster images exist here but could not be read in time. Set source to disaster_release to see them.';
+    case 'no_answer':
+      return 'The catalog of disaster images did not answer, so sharper images may exist. Set source to disaster_release to look for them.';
+  }
+}

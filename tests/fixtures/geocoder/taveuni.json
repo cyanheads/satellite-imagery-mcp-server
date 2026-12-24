@@ -1,0 +1,15 @@
+[
+  {
+    "place_id": 34430547,
+    "osm_type": "relation",
+    "osm_id": 3237101,
+    "lat": "-16.8261493",
+    "lon": "-179.9354607",
+    "type": "island",
+    "importance": 0.43586834351610493,
+    "addresstype": "island",
+    "name": "Taveuni",
+    "display_name": "Taveuni, Cakaudrove, Northern, Fiji",
+    "boundingbox": ["-17.0118282", "-16.6857287", "-180.0000000", "180.0000000"]
+  }
+]

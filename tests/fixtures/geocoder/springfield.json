@@ -1,0 +1,41 @@
+[
+  {
+    "place_id": 337824724,
+    "osm_type": "relation",
+    "osm_id": 126326,
+    "lat": "39.7990175",
+    "lon": "-89.6439575",
+    "type": "administrative",
+    "importance": 0.6126046344830106,
+    "addresstype": "city",
+    "name": "Springfield",
+    "display_name": "Springfield, Sangamon County, Illinois, United States",
+    "boundingbox": ["39.6536560", "39.8741700", "-89.7731820", "-89.5685100"]
+  },
+  {
+    "place_id": 354506292,
+    "osm_type": "relation",
+    "osm_id": 1181618,
+    "lat": "42.1018764",
+    "lon": "-72.5886727",
+    "type": "administrative",
+    "importance": 0.6111420272821323,
+    "addresstype": "city",
+    "name": "Springfield",
+    "display_name": "Springfield, Hampden County, Massachusetts, United States",
+    "boundingbox": ["42.0637364", "42.1622195", "-72.6221576", "-72.4710870"]
+  },
+  {
+    "place_id": 336560077,
+    "osm_type": "relation",
+    "osm_id": 141244,
+    "lat": "37.2081729",
+    "lon": "-93.2922715",
+    "type": "administrative",
+    "importance": 0.5961953283457792,
+    "addresstype": "city",
+    "name": "Springfield",
+    "display_name": "Springfield, Greene County, Missouri, United States",
+    "boundingbox": ["37.0887889", "37.2769839", "-93.4132228", "-93.1784958"]
+  }
+]

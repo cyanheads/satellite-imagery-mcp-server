@@ -1,0 +1,461 @@
+[
+  {
+    "id": "S2B_MSIL2A_20241031T105109_R051_T31SBD_20241031T133016",
+    "collection": "sentinel-2-l2a",
+    "bbox": [-0.4989769, 38.7099202, 0.8113481, 39.7290433],
+    "geometry": {
+      "type": "Polygon",
+      "coordinates": [
+        [
+          [-0.4989769, 39.6975095],
+          [0.7803992, 39.7290433],
+          [0.8113481, 38.74037],
+          [-0.4502601, 38.7099202],
+          [-0.4989769, 39.6975095]
+        ]
+      ]
+    },
+    "properties": {
+      "datetime": "2024-10-31T10:51:09.024000Z",
+      "eo:cloud_cover": 61.243707,
+      "s2:datastrip_id": "S2B_OPER_MSI_L2A_DS_2BPS_20241031T133016_S20241031T105832_N05.11",
+      "s2:processing_baseline": "05.11"
+    },
+    "assets": {
+      "visual": {
+        "href": "https://sentinel2l2a01.blob.core.windows.net/sentinel2-l2/31/S/BD/2024/10/31/S2B_MSIL2A_20241031T105109_N0511_R051_T31SBD_20241031T133016.SAFE/GRANULE/L2A_T31SBD_A039974_20241031T105832/IMG_DATA/R10m/T31SBD_20241031T105109_TCI_10m.tif"
+      }
+    }
+  },
+  {
+    "id": "S2B_MSIL2A_20241031T105109_R051_T30SYJ_20241031T133016",
+    "collection": "sentinel-2-l2a",
+    "bbox": [-0.6993625, 38.7065633, 0.6123605, 39.7268153],
+    "geometry": {
+      "type": "Polygon",
+      "coordinates": [
+        [
+          [-0.6668335, 39.7268153],
+          [0.6123605, 39.6940331],
+          [0.5620731, 38.7065633],
+          [-0.6993625, 38.7382186],
+          [-0.6668335, 39.7268153]
+        ]
+      ]
+    },
+    "properties": {
+      "datetime": "2024-10-31T10:51:09.024000Z",
+      "eo:cloud_cover": 56.35404,
+      "s2:datastrip_id": "S2B_OPER_MSI_L2A_DS_2BPS_20241031T133016_S20241031T105832_N05.11",
+      "s2:processing_baseline": "05.11"
+    },
+    "assets": {
+      "visual": {
+        "href": "https://sentinel2l2a01.blob.core.windows.net/sentinel2-l2/30/S/YJ/2024/10/31/S2B_MSIL2A_20241031T105109_N0511_R051_T30SYJ_20241031T133016.SAFE/GRANULE/L2A_T30SYJ_A039974_20241031T105832/IMG_DATA/R10m/T30SYJ_20241031T105109_TCI_10m.tif"
+      }
+    }
+  },
+  {
+    "id": "S2B_MSIL2A_20261009T221939_R029_T60KYG_20261010T012908",
+    "collection": "sentinel-2-l2a",
+    "bbox": [178.874346, -17.2645896, 179.9129808, -16.5924548],
+    "properties": {
+      "datetime": "2026-10-09T22:19:39.024000Z",
+      "eo:cloud_cover": 34.419042,
+      "s2:datastrip_id": "S2B_OPER_MSI_L2A_DS_2BPS_20261010T012908_S20261009T222035_N05.13",
+      "s2:processing_baseline": "05.13"
+    }
+  },
+  {
+    "id": "S2B_MSIL2A_20261009T221939_R029_T60KYG_20261009T235634",
+    "collection": "sentinel-2-l2a",
+    "bbox": [178.871208, -16.9836959, 179.9089016, -16.2609915],
+    "properties": {
+      "datetime": "2026-10-09T22:19:39.024000Z",
+      "eo:cloud_cover": 62.48728,
+      "s2:datastrip_id": "S2B_OPER_MSI_L2A_DS_2BPS_20261009T235634_S20261009T221937_N05.13",
+      "s2:processing_baseline": "05.13"
+    }
+  },
+  {
+    "id": "LC08_L2SP_198033_20241030_02_T1",
+    "collection": "landsat-c2-l2",
+    "bbox": [-1.0190802880124272, 37.782835007739045, 1.7840955153334392, 40.003654992260955],
+    "geometry": {
+      "type": "Polygon",
+      "coordinates": [
+        [
+          [-0.3942030635870433, 39.95341042407145],
+          [-0.8993255631852861, 38.23546369535258],
+          [1.1649293805634455, 37.842572804592955],
+          [1.7197297407623628, 39.55899944646731],
+          [-0.3942030635870433, 39.95341042407145]
+        ]
+      ]
+    },
+    "properties": {
+      "created": "2024-11-19T09:38:21.124277Z",
+      "datetime": "2024-10-30T10:37:22.759964Z",
+      "eo:cloud_cover": 1.69,
+      "proj:shape": [8001, 7881]
+    },
+    "assets": {
+      "qa_pixel": {
+        "href": "https://landsateuwest.blob.core.windows.net/landsat-c2/level-2/standard/oli-tirs/2024/198/033/LC08_L2SP_198033_20241030_20241105_02_T1/LC08_L2SP_198033_20241030_20241105_02_T1_QA_PIXEL.TIF"
+      }
+    }
+  },
+  {
+    "id": "S1A_IW_GRDH_1SDV_20241101T060207_20241101T060232_056357_06E766_rtc",
+    "collection": "sentinel-1-rtc",
+    "bbox": [-0.804854450808772, 39.01986607629215, 2.446392129469586, 40.91420164997903],
+    "geometry": {
+      "type": "Polygon",
+      "coordinates": [
+        [
+          [1.443779296278358, 40.66488271448058],
+          [2.446392129469586, 40.522651099358754],
+          [2.071500333457643, 39.01986607629215],
+          [-0.804854450808772, 39.41268746294674],
+          [-0.496504519202846, 40.91420164997903],
+          [1.443779296278358, 40.66488271448058]
+        ]
+      ]
+    },
+    "properties": {
+      "datetime": "2024-11-01T06:02:19.665430Z",
+      "proj:shape": [21788, 29263],
+      "sat:orbit_state": "descending",
+      "sat:relative_orbit": 110
+    },
+    "assets": {
+      "vv": {
+        "href": "https://sentinel1euwestrtc.blob.core.windows.net/sentinel1-grd-rtc/GRD/2024/11/1/IW/DV/S1A_IW_GRDH_1SDV_20241101T060207_20241101T060232_056357_06E766_9042/measurement/iw-vv.rtc.tiff",
+        "title": "VV: vertical transmit, vertical receive",
+        "file:size": 1838995527
+      },
+      "vh": {
+        "href": "https://sentinel1euwestrtc.blob.core.windows.net/sentinel1-grd-rtc/GRD/2024/11/1/IW/DV/S1A_IW_GRDH_1SDV_20241101T060207_20241101T060232_056357_06E766_9042/measurement/iw-vh.rtc.tiff",
+        "title": "VH: vertical transmit, horizontal receive",
+        "file:size": 1819104595
+      }
+    }
+  },
+  {
+    "id": "wa_m_4712230_nw_10_060_20231007_20240209",
+    "collection": "naip",
+    "bbox": [-122.37846, 47.56032, -122.309, 47.62716],
+    "geometry": {
+      "type": "Polygon",
+      "coordinates": [
+        [
+          [-122.30988, 47.56032],
+          [-122.309, 47.62677],
+          [-122.37768, 47.62716],
+          [-122.37846, 47.56071],
+          [-122.30988, 47.56032]
+        ]
+      ]
+    },
+    "properties": {
+      "datetime": "2023-10-07T16:00:00Z",
+      "gsd": 0.6,
+      "naip:year": 2023,
+      "proj:shape": [12310, 8600]
+    },
+    "assets": {
+      "image": {
+        "href": "https://naipeuwest.blob.core.windows.net/naip/v002/wa/2023/wa_060cm_2023/47122/m_4712230_nw_10_060_20231007_20240209.tif",
+        "title": "RGBIR COG tile"
+      }
+    }
+  },
+  {
+    "id": "wa_m_4712230_ne_10_060_20231007_20240209",
+    "collection": "naip",
+    "bbox": [-122.316011, 47.560302, -122.24639, 47.62724],
+    "geometry": {
+      "type": "Polygon",
+      "coordinates": [
+        [
+          [-122.247344, 47.560302],
+          [-122.24639, 47.626809],
+          [-122.315144, 47.62724],
+          [-122.316011, 47.560732],
+          [-122.247344, 47.560302]
+        ]
+      ]
+    },
+    "properties": {
+      "datetime": "2023-10-07T16:00:00Z",
+      "gsd": 0.6,
+      "naip:year": 2023,
+      "proj:shape": [12320, 8610]
+    },
+    "assets": {
+      "image": {
+        "href": "https://naipeuwest.blob.core.windows.net/naip/v002/wa/2023/wa_060cm_2023/47122/m_4712230_ne_10_060_20231007_20240209.tif",
+        "title": "RGBIR COG tile"
+      }
+    }
+  },
+  {
+    "id": "B110001101732410",
+    "collection": "vantor-opendata",
+    "bbox": [92.00397723356346, 31.38836418941851, 92.12389364807107, 31.49677792618294],
+    "properties": {
+      "catalog_id": "B110001101732410",
+      "constellation": "maxar",
+      "datetime": "2026-11-05T04:56:19.249484Z",
+      "eo:cloud_cover": 0,
+      "gsd": 0.41,
+      "license": "CC-BY-NC-4.0",
+      "oam:producer_name": "Vantor",
+      "platform": "LG01",
+      "title": "Tibet-Earthquake-Oct-2026 - [POST] Vantor LG01 Image B110001101732410"
+    },
+    "assets": {
+      "visual": {
+        "href": "https://vantor-opendata.s3.amazonaws.com/events/Tibet-Earthquake-Oct-2026/B110001101732410.tif",
+        "type": "image/tiff; application=geotiff; profile=cloud-optimized",
+        "title": "Visual COG"
+      }
+    }
+  },
+  {
+    "id": "30-120020121320-10300101074E6F00",
+    "collection": "maxar-opendata",
+    "bbox": [-0.44669, 39.40373, -0.38326, 39.45293],
+    "geometry": {
+      "type": "Polygon",
+      "coordinates": [
+        [
+          [-0.44494, 39.45293],
+          [-0.44669, 39.4051],
+          [-0.38505, 39.40373],
+          [-0.38326, 39.45155],
+          [-0.44494, 39.45293]
+        ]
+      ]
+    },
+    "properties": {
+      "catalog_id": "10300101074E6F00",
+      "datetime": "2024-10-31T10:22:24Z",
+      "grid:code": "MXRA-Z30-120020121320",
+      "gsd": 0.8,
+      "oam:producer_name": "Maxar",
+      "platform": "WV02",
+      "proj:code": "EPSG:32630",
+      "tile:clouds_percent": 0,
+      "title": "Valencia Flooding - MXRA-Z30-120020121320"
+    },
+    "assets": {
+      "visual": {
+        "href": "https://maxar-opendata.s3.amazonaws.com/events/Floods-Spain-Oct24/ard/30/120020121320/2024-10-31/10300101074E6F00-visual.tif",
+        "type": "image/tiff; application=geotiff; profile=cloud-optimized",
+        "title": "Visual Image",
+        "proj:shape": [17408, 17408],
+        "proj:transform": [0.30517578125, 0, 719843.75, 0, -0.30517578125, 4370156.25, 0, 0, 1]
+      },
+      "data-mask": {
+        "href": "https://maxar-opendata.s3.amazonaws.com/events/Floods-Spain-Oct24/ard/30/120020121320/2024-10-31/10300101074E6F00-data-mask.gpkg",
+        "type": "application/geopackage+sqlite3",
+        "title": "Data Mask"
+      }
+    }
+  },
+  {
+    "id": "20261218_073124_18_25a8",
+    "collection": "planet-opendata",
+    "bbox": [39.20562, -6.87296, 39.24454, -6.80325],
+    "geometry": {
+      "type": "Polygon",
+      "coordinates": [
+        [
+          [39.24454, -6.81106],
+          [39.23225, -6.87296],
+          [39.20665, -6.87296],
+          [39.20665, -6.84148],
+          [39.20562, -6.84148],
+          [39.20562, -6.80325],
+          [39.24454, -6.81106]
+        ]
+      ]
+    },
+    "properties": {
+      "constellation": "planetscope",
+      "datetime": "2026-12-18T07:31:24.188160Z",
+      "eo:cloud_cover": 29,
+      "gsd": 4.1,
+      "license": "CC-BY-NC-4.0",
+      "oam:producer_name": "Planet Labs PBC",
+      "pl:strip_id": "9171091",
+      "platform": "25a8",
+      "title": "Floods, Dar es Salaam, Tanzania (December 2026) - 20261218_073124_18_25a8"
+    },
+    "assets": {
+      "udm2": {
+        "href": "https://data.source.coop/planet/disasterdata/tanzania-dar-es-salaam-floods-2026-12-15/post-event/planetscope-2026-12-18/items/20261218_073124_18_25a8/20261218_073124_18_25a8_udm2.tif",
+        "type": "image/tiff; application=geotiff; profile=cloud-optimized",
+        "proj:code": "EPSG:32737",
+        "proj:shape": [2830, 1468],
+        "proj:transform": [3, 0, 522717, 0, -3, 9248775, 0, 0, 1]
+      },
+      "visual": {
+        "href": "https://data.source.coop/planet/disasterdata/tanzania-dar-es-salaam-floods-2026-12-15/post-event/planetscope-2026-12-18/items/20261218_073124_18_25a8/20261218_073124_18_25a8_visual.tif",
+        "type": "image/tiff; application=geotiff; profile=cloud-optimized",
+        "title": "Visual (true-colour RGB) ortho COG",
+        "proj:code": "EPSG:32737",
+        "proj:shape": [2830, 1468],
+        "proj:transform": [3, 0, 522717, 0, -3, 9248775, 0, 0, 1]
+      }
+    }
+  },
+  {
+    "id": "20261218_073121_81_25a8",
+    "collection": "planet-opendata",
+    "bbox": [39.15634, -6.84839, 39.24771, -6.63757],
+    "geometry": {
+      "type": "MultiPolygon",
+      "coordinates": [
+        [
+          [
+            [39.23735, -6.84839],
+            [39.20665, -6.84243],
+            [39.20665, -6.84148],
+            [39.20562, -6.84148],
+            [39.20562, -6.79623],
+            [39.24771, -6.79623],
+            [39.23735, -6.84839]
+          ]
+        ],
+        [
+          [
+            [39.21133, -6.64861],
+            [39.21133, -6.66958],
+            [39.15634, -6.66958],
+            [39.15634, -6.63757],
+            [39.21133, -6.64861]
+          ]
+        ]
+      ]
+    },
+    "properties": {
+      "constellation": "planetscope",
+      "datetime": "2026-12-18T07:31:21.813391Z",
+      "eo:cloud_cover": 46,
+      "gsd": 4.1,
+      "license": "CC-BY-NC-4.0",
+      "oam:producer_name": "Planet Labs PBC",
+      "pl:strip_id": "9171091",
+      "platform": "25a8",
+      "title": "Floods, Dar es Salaam, Tanzania (December 2026) - 20261218_073121_81_25a8"
+    },
+    "assets": {
+      "visual": {
+        "href": "https://data.source.coop/planet/disasterdata/tanzania-dar-es-salaam-floods-2026-12-15/post-event/planetscope-2026-12-18/items/20261218_073121_81_25a8/20261218_073121_81_25a8_visual.tif",
+        "type": "image/tiff; application=geotiff; profile=cloud-optimized",
+        "title": "Visual (true-colour RGB) ortho COG",
+        "proj:code": "EPSG:32737",
+        "proj:shape": [8290, 4358],
+        "proj:transform": [3, 0, 517278, 0, -3, 9267777, 0, 0, 1]
+      }
+    }
+  },
+  {
+    "id": "67556e969da8040001df9950",
+    "collection": "openaerialmap",
+    "bbox": [39.229123, -6.813991, 39.241473, -6.804107],
+    "geometry": {
+      "type": "MultiPolygon",
+      "coordinates": [
+        [
+          [
+            [39.229123, -6.804113],
+            [39.229127, -6.813991],
+            [39.241473, -6.813985],
+            [39.241468, -6.804107],
+            [39.229123, -6.804113]
+          ]
+        ]
+      ]
+    },
+    "properties": {
+      "end_datetime": "2024-10-03T15:00:00Z",
+      "gsd": 0.021284793038893014,
+      "license": "CC-BY-4.0",
+      "oam:producer_name": "OMDTZ",
+      "start_datetime": "2024-10-01T13:00:00Z",
+      "title": "Mabibo Mburahati 2024"
+    },
+    "assets": {
+      "visual": {
+        "href": "https://oin-hotosm-prod.s3.us-east-1.amazonaws.com/675568899da8040001df994d/0/675568899da8040001df994e.tif",
+        "type": "image/tiff; application=geotiff; profile=cloud-optimized",
+        "title": "Mabibo Mburahati 2024",
+        "file:size": 649223085,
+        "proj:code": "EPSG:32737",
+        "proj:shape": [51306, 64088],
+        "proj:transform": [
+          0.021284793038893014, 0, 525317.3109609968, 0, -0.021284793038883264, 9247899.712928688,
+          0, 0, 1
+        ]
+      },
+      "metadata": {
+        "href": "https://oin-hotosm-prod.s3.us-east-1.amazonaws.com/675568899da8040001df994d/0/675568899da8040001df994e_meta.json",
+        "type": "application/json",
+        "title": "metadata"
+      }
+    }
+  },
+  {
+    "id": "6726241a5e025700012e1b92",
+    "collection": "openaerialmap",
+    "bbox": [-0.50631, 39.35741, -0.26716, 39.54421],
+    "properties": {
+      "datetime": "2024-10-31T09:22:00Z",
+      "gsd": 0.39533894066162406,
+      "license": "CC-BY-NC-4.0",
+      "oam:producer_name": "Maxar",
+      "title": "Maxar 10300101074E6F00 Valencia"
+    },
+    "assets": {
+      "visual": {
+        "href": "https://oin-hotosm-prod.s3.us-east-1.amazonaws.com/67261ef45e025700012e1b84/0/67261ef45e025700012e1b85.tif",
+        "type": "image/tiff; application=geotiff; profile=cloud-optimized",
+        "title": "Maxar 10300101074E6F00 Valencia",
+        "file:size": 393821327,
+        "proj:code": "EPSG:3857",
+        "proj:shape": [68118, 67339],
+        "proj:transform": [
+          0.39533894066162406, 0, -56362.19160262, 0, -0.39533894066162406, 4799927.197487708, 0, 0,
+          1
+        ]
+      }
+    }
+  },
+  {
+    "id": "30360d39-850c-46df-8ef0-fe3fcf47ccca",
+    "collection": "openaerialmap",
+    "bbox": [39.24775030331414, -6.869895946436359, 39.27969609977713, -6.805806587319567],
+    "properties": {
+      "datetime": "2026-12-18T07:52:17.898104Z",
+      "gsd": 0.5,
+      "license": "CC-BY-NC-4.0",
+      "oam:external_id": "20261218_075217_89_300b",
+      "oam:producer_name": "Planet Labs PBC",
+      "title": "20261218_075217_89_300b"
+    },
+    "assets": {
+      "visual": {
+        "href": "https://oin-hotosm-prod.s3.us-east-1.amazonaws.com/u-6f52ddb1f6bc9e5e/30360d39-850c-46df-8ef0-fe3fcf47ccca/cog-20261218_075217_89_300b_visual.tif",
+        "type": "image/tiff; application=geotiff; profile=cloud-optimized",
+        "title": "Display COG (lossy JPEG)",
+        "file:size": 2766411,
+        "proj:code": "EPSG:32737",
+        "proj:shape": [16967, 7253],
+        "proj:transform": [0.5, 0, 527278.5, 0, -0.5, 9248770.5, 0, 0, 1]
+      }
+    }
+  }
+]

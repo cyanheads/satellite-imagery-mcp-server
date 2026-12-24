@@ -1,0 +1,41 @@
+[
+  {
+    "place_id": 71813662,
+    "osm_type": "relation",
+    "osm_id": 1682248,
+    "lat": "47.3744489",
+    "lon": "8.5410422",
+    "type": "administrative",
+    "importance": 0.7469731774636671,
+    "addresstype": "city",
+    "name": "Zurich",
+    "display_name": "Zurich, District Zurich, Zurich, Switzerland",
+    "boundingbox": ["47.3202184", "47.4346650", "8.4480182", "8.6254529"]
+  },
+  {
+    "place_id": 417395696,
+    "osm_type": "relation",
+    "osm_id": 1690227,
+    "lat": "47.4133024",
+    "lon": "8.6563940",
+    "type": "administrative",
+    "importance": 0.6336714150666095,
+    "addresstype": "state",
+    "name": "Zurich",
+    "display_name": "Zurich, Switzerland",
+    "boundingbox": ["47.1594356", "47.6944697", "8.3576934", "8.9849510"]
+  },
+  {
+    "place_id": 72128527,
+    "osm_type": "relation",
+    "osm_id": 1690941,
+    "lat": "47.3774418",
+    "lon": "8.5285212",
+    "type": "administrative",
+    "importance": 0.4192649767660532,
+    "addresstype": "county",
+    "name": "District Zurich",
+    "display_name": "District Zurich, Zurich, Switzerland",
+    "boundingbox": ["47.3202184", "47.4346650", "8.4480182", "8.6254529"]
+  }
+]
