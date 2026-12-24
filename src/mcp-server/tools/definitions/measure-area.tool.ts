@@ -86,6 +86,12 @@ const RowSchema = z.object({
     .number()
     .optional()
     .describe('The same as a share of the clear ground. Present with open_water and snow.'),
+  usual_water_clear_percent: z
+    .number()
+    .optional()
+    .describe(
+      'How much of the usual water of the area was clear in this pass, in percent. Usual water is ground that was water in at least half of the observations of the surface water record. Well under 100, km2 misses water that cloud hid. Present with open_water when the record could be read and has such ground.',
+    ),
 });
 
 const GapSchema = z.object({
@@ -284,13 +290,14 @@ export const measureAreaTool = tool('imagery_measure_area', {
     }
 
     const { area, measured, newest, result, series } = work;
-    const { change, finished, waterRecord } = result;
+    const { change, finished, terrain, waterRecord } = result;
     const rows = rowsOf(finished);
     const nextStart = result.unfinished ?? series.next;
     const recordHolds = waterRecord !== undefined && roundPercent(waterRecord.covers) > 0;
     const isMissingPart =
       result.unfinished !== undefined ||
       (measure === 'open_water' && !waterRecord) ||
+      (terrain !== undefined && terrain.missing.length > 0) ||
       finished.some(({ outcome }) => outcome.kind === 'gap' && outcome.reason === 'read_failed');
     if (isMissingPart) ctx.enrich({ complete: false });
 
@@ -332,7 +339,13 @@ export const measureAreaTool = tool('imagery_measure_area', {
         pixel_m: roundPixelM(measured.grid.pixelM),
         scene_ids: rows.map(({ pass }) => pass.sceneId),
         caveat: method.caveat,
-        credits: [...(credit ? [credit] : []), ...(recordHolds ? [waterRecord.credit] : [])],
+        credits: [
+          ...new Set([
+            ...(credit ? [credit] : []),
+            ...(recordHolds ? [waterRecord.credit] : []),
+            ...(terrain?.credits ?? []),
+          ]),
+        ],
       },
       ...(credit && { license: SOURCE_LICENSES[source], credit }),
       ...(nextStart && { next_start: nextStart }),

@@ -319,6 +319,21 @@ export interface LayerStack {
   valid: Uint8Array;
 }
 
+/** What the undated layers say about every cell of a grid at the time of one pass, for the open water rule. A layer that could not be read is absent. */
+export interface Terrain {
+  /** Share of the observations of the surface water record in which the ground held water, in percent. 0 outside the record. */
+  occurrence?: Uint8Array;
+  slopes?: Slopes;
+}
+
+/** Steep ground, and the sun on it. */
+export interface Slopes {
+  /** True when the sun reached a steep cell. */
+  isSunlit: (cell: number) => boolean;
+  /** 1 for ground steeper than `THRESHOLDS.maxSlopePercent`, else 0. */
+  steep: Uint8Array;
+}
+
 /** What a pass holds over an area, counted from pixels. All shares are percent, unrounded. */
 export interface AreaCheck {
   /** Clear ground, water, or snow over the covered part. */

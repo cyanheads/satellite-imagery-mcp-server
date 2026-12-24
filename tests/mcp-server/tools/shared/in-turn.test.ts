@@ -5,7 +5,12 @@
 
 import { serviceUnavailable } from '@cyanheads/mcp-ts-core/errors';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { readFailure, unlessTimeIsUp, workInTurn } from '@/mcp-server/tools/shared/in-turn.js';
+import {
+  ifReadable,
+  readFailure,
+  unlessTimeIsUp,
+  workInTurn,
+} from '@/mcp-server/tools/shared/in-turn.js';
 import { type CallBudget, startCallBudget } from '@/services/shared/call-budget.js';
 import { runToEnd } from '../../../helpers/clock.js';
 import { thrownBy } from '../../../helpers/failure.js';
@@ -191,11 +196,40 @@ describe('unlessTimeIsUp', () => {
   });
 });
 
-describe('readFailure', () => {
-  const failure = serviceUnavailable('The map service answered HTTP 503.', {
-    reason: 'source_unavailable',
+const failure = serviceUnavailable('The map service answered HTTP 503.', {
+  reason: 'source_unavailable',
+});
+
+describe('ifReadable', () => {
+  const rejecting = (error: unknown) => () => Promise.reject(error);
+
+  it('gives what was read, and nothing when the source failed', async () => {
+    using budget = startCallBudget(never);
+    expect(await ifReadable(budget, async () => 'read')).toBe('read');
+    expect(await ifReadable(budget, rejecting(failure))).toBeUndefined();
   });
 
+  it('gives nothing when its time was up', async () => {
+    const { elapsedMs, value } = await runToEnd(async () => {
+      using budget = startCallBudget(never, 500);
+      return [await ifReadable(budget, () => wait(1000, budget))];
+    });
+    expect(value).toEqual([undefined]);
+    expect(elapsedMs).toBe(500);
+  });
+
+  it('throws the reason of a caller who left, and a mistake in the code', async () => {
+    const caller = new AbortController();
+    using budget = startCallBudget(caller.signal);
+    const mistake = new TypeError('codes is undefined');
+    expect(await thrownBy(() => ifReadable(budget, rejecting(mistake)))).toBe(mistake);
+    const reason = new Error('The client closed the call.');
+    caller.abort(reason);
+    expect(await thrownBy(() => ifReadable(budget, () => wait(1000, budget)))).toBe(reason);
+  });
+});
+
+describe('readFailure', () => {
   it('gives back the failure of one source while the call goes on', () => {
     using budget = startCallBudget(never);
     expect(readFailure(failure, budget)).toBe(failure);

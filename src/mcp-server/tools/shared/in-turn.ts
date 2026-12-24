@@ -52,6 +52,22 @@ export async function unlessTimeIsUp<T>(
 }
 
 /**
+ * What a read gives that the answer can stand without, or `undefined` when it failed or its time was up.
+ * @throws the reason of a caller who left, and any error that is a mistake in this code
+ */
+export async function ifReadable<T>(
+  budget: CallBudget,
+  read: () => Promise<T>,
+): Promise<T | undefined> {
+  try {
+    return await read();
+  } catch (error) {
+    if (!budget.expired) readFailure(error, budget);
+    return;
+  }
+}
+
+/**
  * The failure of one image or one source, which leaves the rest of the list alone.
  * @throws the budget's abort reason when the time is up or the caller left, and any error that is a mistake in this code
  */

@@ -1,5 +1,5 @@
 /**
- * @fileoverview The setup that every test file of `imagery_measure_area` shares: a server with a fake network, calls over `STRIP`, passes of every Landsat satellite, and the surface water record below them.
+ * @fileoverview The setup that every test file of `imagery_measure_area` shares: a server with a fake network, calls over `STRIP`, and passes of every Landsat satellite with undated ground below them.
  * @module tests/helpers/measuring
  */
 
@@ -7,20 +7,19 @@ import type { z } from '@cyanheads/mcp-ts-core';
 import { afterEach, beforeEach, vi } from 'vitest';
 import { measureAreaTool } from '@/mcp-server/tools/definitions/measure-area.tool.js';
 import { disposeServices, initServices } from '@/services/init-services.js';
-import { catalogOf, HOT, HOT_LICENSE, type Item, PLANETARY } from './catalog.js';
 import { runToEnd } from './clock.js';
-import { FakeNetwork, json, type Reply } from './fake-network.js';
+import { FakeNetwork } from './fake-network.js';
 import { useFreshClock } from './fresh-clock.js';
 import {
   type Paint,
   type PaintedFacts,
   type PaintedScene,
   painted,
-  paintedCrops,
-  SQUARE,
   STRIP,
+  servePainted,
+  type Undated,
 } from './painted-scenes.js';
-import { cropIn, PLANETARY_CROPS, renderer } from './renderer.js';
+import { cropIn, PLANETARY_CROPS } from './renderer.js';
 import { callTool, failingCall } from './tool-call.js';
 
 /** The answer of a measurement with its enrichment. */
@@ -89,49 +88,9 @@ export const landsatId = (number: LandsatNumber, day: string) =>
   `landsat/${LANDSAT_SENSORS[number]}_198_${day.replaceAll('-', '')}`;
 export const s2Id = (day: string) => `sentinel-2/S2B_${day.replaceAll('-', '')}T105109_R051`;
 
-/** The surface water record below the scenes. */
-export interface PaintedRecord {
-  /** Answers its crops in place of the painted values. */
-  crops?: Reply;
-  /** Percent of the observations with water. Ground left out never held any. */
-  occurrence?: Paint;
-  /** Codes of the transitions layer. */
-  transitions?: Paint;
-}
-
-const RECORD_TILE: Item = {
-  id: '10W_40Nv1_3_2020',
-  collection: 'jrc-gsw',
-  bbox: [-10, 30, 0, 40],
-  properties: { start_datetime: '1984-03-01T00:00:00Z', end_datetime: '2020-12-31T11:59:59Z' },
-};
-
-/**
- * Serves passes, with the surface water record below them and no release or upload beside them.
- * @param record `none` for ground without a tile of the record.
- */
-export function serve(scenes: readonly PaintedScene[], record: PaintedRecord | 'none' = {}): void {
-  const { crops, occurrence = 0, transitions = 0 } = record === 'none' ? {} : record;
-  const items = scenes.map(({ item }) => item);
-  network.on(PLANETARY, catalogOf(record === 'none' ? items : [...items, RECORD_TILE]));
-  network.on(HOT, catalogOf([]));
-  network.on(HOT_LICENSE, json({ id: 'openaerialmap', license: 'CC-BY-4.0' }));
-  const [west, south, east, north] = SQUARE;
-  const ofRecord =
-    crops ??
-    renderer(({ asset }, longitude, latitude) => {
-      const paint = asset === 'transitions' ? transitions : occurrence;
-      if (typeof paint === 'number') return paint;
-      return paint(
-        (100 * (longitude - west)) / (east - west),
-        (100 * (north - latitude)) / (north - south),
-      );
-    });
-  const ofScenes = paintedCrops(scenes);
-  network.on(PLANETARY_CROPS, (request) =>
-    (cropIn(request).assets.includes('transitions') ? ofRecord : ofScenes)(request),
-  );
-}
+/** Serves passes, with undated ground below them. */
+export const serve = (scenes: readonly PaintedScene[], undated?: Undated) =>
+  servePainted(network, scenes, undated);
 
 // --- Paint ---
 

@@ -200,10 +200,36 @@ describe('imagery_list_reference', () => {
     const measures = await lookUp('measures');
     expect(measures.fact('vegetation', 'threshold')).toBeUndefined();
     expect(measures.fact('open_water', 'threshold')).toBe(
-      'MNDWI above 0, on ground with green reflectance under 0.2 or classed as water by the source, and not classed as snow or ice',
+      "MNDWI above 0, on ground with green reflectance under 0.2 or classed as water by the source. Slopes over 5% count only where the JRC surface water record ever saw water, or where the source classes them as water and the sun reaches them. Also ground classed as water with SWIR 1 reflectance under 0.1 that is water in 50% or more of the record's observations, or open sea. Snow and ice never count.",
     );
     expect(measures.fact('open_water', 'long record')).toMatch(/1984-03 to 2020-12/);
     expect(measures.fact('snow', 'landsat')).toBe('qa_pixel bit 5; pixels of 30 m or coarser');
+  });
+
+  it('names the undated layers a method goes by, and what each is used for', async () => {
+    const OF_OPEN_WATER =
+      'JRC Global Surface Water for where water was from 1984 to 2020, Copernicus DEM GLO-30 for slopes and shade';
+    const [measures, changes, licenses] = await Promise.all(
+      ['measures', 'change_methods', 'licenses'].map(lookUp),
+    );
+    expect(measures?.fact('open_water', 'undated layers')).toBe(OF_OPEN_WATER);
+    expect(changes?.fact('open_water', 'undated layers')).toBe(OF_OPEN_WATER);
+    expect(changes?.fact('new_water_radar', 'undated layers')).toBe(
+      'JRC Global Surface Water for permanent water, Copernicus DEM GLO-30 for slopes',
+    );
+    for (const id of ['vegetation', 'snow']) {
+      expect(measures?.fact(id, 'undated layers')).toBeUndefined();
+    }
+    for (const id of ['vegetation', 'burned_area']) {
+      expect(changes?.fact(id, 'undated layers')).toBeUndefined();
+    }
+    const uses = (id: string) => licenses?.rows.find((row) => row.id === id)?.description;
+    expect(uses('surface_water_record')).toBe(
+      'JRC Global Surface Water, used for water_record, for the usual water of open_water, and for the permanent water of new_water_radar: free to use with acknowledgement and citation.',
+    );
+    expect(uses('elevation')).toBe(
+      'Copernicus DEM GLO-30, used for the slopes of open_water and new_water_radar, where ground without elevation data counts as flat: free license, with this notice on modified data.',
+    );
   });
 
   it('gives the wording of every credit line, with places for the facts', async () => {

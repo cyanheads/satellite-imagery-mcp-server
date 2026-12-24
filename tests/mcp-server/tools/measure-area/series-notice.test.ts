@@ -369,7 +369,7 @@ describe('rows that are hard to compare', () => {
     const args = { measure: 'open_water', start: '2020-12', end: '2020-12' };
     expect((await measure(args)).result).not.toHaveProperty('notice');
     expect((await measure({ ...args, end: '2021-01' })).result.notice).toBe(
-      'The surface water record ends in December 2020; later rows are measured here alone.',
+      'The surface water record ends in December 2020, so water_record does not cover later rows.',
     );
   });
 });
@@ -481,7 +481,9 @@ describe('Sentinel-2 while Planetary Computer does not answer', () => {
 });
 
 it('several parts stand in one notice, with what to do next first', async () => {
-  serve([landsat(5, '2011-07-10'), landsat(8, '2013-07-10'), landsat(8, '2021-07-10')], 'none');
+  serve([landsat(5, '2011-07-10'), landsat(8, '2013-07-10'), landsat(8, '2021-07-10')], {
+    tiles: [],
+  });
   const { result, text } = await measure({
     every: 'year',
     measure: 'open_water',

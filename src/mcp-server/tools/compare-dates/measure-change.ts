@@ -6,6 +6,11 @@
 import type { Context } from '@cyanheads/mcp-ts-core';
 import type { BothSides } from '@/mcp-server/tools/compare-dates/sides.js';
 import { areasByCode, clippedTo, measuredArea } from '@/mcp-server/tools/shared/measured-area.js';
+import {
+  readTerrain,
+  type TerrainReading,
+  type TerrainSources,
+} from '@/mcp-server/tools/shared/terrain.js';
 import { type Grid, measureGrid } from '@/services/geo/grid.js';
 import { isClear, PIXEL_STATES, pixelStates } from '@/services/pixels/class-layers.js';
 import { passAsRead } from '@/services/pixels/earth-search-copy.js';
@@ -27,7 +32,7 @@ import {
   type MethodInput,
 } from '@/services/reference/reference-tables.js';
 import { getServices } from '@/services/registry.js';
-import type { CallBudget } from '@/services/shared/call-budget.js';
+import { type CallBudget, untilOneFails } from '@/services/shared/call-budget.js';
 import type {
   AreaCheck,
   BandPair,
@@ -60,6 +65,8 @@ export interface MeasuredChange {
   readonly medians?: { readonly after: number; readonly before: number } | undefined;
   /** Both passes, with the service that supplied the bands. */
   readonly passes: BothSides<Pass>;
+  /** The undated layers that `open_water` went by. */
+  readonly terrain?: TerrainSources;
   /** Share of the area without elevation data, for `new_water_radar`. */
   readonly unknownSlopePercent?: number;
 }
@@ -73,6 +80,7 @@ interface Detected {
   readonly result: ChangeResult;
   /** 1 where the elevation is known. */
   readonly slopeKnown?: Uint8Array;
+  readonly terrain?: TerrainSources;
 }
 
 /** What every read of one measurement shares. */
@@ -92,16 +100,26 @@ interface OpticalDate {
 type OpticalKind = Exclude<ChangeKind, 'new_water_radar'>;
 type OpticalSource = 'sentinel-2' | 'landsat';
 
+/** Time kept back from the undated layers, for the figures, the map, and the answer. */
+const CLOSING_MS = 5000;
+
+/** `undated` is read for `open_water` alone. */
 const DETECTORS: Readonly<
   Record<
     OpticalKind,
-    (before: OpticalDate, after: OpticalDate, excluded: Uint8Array) => ChangeResult
+    (
+      before: OpticalDate,
+      after: OpticalDate,
+      excluded: Uint8Array,
+      undated?: TerrainReading,
+    ) => ChangeResult
   >
 > = {
   burned_area: (before, after, excluded) => burnedArea(pairOf(before), pairOf(after), excluded),
   vegetation: (before, after, excluded) =>
     vegetationChange(pairOf(before), pairOf(after), excluded),
-  open_water: (before, after, excluded) => waterChange(waterOf(before), waterOf(after), excluded),
+  open_water: (before, after, excluded, undated) =>
+    waterChange(waterOf(before, undated), waterOf(after, undated), excluded),
 };
 
 /** Which water a method leaves out. The burn index is noise on ground that was water before; NDVI on ground that is water on both dates. */
@@ -154,16 +172,23 @@ async function detectOptical(
   // The map is drawn over near infrared, which the water index does not read.
   const nearInfrared = layers.find((layer) => layer === 'nir' || layer === 'nir_narrow');
   const layersAfter = nearInfrared ? layers : [...layers, 'nir_narrow' as const];
-  const [first, second] = await Promise.all([
-    readOptical(before, layers, source, reading),
-    readOptical(after, layersAfter, source, reading),
-  ]);
+  const { ctx, grid } = reading;
+  const [first, second, undated] = await untilOneFails(reading.budget, (budget) => {
+    const shared = { budget, ctx, grid };
+    const waitMs = Math.max(0, budget.remainingMs() - CLOSING_MS);
+    return Promise.all([
+      readOptical(before, layers, source, shared),
+      readOptical(after, layersAfter, source, shared),
+      kind === 'open_water' ? readTerrain(grid, waitMs, budget, ctx) : undefined,
+    ]);
+  });
   const excluded = excludedGround(kind, first.states, second.states);
   const backdropBand = second.bands[layersAfter.indexOf(nearInfrared ?? 'nir_narrow')];
   return {
     passes: { before: first.pass, after: second.pass },
-    result: DETECTORS[kind](first, second, excluded),
+    result: DETECTORS[kind](first, second, excluded, undated),
     backdrop: grayBackdrop(backdropBand ?? new Float32Array(), BACKDROP_STRETCH.nir),
+    ...(undated && { terrain: undated }),
     ...(kind === 'vegetation' && {
       indexes: { before: pairOf(first), after: pairOf(second) },
     }),
@@ -243,7 +268,7 @@ async function detectNewWater(
 
 /** Measures the change over the geometry of the area, or over its box without one. */
 function summarize(
-  { backdrop, indexes, passes, result, slopeKnown }: Detected,
+  { backdrop, indexes, passes, result, slopeKnown, terrain }: Detected,
   area: ResolvedArea,
   grid: Grid,
 ): MeasuredChange {
@@ -275,6 +300,7 @@ function summarize(
     mapJpeg: drawMap(result, backdrop, inside, grid),
     ...(medianBefore !== undefined &&
       medianAfter !== undefined && { medians: { before: medianBefore, after: medianAfter } }),
+    ...(terrain && { terrain }),
     ...(slopeKnown && { unknownSlopePercent: percentOf(areasOf(slopeKnown).get(0)) }),
   };
 }
@@ -301,9 +327,9 @@ function pairOf({ bands: [a, b] }: OpticalDate): BandPair {
 }
 
 /** 1 for the pixels of open water on one date. */
-function waterOf(date: OpticalDate): Uint8Array {
+function waterOf(date: OpticalDate, undated?: TerrainReading): Uint8Array {
   const { a: green, b: shortwave } = pairOf(date);
-  return openWater(green, shortwave, date.states);
+  return openWater(green, shortwave, date.states, undated?.at(date.pass.takenAt) ?? {});
 }
 
 /** Code of a reason in `ChangeResult.excluded`. */

@@ -241,7 +241,7 @@ async function exchange<T>(
     },
     ...(sendsJson && { body: JSON.stringify(body) }),
     expectedStatuses: [404],
-    // The hosts are fixed, and a redirect can lead to any other.
+    // Only the hosts of this server's own list are read.
     redirect: 'manual' as const,
   };
 

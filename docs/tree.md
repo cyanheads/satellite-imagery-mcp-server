@@ -1,6 +1,6 @@
 # satellite-imagery-mcp-server - Directory Structure
 
-Generated on: 2026-12-24 10:25:58
+Generated on: 2026-12-24 12:48:30
 
 ```text
 satellite-imagery-mcp-server/
@@ -196,6 +196,7 @@ satellite-imagery-mcp-server/
 │   │   │       ├── paging.ts
 │   │   │       ├── picture-notices.ts
 │   │   │       ├── picture.ts
+│   │   │       ├── terrain.ts
 │   │   │       └── years-text.ts
 │   │   └── server-instructions.ts
 │   ├── services/
@@ -204,6 +205,7 @@ satellite-imagery-mcp-server/
 │   │   │   ├── catalog-service.ts
 │   │   │   ├── oam-copies.ts
 │   │   │   ├── pass-grouping.ts
+│   │   │   ├── record-weight.ts
 │   │   │   └── scene-id.ts
 │   │   ├── disasters/
 │   │   │   ├── disaster-index.ts
@@ -224,7 +226,8 @@ satellite-imagery-mcp-server/
 │   │   │   ├── footprint.ts
 │   │   │   ├── grid.ts
 │   │   │   ├── input-geometry.ts
-│   │   │   └── polygon-mask.ts
+│   │   │   ├── polygon-mask.ts
+│   │   │   └── ring-edges.ts
 │   │   ├── land-cover/
 │   │   │   └── land-cover-service.ts
 │   │   ├── pixels/
@@ -254,7 +257,9 @@ satellite-imagery-mcp-server/
 │   │   │   ├── pixel-values.ts
 │   │   │   ├── radar-change.ts
 │   │   │   ├── reflectance.ts
-│   │   │   └── stretch.ts
+│   │   │   ├── slope.ts
+│   │   │   ├── stretch.ts
+│   │   │   └── sunlight.ts
 │   │   ├── reference/
 │   │   │   └── reference-tables.ts
 │   │   ├── selection/
@@ -272,6 +277,7 @@ satellite-imagery-mcp-server/
 │   │   │   ├── text.ts
 │   │   │   └── time.ts
 │   │   ├── water/
+│   │   │   ├── record-cells.ts
 │   │   │   └── water-record-service.ts
 │   │   ├── init-services.ts
 │   │   ├── registry.ts
@@ -323,6 +329,7 @@ satellite-imagery-mcp-server/
 │   │   ├── fake-network.ts
 │   │   ├── file-clock.ts
 │   │   ├── fresh-clock.ts
+│   │   ├── garbage.ts
 │   │   ├── geocoder.ts
 │   │   ├── grids.ts
 │   │   ├── jpeg.ts
@@ -333,6 +340,7 @@ satellite-imagery-mcp-server/
 │   │   ├── nothing-found.ts
 │   │   ├── npy.ts
 │   │   ├── open-tiles.ts
+│   │   ├── outlines.ts
 │   │   ├── painted-scenes.ts
 │   │   ├── random.ts
 │   │   ├── renderer.ts
@@ -340,7 +348,8 @@ satellite-imagery-mcp-server/
 │   │   ├── shared-reasons.ts
 │   │   ├── shown-in-text.ts
 │   │   ├── tool-call.ts
-│   │   └── tool-input.ts
+│   │   ├── tool-input.ts
+│   │   └── water-ground.ts
 │   ├── mcp-server/
 │   │   └── tools/
 │   │       ├── compare-dates/
@@ -350,6 +359,7 @@ satellite-imagery-mcp-server/
 │   │       ├── definitions/
 │   │       │   ├── compare-dates.change.test.ts
 │   │       │   ├── compare-dates.radar.test.ts
+│   │       │   ├── compare-dates.terrain.test.ts
 │   │       │   ├── compare-dates.tool.test.ts
 │   │       │   ├── compare-dates.unfinished.test.ts
 │   │       │   ├── find-disasters.tool.test.ts
@@ -358,6 +368,7 @@ satellite-imagery-mcp-server/
 │   │       │   ├── get-land-cover.tool.test.ts
 │   │       │   ├── list-reference.tool.test.ts
 │   │       │   ├── measure-area.figures.test.ts
+│   │       │   ├── measure-area.terrain.test.ts
 │   │       │   └── measure-area.tool.test.ts
 │   │       ├── find-scenes/
 │   │       │   ├── list-notices.test.ts
@@ -396,6 +407,7 @@ satellite-imagery-mcp-server/
 │   │   │   ├── catalog-service.test.ts
 │   │   │   ├── oam-copies.test.ts
 │   │   │   ├── pass-grouping.test.ts
+│   │   │   ├── record-weight.test.ts
 │   │   │   └── scene-id.test.ts
 │   │   ├── disasters/
 │   │   │   ├── disaster-index.test.ts
@@ -439,7 +451,8 @@ satellite-imagery-mcp-server/
 │   │   │   ├── pixel-groups.test.ts
 │   │   │   ├── radar-change.test.ts
 │   │   │   ├── reflectance.test.ts
-│   │   │   └── stretch.test.ts
+│   │   │   ├── stretch.test.ts
+│   │   │   └── sunlight.test.ts
 │   │   ├── reference/
 │   │   │   └── reference-tables.test.ts
 │   │   ├── selection/
@@ -456,6 +469,7 @@ satellite-imagery-mcp-server/
 │   │   │   ├── stac-client.test.ts
 │   │   │   └── text.test.ts
 │   │   └── water/
+│   │       ├── record-cells.test.ts
 │   │       └── water-record-service.test.ts
 │   └── smoke/
 │       └── definitions.smoke.test.ts

@@ -228,6 +228,7 @@ function methodEntry(id: string, method: MethodFacts, notes: Entry['facts']): En
       threshold: method.threshold,
       counted: method.counted,
       ...Object.fromEntries(inputs),
+      'undated layers': method.undated,
       ...notes,
       caveat: method.caveat,
     },
@@ -306,13 +307,13 @@ function licenseEntries(): Entry[] {
     {
       id: 'surface_water_record',
       description:
-        'JRC Global Surface Water, used for the long water record and for permanent water: free to use with acknowledgement and citation.',
+        'JRC Global Surface Water, used for water_record, for the usual water of open_water, and for the permanent water of new_water_radar: free to use with acknowledgement and citation.',
       facts: { credit: WATER_RECORD_CREDIT },
     },
     {
       id: 'elevation',
       description:
-        'Copernicus DEM GLO-30, used for the slopes of new_water_radar: free license, with this notice on modified data.',
+        'Copernicus DEM GLO-30, used for the slopes of open_water and new_water_radar, where ground without elevation data counts as flat: free license, with this notice on modified data.',
       facts: { credit: SLOPE_CREDIT },
     },
     {

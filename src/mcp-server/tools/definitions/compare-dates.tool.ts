@@ -67,6 +67,7 @@ import {
   listed,
   viewProblem,
 } from '@/mcp-server/tools/shared/picture-notices.js';
+import { unreadNotices } from '@/mcp-server/tools/shared/terrain.js';
 import {
   CHANGE_KINDS,
   CHANGE_METHODS,
@@ -300,6 +301,10 @@ export const compareDatesTool = tool('imagery_compare_dates', {
           ? measuredOutput(facts, figures, add)
           : unmeasuredOutput(facts, isSideMissing ? 'side_missing' : 'not_finished'));
 
+      const unread =
+        measured?.status === 'measured'
+          ? unreadNotices(figures?.terrain?.missing ?? [], 'the change')
+          : [];
       const unfinished = made ? unfinishedNotices(pair, made) : [];
       const notices = [
         size.notice,
@@ -309,12 +314,14 @@ export const compareDatesTool = tool('imagery_compare_dates', {
         copyNotice([shown.before.scene?.served_by, shown.after.scene?.served_by]),
         ...(made ? gridNotices(made.grid, pair, asked) : []),
         ...(measured && figures ? changeNotices(measured, pair, figures.passes) : []),
+        ...unread,
         ...unfinished,
       ].filter((fragment) => fragment !== undefined);
-      const isUnread = both.some((side) => side.notChecked > 0 && !isAccepted(side));
+      const isPartUnread =
+        unread.length > 0 || both.some((side) => side.notChecked > 0 && !isAccepted(side));
       const isUnsure =
         pair.releasesPassedOver === 'time' || pair.releasesPassedOver === 'no_answer';
-      if (unfinished.length > 0 || isUnread || isUnsure || pair.completeBackTo) {
+      if (unfinished.length > 0 || isPartUnread || isUnsure || pair.completeBackTo) {
         ctx.enrich({ complete: false });
       }
       if (notices.length > 0) ctx.enrich.notice(notices.join(' '));

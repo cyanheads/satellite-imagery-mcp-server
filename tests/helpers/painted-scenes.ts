@@ -42,10 +42,18 @@ export interface PaintedFacts extends SceneFacts, Pick<PaintedScene, 'crops' | '
   outline?: Bbox;
 }
 
-/** Undated ground below every scene. */
+/** Undated ground below every scene. What a test leaves out is flat and never held water. */
 export interface Undated {
+  /** Answers a crop of an undated layer in place of the usual reply. `isRecord` and `isElevation` tell them apart. */
+  crops?: PaintedScene['crops'];
   /** Elevation in meters. */
   elevation?: Paint;
+  /** Percent of the observations with water. 255 is no figure. */
+  occurrence?: Paint;
+  /** The layers with a tile here. Both when left out. */
+  tiles?: readonly ('elevation' | 'record')[];
+  /** Codes of the transitions layer. 1 is permanent water. */
+  transitions?: Paint;
   /** Months a year that hold water. */
   waterMonths?: Paint;
 }
@@ -59,20 +67,32 @@ const CLEAR = new Map<string, number>([
 ]);
 const OTHER_VALUE = 3000;
 
-const UNDATED: readonly Item[] = [
-  {
-    id: '10W_40Nv1_3_2020',
-    collection: 'jrc-gsw',
-    bbox: [-10, 30, 0, 40],
-    properties: { start_datetime: '1984-03-01T00:00:00Z', end_datetime: '2020-12-31T11:59:59Z' },
-  },
-  {
-    id: 'Copernicus_DSM_COG_10_N39_00_W001_00_DEM',
-    collection: 'cop-dem-glo-30',
-    bbox: [-1, 39, 0, 40],
-    properties: { datetime: '2021-04-22T00:00:00Z' },
-  },
-];
+/** A tile of the surface water record, by its ID and box. */
+export const recordTile = (id: string, bbox: Bbox): Item => ({
+  id,
+  collection: 'jrc-gsw',
+  bbox: [...bbox],
+  properties: { start_datetime: '1984-03-01T00:00:00Z', end_datetime: '2020-12-31T11:59:59Z' },
+});
+
+/** A tile of the elevation data, by its ID and box. */
+export const elevationTile = (id: string, bbox: Bbox): Item => ({
+  id,
+  collection: 'cop-dem-glo-30',
+  bbox: [...bbox],
+  properties: { datetime: '2021-04-22T00:00:00Z' },
+});
+
+/** The tiles of both layers below `SQUARE`. */
+export const UNDATED_TILES = {
+  record: recordTile('10W_40Nv1_3_2020', [-10, 30, 0, 40]),
+  elevation: elevationTile('Copernicus_DSM_COG_10_N39_00_W001_00_DEM', [-1, 39, 0, 40]),
+} as const;
+
+/** True for a crop of the long record of an open water measurement. */
+export const isRecord = ({ assets }: AskedCrop) => assets.includes('occurrence');
+/** True for a crop of the elevation. */
+export const isElevation = ({ assets }: AskedCrop) => assets.includes('data');
 
 /** A recorded item moved to another day, with paint. */
 export function painted(
@@ -97,7 +117,11 @@ export function servePainted(
   undated: Undated = {},
 ): void {
   serveScenes(network, scenes);
-  const items = [...scenes.map(({ item }) => item), ...UNDATED];
+  const { tiles = ['record', 'elevation'] } = undated;
+  const items = [
+    ...scenes.map(({ item }) => item),
+    ...tiles.map((layer): Item => UNDATED_TILES[layer]),
+  ];
   network.on(PLANETARY, catalogOf(items));
   network.on(HOT, catalogOf(items));
   network.on(PLANETARY_CROPS, paintedCrops(scenes, undated));
@@ -107,18 +131,18 @@ export function servePainted(
 /** The crops of painted scenes and of the undated layers. */
 export function paintedCrops(scenes: readonly PaintedScene[], undated: Undated = {}): Reply {
   const byId = new Map(scenes.map((scene) => [scene.item.id, scene]));
-  const { elevation = 0, waterMonths = 0 } = undated;
+  const { elevation = 0, occurrence = 0, transitions = 0, waterMonths = 0 } = undated;
+  const undatedPaint = new Map([
+    ['data', elevation],
+    ['occurrence', occurrence],
+    ['seasonality', waterMonths],
+    ['transitions', transitions],
+  ]);
   const [west, south, east, north] = SQUARE;
   const plain = cropsOf(scenes);
   const brush = renderer(({ asset, item }, longitude, latitude) => {
     const paint =
-      new Map([
-        ['data', elevation],
-        ['seasonality', waterMonths],
-      ]).get(asset) ??
-      byId.get(item)?.paint?.[asset] ??
-      CLEAR.get(asset) ??
-      OTHER_VALUE;
+      undatedPaint.get(asset) ?? byId.get(item)?.paint?.[asset] ?? CLEAR.get(asset) ?? OTHER_VALUE;
     if (typeof paint === 'number') return paint;
     return paint(
       (100 * (longitude - west)) / (east - west),
@@ -128,7 +152,8 @@ export function paintedCrops(scenes: readonly PaintedScene[], undated: Undated =
   return (request) => {
     const crop = cropIn(request);
     const scene = crop.items.map((id) => byId.get(id)).find((found) => found !== undefined);
-    const own = scene?.crops?.(crop);
+    const isUndated = crop.assets.some((asset) => undatedPaint.has(asset));
+    const own = isUndated ? undated.crops?.(crop) : scene?.crops?.(crop);
     if (own) return own(request);
     if (scene && crop.format === 'jpg') return body(pictureOf(scene))(request);
     const isPainted = crop.assets.some((asset) => scene?.paint?.[asset] !== undefined);

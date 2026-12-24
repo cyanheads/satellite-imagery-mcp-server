@@ -157,10 +157,11 @@ export function measuredOutput(
     compared_percent: roundPercent(comparedPercent),
     excluded: excluded.map(({ percent, reason }) => ({ reason, percent: roundPercent(percent) })),
   };
-  const method = methodOutput(facts, grid.pixelM, measured.unknownSlopePercent);
+  const { terrain, unknownSlopePercent } = measured;
   if (comparedPercent < THRESHOLDS.minComparedPercent) {
     const [largest] = excluded.toSorted((a, b) => b.percent - a.percent);
     const reason = largest?.reason === 'steep_terrain' ? 'steep_terrain' : 'no_common_clear_ground';
+    const method = methodOutput(facts, grid.pixelM, { unknownSlopePercent });
     return { kind, status: 'not_measured', reason, ...shares, classes: [], method };
   }
 
@@ -201,7 +202,7 @@ export function measuredOutput(
       role: 'change_map',
       sourceUrls: [],
     }),
-    method,
+    method: methodOutput(facts, grid.pixelM, { credits: terrain?.credits, unknownSlopePercent }),
   };
 }
 
@@ -230,10 +231,17 @@ export function formatChange(change: ChangeOutput): string {
   ].join('\n');
 }
 
+/** What the undated layers of a measurement add to its method. */
+interface UndatedFacts {
+  /** Credit lines of the layers that `open_water` went by. */
+  readonly credits?: readonly string[] | undefined;
+  readonly unknownSlopePercent?: number | undefined;
+}
+
 function methodOutput(
   { kind, passes, source }: ChangeFacts,
   pixelM: number,
-  unknownSlopePercent = 0,
+  { credits = [], unknownSlopePercent = 0 }: UndatedFacts = {},
 ): MethodOutput {
   const { caveat, formula, threshold } = CHANGE_METHODS[kind];
   const isRadar = kind === 'new_water_radar';
@@ -250,7 +258,7 @@ function methodOutput(
     credits: [
       ...new Set([
         ...passes.map(({ credit }) => credit),
-        ...(isRadar ? [WATER_RECORD_CREDIT, SLOPE_CREDIT] : []),
+        ...(isRadar ? [WATER_RECORD_CREDIT, SLOPE_CREDIT] : credits),
       ]),
     ],
   };

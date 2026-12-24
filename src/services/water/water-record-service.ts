@@ -10,7 +10,6 @@ import {
   THRESHOLDS,
   WATER_RECORD_CREDIT,
   WATER_TRANSITION_CODES,
-  WATER_TRANSITIONS,
 } from '@/services/reference/reference-tables.js';
 import { getServices } from '@/services/registry.js';
 import type { CallBudget } from '@/services/shared/call-budget.js';
@@ -20,12 +19,10 @@ import type {
   WaterRecord,
   WaterRecordService,
 } from '@/services/types.js';
+import { occurrenceOf, RECORD_LAYERS } from '@/services/water/record-cells.js';
 
 /** Ground size of one pixel of the record in meters. */
 const RECORD_PIXEL_M = 30;
-
-/** Code of water that was there from the start to the end of the record. */
-const PERMANENT = WATER_TRANSITIONS.indexOf('permanent') + 1;
 
 /** Ground of an area by what the record says about it. */
 interface Tally {
@@ -45,12 +42,7 @@ export class SurfaceWaterRecordService implements WaterRecordService {
    */
   async read(area: ResolvedArea, budget: CallBudget, ctx: Context): Promise<WaterRecord> {
     const grid = measureGrid(area, RECORD_PIXEL_M);
-    const stack = await getServices().pixels.readStatic(
-      ['water_transitions', 'water_occurrence'],
-      grid,
-      budget,
-      ctx,
-    );
+    const stack = await getServices().pixels.readStatic(RECORD_LAYERS, grid, budget, ctx);
     const { everM2, recordedM2, totalM2, transitionsM2, usualM2 } = tallyOf(stack, area);
     return {
       from: DATES.waterRecordFrom,
@@ -67,7 +59,7 @@ export class SurfaceWaterRecordService implements WaterRecordService {
   }
 }
 
-/** Adds up the ground of an area. The open sea is permanent water in the transitions layer and has no occurrence figure, so it counts as water at all times. */
+/** Adds up the ground of an area. */
 function tallyOf({ bands, grid, valid }: LayerStack, area: ResolvedArea): Tally {
   const [transitions, occurrence] = bands;
   if (!transitions || !occurrence) throw new Error('The water record was read without a layer.');
@@ -84,11 +76,10 @@ function tallyOf({ bands, grid, valid }: LayerStack, area: ResolvedArea): Tally 
       if (inside?.[cell] === 0) continue;
       tally.totalM2 += cellM2;
       const transition = transitions[cell] ?? 0;
-      const percent = occurrence[cell] ?? 0;
-      const hasFigure = percent <= THRESHOLDS.waterOccurrenceMax;
-      if (valid[cell] !== 1 || !(hasFigure || transition === PERMANENT)) continue;
+      const percent = occurrenceOf(transition, occurrence[cell] ?? 0);
+      if (valid[cell] !== 1 || percent === undefined) continue;
       tally.recordedM2 += cellM2;
-      if (percent >= 1) tally.everM2 += cellM2;
+      if (percent >= THRESHOLDS.everWaterPercent) tally.everM2 += cellM2;
       if (percent >= THRESHOLDS.usualWaterPercent) tally.usualM2 += cellM2;
       const { transitionsM2 } = tally;
       transitionsM2.set(transition, (transitionsM2.get(transition) ?? 0) + cellM2);

@@ -66,8 +66,9 @@ const FILES: Readonly<Record<Exclude<StaticLayer, object>, StaticFile>> = {
   },
 };
 
-/** Reads undated layers. The list of tiles is kept for a day. */
+/** Reads undated layers. The list of tiles is kept for a day. Equal reads at the same time share their crops, and no crop is kept. */
 export class StaticTiles {
+  readonly #reads = new SharedCache<LayerStack>({ maxAgeMs: 0, maxEntries: 0 });
   readonly #searches = new SharedCache<readonly StaticTile[]>({
     maxAgeMs: DAY_MS,
     maxEntries: 200,
@@ -75,9 +76,24 @@ export class StaticTiles {
 
   /**
    * Values of the layers on a grid, one array per layer in the order asked for. `valid` is 1 where every layer has a value.
+   * The stack can go to several callers, so none of them writes to it.
    * @throws `source_unavailable`, `image_not_found`
    */
   async read(
+    layers: readonly StaticLayer[],
+    grid: Grid,
+    budget: CallBudget,
+    ctx: Context,
+  ): Promise<LayerStack> {
+    const { bbox, height, width } = grid;
+    return await this.#reads.getOrLoad(
+      JSON.stringify([layers, bbox, width, height]),
+      budget,
+      (shared) => this.#readLayers(layers, grid, shared, ctx),
+    );
+  }
+
+  async #readLayers(
     layers: readonly StaticLayer[],
     grid: Grid,
     budget: CallBudget,

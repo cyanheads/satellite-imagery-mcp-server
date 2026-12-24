@@ -433,6 +433,8 @@ export const THRESHOLDS = {
   clearerByPercent: 10,
   /** Share of a pass the source could not classify from which a measured change says so, in percent. */
   unclassifiedPercent: 10,
+  /** Share of the usual water hidden in a pass from which a series says so, in percent. */
+  hiddenWaterPercent: 10,
   /** A period's search for a clearer pass stops at this clear share, in percent. */
   clearEnoughPercent: 95,
   /** A change is not measured when less of the area than this could be judged, in percent. */
@@ -445,6 +447,8 @@ export const THRESHOLDS = {
   waterIndex: 0,
   /** Ground as bright as this in green reflectance is water only where the source's class layer says so. Salt crust starts here, and muddy rivers stay below. */
   waterMaxGreen: 0.2,
+  /** Usual water that the source classes as water counts below this shortwave infrared reflectance, whatever its index. Sun glint on deep water stays below, and dry salt crust above. */
+  waterClassMaxShortwave: 0.1,
   /** Lower bounds of the burn classes in dNBR: low (included), then moderate_low, moderate_high, and high (excluded). */
   burnBreaks: [0.1, 0.27, 0.44, 0.66],
   /** NDVI difference that counts as loss or gain, itself included. */
@@ -455,13 +459,17 @@ export const THRESHOLDS = {
   radarSmoothingM: 50,
   /** Groups of newly dark pixels of this size or smaller are dropped. Diagonal neighbors count. */
   radarGroupPixels: 8,
-  /** Slopes above this are left out of the radar method, in percent. */
+  /** Slopes above this are left out of the radar method, and open water on them needs more to count, in percent. */
   maxSlopePercent: 5,
+  /** The sun reaches ground when the cosine of the angle between the sun and the line upright on the ground is above this. Below it, shade cannot be told from water. */
+  litCosine: 0.3,
   /** Ground that holds water this many months a year or more is permanent water. */
   permanentWaterMonths: 10,
   /** Highest valid month count. Greater codes are no data. */
   waterMonthsMax: 12,
-  /** Occurrence in percent from which ground is usual water. From 1 it was water at least once. */
+  /** Occurrence in percent from which ground held water at least once. */
+  everWaterPercent: 1,
+  /** Occurrence in percent from which ground is usual water. */
   usualWaterPercent: 50,
   /** Highest valid occurrence. Greater codes are no data. */
   waterOccurrenceMax: 100,
@@ -492,6 +500,8 @@ export interface MethodFacts {
   readonly inputs: Readonly<Partial<Record<SceneSource, MethodInput>>>;
   /** Limit a pixel passes to be counted. Absent when every clear pixel counts. */
   readonly threshold?: string;
+  /** Datasets without a date that the method goes by besides the bands, and what for. */
+  readonly undated?: string;
 }
 
 const VEGETATION_INPUTS: MethodFacts['inputs'] = {
@@ -505,10 +515,13 @@ const OPEN_WATER_INPUTS: MethodFacts['inputs'] = {
 };
 
 /** Which pixels are open water, for both tools that measure it. */
-const OPEN_WATER_RULE = `MNDWI above ${THRESHOLDS.waterIndex}, on ground with green reflectance under ${THRESHOLDS.waterMaxGreen} or classed as water by the source, and not classed as snow or ice`;
+const OPEN_WATER_RULE = `MNDWI above ${THRESHOLDS.waterIndex}, on ground with green reflectance under ${THRESHOLDS.waterMaxGreen} or classed as water by the source. Slopes over ${THRESHOLDS.maxSlopePercent}% count only where the JRC surface water record ever saw water, or where the source classes them as water and the sun reaches them. Also ground classed as water with SWIR 1 reflectance under ${THRESHOLDS.waterClassMaxShortwave} that is water in ${THRESHOLDS.usualWaterPercent}% or more of the record's observations, or open sea. Snow and ice never count.`;
 
 const OPEN_WATER_CAVEAT =
-  'Misses muddy or shallow water and water under trees. In a salt lake it can miss bright shallow water and count wet salt crust, and landsat can class a bright shore as cloud, shadow, or snow, which leaves it out. Look at a picture of the same pass there.';
+  'Misses muddy or shallow water, water under trees, and new water on shaded slopes. Dark lava and deep shadow on flat ground, as between tall buildings, can count as water. In a salt lake it can miss bright shallow water and count wet salt crust, and landsat can class a bright shore as cloud, shadow, or snow, which leaves it out. Look at a picture of the same pass there.';
+
+const OPEN_WATER_UNDATED =
+  'JRC Global Surface Water for where water was from 1984 to 2020, Copernicus DEM GLO-30 for slopes and shade';
 
 /** Methods of `imagery_measure_area`. */
 export const MEASURE_METHODS: Readonly<Record<Measure, MethodFacts>> = {
@@ -523,6 +536,7 @@ export const MEASURE_METHODS: Readonly<Record<Measure, MethodFacts>> = {
     description: 'Square kilometers of open water.',
     formula: 'MNDWI = (green - SWIR 1) / (green + SWIR 1)',
     threshold: OPEN_WATER_RULE,
+    undated: OPEN_WATER_UNDATED,
     counted: 'Square kilometers and percent of the clear ground',
     caveat: OPEN_WATER_CAVEAT,
     inputs: OPEN_WATER_INPUTS,
@@ -573,6 +587,7 @@ export const CHANGE_METHODS: Readonly<Record<ChangeKind, MethodFacts>> = {
     description: 'Open water gained and lost between the two dates.',
     formula: 'MNDWI = (green - SWIR 1) / (green + SWIR 1), on each date',
     threshold: OPEN_WATER_RULE,
+    undated: OPEN_WATER_UNDATED,
     counted: 'Square kilometers gained and lost, and open water on each date',
     caveat: OPEN_WATER_CAVEAT,
     inputs: OPEN_WATER_INPUTS,
@@ -582,6 +597,7 @@ export const CHANGE_METHODS: Readonly<Record<ChangeKind, MethodFacts>> = {
       'Ground newly dark to radar between the two dates, which works through cloud. UN-SPIDER recommended practice for Sentinel-1.',
     formula: `VH in decibels after / VH in decibels before, each averaged within ${THRESHOLDS.radarSmoothingM} m`,
     threshold: `Ratio above ${THRESHOLDS.radarRatio}, in groups of more than ${THRESHOLDS.radarGroupPixels} pixels, outside ground that holds water ${THRESHOLDS.permanentWaterMonths} months a year or more and outside slopes above ${THRESHOLDS.maxSlopePercent}%`,
+    undated: 'JRC Global Surface Water for permanent water, Copernicus DEM GLO-30 for slopes',
     counted: 'Square kilometers newly dark to radar',
     caveat:
       'Blind among buildings and dense trees; wind on open water and flooded rice fields look alike.',

@@ -9,9 +9,14 @@ import { roundIndex, roundKm2, roundPercent } from '@/mcp-server/tools/shared/ou
 import { isClear, PIXEL_STATES, pixelStates } from '@/services/pixels/class-layers.js';
 import { openWater } from '@/services/pixels/open-water.js';
 import { normalizedDifference, summarizeIndex } from '@/services/raster/indices.js';
+import { bytesFrom } from '@/services/raster/pixel-values.js';
 import { toReflectance } from '@/services/raster/reflectance.js';
-import { MEASURE_METHODS, type MethodInput } from '@/services/reference/reference-tables.js';
-import type { LayerName, LayerStack, Measure } from '@/services/types.js';
+import {
+  MEASURE_METHODS,
+  type MethodInput,
+  THRESHOLDS,
+} from '@/services/reference/reference-tables.js';
+import type { LayerName, LayerStack, Measure, Terrain } from '@/services/types.js';
 
 /** What a cell of the area showed in one pass. */
 const GROUND = {
@@ -28,6 +33,8 @@ export interface Ground {
   codes: Uint8Array;
   /** Vegetation index, not a number where the ground was not measured. Present for `vegetation` alone. */
   index?: Float32Array;
+  /** Clear share of the ground that is usually water, in percent. Present for `open_water` where the record has such ground. */
+  usualWaterClear?: number;
 }
 
 /** Figures of one pass, rounded. */
@@ -39,6 +46,7 @@ export interface GroundFigures {
   p10?: number;
   p90?: number;
   percent_of_clear?: number;
+  usual_water_clear_percent?: number;
 }
 
 /** Change between two passes over the ground clear in both, rounded. */
@@ -66,13 +74,16 @@ export function layersOf(measure: Measure, source: SeriesSource): LayerName[] {
 /**
  * What a pass shows of the area.
  * @param stack The layers of `layersOf`, in that order.
+ * @param terrain Used by `open_water` alone.
  */
 export function groundOf(
   measure: Measure,
   source: SeriesSource,
   { bands, valid }: LayerStack,
-  { inside }: MeasuredArea,
+  measured: MeasuredArea,
+  terrain: Terrain = {},
 ): Ground {
+  const { inside } = measured;
   const classes = bands.at(-1);
   if (!classes) throw new Error('A pass was read without its class layer.');
   const states = pixelStates(source, classes, valid);
@@ -88,13 +99,37 @@ export function groundOf(
   if (measure === 'vegetation') {
     return { codes, index: normalizedDifference(...reflectances, codes) };
   }
-  const water = openWater(...reflectances, states);
-  return { codes: counting(codes, (cell) => water[cell] === 1) };
+  const water = openWater(...reflectances, states, terrain);
+  const usualWaterClear = clearShareOfUsualWater(codes, terrain, measured);
+  return {
+    codes: counting(codes, (cell) => water[cell] === 1),
+    ...(usualWaterClear !== undefined && { usualWaterClear }),
+  };
+}
+
+/** `Ground.usualWaterClear`, from the codes of the clear cells. */
+function clearShareOfUsualWater(
+  codes: Uint8Array,
+  { occurrence }: Terrain,
+  measured: MeasuredArea,
+): number | undefined {
+  if (!occurrence) return;
+  const [clear, hidden] = [1, 2];
+  const areas = areasByCode(
+    measured,
+    bytesFrom(codes, (code, cell) => {
+      if ((occurrence[cell] ?? 0) < THRESHOLDS.usualWaterPercent) return 0;
+      return code === GROUND.notMeasured ? hidden : clear;
+    }),
+  );
+  const clearKm2 = areas.get(clear) ?? 0;
+  const usualKm2 = clearKm2 + (areas.get(hidden) ?? 0);
+  return usualKm2 > 0 ? (100 * clearKm2) / usualKm2 : undefined;
 }
 
 /** Figures of one pass. `undefined` when none of the area was clear. */
 export function figuresOf(
-  { codes, index }: Ground,
+  { codes, index, usualWaterClear }: Ground,
   measured: MeasuredArea,
 ): GroundFigures | undefined {
   const { clearKm2, countedKm2 } = tally(codes, measured);
@@ -105,6 +140,9 @@ export function figuresOf(
       clear_percent,
       km2: roundKm2(countedKm2),
       percent_of_clear: roundPercent((100 * countedKm2) / clearKm2),
+      ...(usualWaterClear !== undefined && {
+        usual_water_clear_percent: roundPercent(usualWaterClear),
+      }),
     };
   }
   const summary = summarizeIndex(index);

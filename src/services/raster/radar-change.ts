@@ -3,27 +3,18 @@
  * @module services/raster/radar-change
  */
 
-import { boxSidesKm, type Grid } from '@/services/geo/grid.js';
+import { type CellSpacing, cellSpacing } from '@/services/geo/grid.js';
 import { LIMIT_SLACK } from '@/services/raster/indices.js';
 import { dropSmallGroups } from '@/services/raster/pixel-groups.js';
+import { bytesFrom } from '@/services/raster/pixel-values.js';
+import { steepGround } from '@/services/raster/slope.js';
 import { EXCLUSION_REASONS, THRESHOLDS } from '@/services/reference/reference-tables.js';
 import type { BandValues, ChangeResult, LayerStack, RadarChangeInput } from '@/services/types.js';
-
-/** Where the cells of a grid lie on the ground, in meters. */
-interface CellSpacing {
-  /** Distance of each row's center from the north edge. */
-  readonly southM: Float64Array;
-  /** Width of a cell in each row. */
-  readonly widthM: Float64Array;
-}
 
 /** Codes in `ChangeResult.excluded`. */
 const NO_DATA = EXCLUSION_REASONS.indexOf('no_data') + 1;
 const PERMANENT_WATER = EXCLUSION_REASONS.indexOf('permanent_water') + 1;
 const STEEP_TERRAIN = EXCLUSION_REASONS.indexOf('steep_terrain') + 1;
-
-/** Ground size of one elevation pixel in meters. A slope between two points closer than that says more about the grid than about the ground. */
-const ELEVATION_PIXEL_M = 30;
 
 /** Keeps a cell whose center lies on the smoothing radius inside it, whichever way its distance was rounded. */
 const RADIUS_SLACK_M = 0.001;
@@ -34,77 +25,31 @@ const RADIUS_SLACK_M = 0.001;
  * A pixel is `no_data` when either date is masked or not above 0. Ground without elevation data is judged, not left out.
  */
 export function newWaterByRadar(input: RadarChangeInput): ChangeResult {
-  const spacing = cellSpacing(input.grid);
-  const excluded = excludedGround(input, spacing);
-  const darker = darkerGround(input, spacing, excluded);
+  const excluded = excludedGround(input);
+  const darker = darkerGround(input, cellSpacing(input.grid), excluded);
   // The kind has a single class, so a mask already holds its code.
   const classes = dropSmallGroups(darker, input.grid.width, THRESHOLDS.radarGroupPixels);
   return { kind: 'new_water_radar', classes, excluded };
 }
 
 /** Exclusion code of every pixel: the first reason that applies, in the order of `EXCLUSION_REASONS`. */
-function excludedGround(input: RadarChangeInput, spacing: CellSpacing): Uint8Array {
-  const { after, before, grid, seasonality } = input;
+function excludedGround(input: RadarChangeInput): Uint8Array {
+  const { after, before, seasonality } = input;
   const vhBefore = vhOf(before);
   const vhAfter = vhOf(after);
-  const excluded = new Uint8Array(grid.width * grid.height);
-  for (let row = 0; row < grid.height; row++) {
-    for (let column = 0; column < grid.width; column++) {
-      const pixel = row * grid.width + column;
-      const months = seasonality[pixel] ?? 0;
-      const measured =
-        before.valid[pixel] === 1 &&
-        after.valid[pixel] === 1 &&
-        (vhBefore[pixel] ?? 0) > 0 &&
-        (vhAfter[pixel] ?? 0) > 0;
-      if (!measured) {
-        excluded[pixel] = NO_DATA;
-      } else if (months >= THRESHOLDS.permanentWaterMonths && months <= THRESHOLDS.waterMonthsMax) {
-        excluded[pixel] = PERMANENT_WATER;
-      } else if (slopePercent(input, spacing, row, column) > THRESHOLDS.maxSlopePercent) {
-        excluded[pixel] = STEEP_TERRAIN;
-      }
+  const steep = steepGround(input);
+  return bytesFrom(seasonality, (months, pixel) => {
+    const measured =
+      before.valid[pixel] === 1 &&
+      after.valid[pixel] === 1 &&
+      (vhBefore[pixel] ?? 0) > 0 &&
+      (vhAfter[pixel] ?? 0) > 0;
+    if (!measured) return NO_DATA;
+    if (months >= THRESHOLDS.permanentWaterMonths && months <= THRESHOLDS.waterMonthsMax) {
+      return PERMANENT_WATER;
     }
-  }
-  return excluded;
-}
-
-/**
- * Slope by central differences over ground distance, from one elevation pixel on each side whatever the size of a cell, so that the share of steep ground does not depend on the grid. Near an edge of the grid the difference is shorter, and beside a pixel without elevation it starts at the pixel itself.
- * 0 for a pixel without elevation.
- */
-function slopePercent(
-  { elevation, elevationValid, grid }: RadarChangeInput,
-  { southM, widthM }: CellSpacing,
-  row: number,
-  column: number,
-): number {
-  const { height, width } = grid;
-  const pixel = row * width + column;
-  if (elevationValid[pixel] !== 1) return 0;
-  const columns = cellsPerElevationPixel(widthM[row] ?? 0);
-  const rows = cellsPerElevationPixel(((southM.at(-1) ?? 0) - (southM[0] ?? 0)) / (height - 1));
-  /** Cells to go in one direction, at most `free`, or 0 when no elevation is known there. */
-  const reach = (cells: number, free: number, step: number): number => {
-    const distance = Math.min(cells, free);
-    return elevationValid[pixel + distance * step] === 1 ? distance : 0;
-  };
-  const west = reach(columns, column, -1);
-  const east = reach(columns, width - 1 - column, 1);
-  const north = reach(rows, row, -width);
-  const south = reach(rows, height - 1 - row, width);
-  const riseEast = (elevation[pixel + east] ?? 0) - (elevation[pixel - west] ?? 0);
-  const riseSouth =
-    (elevation[pixel + south * width] ?? 0) - (elevation[pixel - north * width] ?? 0);
-  const runEastM = (west + east) * (widthM[row] ?? 0);
-  const runSouthM = (southM[row + south] ?? 0) - (southM[row - north] ?? 0);
-  const slopeEast = runEastM > 0 ? riseEast / runEastM : 0;
-  const slopeSouth = runSouthM > 0 ? riseSouth / runSouthM : 0;
-  return 100 * Math.sqrt(slopeEast * slopeEast + slopeSouth * slopeSouth);
-}
-
-function cellsPerElevationPixel(cellM: number): number {
-  return cellM > 0 ? Math.max(1, Math.round(ELEVATION_PIXEL_M / cellM)) : 1;
+    return steep[pixel] === 1 ? STEEP_TERRAIN : 0;
+  });
 }
 
 /**
@@ -192,22 +137,6 @@ function totalsAlongRows(values: BandValues, measured: Uint8Array, width: number
     }
   }
   return totals;
-}
-
-function cellSpacing({ bbox, height, width }: Grid): CellSpacing {
-  const [west, south, east, north] = bbox;
-  const step = (north - south) / height;
-  const southM = new Float64Array(height);
-  const widthM = new Float64Array(height);
-  let edgeM = 0;
-  for (let row = 0; row < height; row++) {
-    const top = north - row * step;
-    const { heightKm, widthKm } = boxSidesKm([west, top - step, east, top]);
-    southM[row] = edgeM + heightKm * 500;
-    widthM[row] = (widthKm * 1000) / width;
-    edgeM += heightKm * 1000;
-  }
-  return { southM, widthM };
 }
 
 /** Linear VH power of one date. */

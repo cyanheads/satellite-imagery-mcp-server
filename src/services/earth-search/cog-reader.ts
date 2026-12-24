@@ -109,7 +109,7 @@ export function openCog(url: string, scope: ReadScope): Promise<Cog> {
   });
 }
 
-/** The images of a file, followed from one directory to the next. The library's own count follows them without a limit. */
+/** The images of a file, up to `MAX_IMAGES`, followed from one directory to the next. */
 async function imagesOf(file: GeoTIFF): Promise<[GeoTIFFImage, ...GeoTIFFImage[]]> {
   let last = await file.getImage(0);
   const images: [GeoTIFFImage, ...GeoTIFFImage[]] = [last];
@@ -206,7 +206,7 @@ class HeadSource {
   }
 }
 
-/** Reads ranges of a file. The places and lengths of most ranges come from the file itself, so they have a limit. */
+/** Reads ranges of a file, each up to `RANGE_BYTES`. The places and lengths of most ranges come from the file itself. */
 function rangeReader(url: string, kind: ReadKind, { budget, ctx }: ReadScope): ReadRange {
   const upstream = upstreamFor(url);
   return async (offset, length) => {
@@ -260,7 +260,7 @@ function rangesOf(tiles: readonly FileTile[]): FileTile[][] {
   return ranges;
 }
 
-/** Unpacks tiles up to the bytes their pixels take. The library's own decoder has no limit. */
+/** Unpacks tiles up to the bytes their pixels take, in place of the library's own decoder. */
 class TileDecoder extends BaseDecoder {
   readonly #tileBytes: number;
 

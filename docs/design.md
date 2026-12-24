@@ -298,7 +298,7 @@ North is up in every picture. Pixels with no data are black in photographs and `
 | Planet | `CC-BY-NC-4.0` | `© {year} Planet Labs PBC, CC BY-NC 4.0` |
 | OpenAerialMap | item `license`, else collection `license`, else `not stated` | `{oam:producer_name}, via OpenAerialMap, {license}` |
 | Land cover | `CC-BY-4.0` | `Annual land cover {years} by Impact Observatory and Esri, CC BY 4.0` |
-| Permanent water, surface water record | | `Source: EC JRC/Google. Pekel et al., Nature 540, 418-422 (2016)` |
+| Permanent water, surface water record, usual water | | `Source: EC JRC/Google. Pekel et al., Nature 540, 418-422 (2016)` |
 | Slope | | `Produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved` |
 
 `non_commercial` is true when the license ID contains `NC`.
@@ -545,11 +545,12 @@ Both pictures use one grid, sized by the sharper of the two sensors.
 | A change was measured, and Sentinel-2 could not classify 10% or more of a pass | `sentinel-2 could not classify {p}% of the {side} pass, and that ground was measured as clear. It is often the edge of cloud, burned ground, or coastal water; the {side} picture shows which.` Left out when the check and the bands came from different services, whose class layers can be of different versions |
 | `reason` is `steep_terrain` | `Slopes over 5% fill {p}% of the area, and there radar cannot tell new water from terrain. Compare the two radar pictures, and call again with source sentinel-2, change none, and view left out for the first clear pass after the event.` |
 | `reason` is `no_common_clear_ground` | `Only {p}% of the area could be judged on both dates, so no change was measured. Left out: {excluded, largest first}. Pass clearer passes from runners_up as before or after, or raise search_days.` Radar gets no such advice, because cloud does not hide the ground from it |
+| `open_water` was measured without the record or the elevation | As for `imagery_measure_area`, with `the change` in place of `the rows` and no word on `water_record` |
 | A change was measured over a place cut to its center, or over a geometry narrower than a measured pixel | As for `imagery_measure_area` |
 | No pass of a side was read in time | `No pass for {side} could be read for cloud in time.` with the passes to name |
 | A step was not finished | `{The {side} picture was not made\|The change was not measured} {in time\|because the image service failed\|because the image service does not have it}. Call again with before set to {scene_id} and after set to {scene_id} to go on from there.` |
 
-**Deadline.** A side that did not finish is `not_finished`. A change step that did not finish is `not_measured` with `reason: not_finished`. What finished is returned with `complete: false`, and the notice names the scene IDs to pass as `before` and `after` to go on from there. That call finds the checks and the finished pictures kept, so its time goes to the rest: over 100 km at 2048 px, two pictures and a change do not fit into one call. A pass whose picture the image service does not have gives way to the next runner-up, for radar one of the same orbit, or else to `another day`. An image service that fails after the first picture ends the same way. With neither side finished the call fails with `deadline_exceeded`. `complete` is also false when passes of a side without a good one were left unread, when a search was cut, when it is unknown whether disaster releases exist, and when those found could not be read in time.
+**Deadline.** A side that did not finish is `not_finished`. A change step that did not finish is `not_measured` with `reason: not_finished`. What finished is returned with `complete: false`, and the notice names the scene IDs to pass as `before` and `after` to go on from there. That call finds the checks and the finished pictures kept, so its time goes to the rest: over 100 km at 2048 px, two pictures and a change do not fit into one call. A pass whose picture the image service does not have gives way to the next runner-up, for radar one of the same orbit, or else to `another day`. An image service that fails after the first picture ends the same way. With neither side finished the call fails with `deadline_exceeded`. `complete` is also false when passes of a side without a good one were left unread, when a search was cut, when it is unknown whether disaster releases exist, when those found could not be read in time, and when `open_water` was measured without one of its undated layers.
 
 **Errors:** all shared entries, plus:
 
@@ -597,7 +598,7 @@ output: z.object({
 })
 ```
 
-`RowSchema`: `period`, `date`, `scene_id`, `clear_percent`, then for `vegetation` `mean`, `median`, `p10`, `p90`; for `open_water` and `snow` `km2` and `percent_of_clear`. The two groups are optional and never appear together.
+`RowSchema`: `period`, `date`, `scene_id`, `clear_percent`, then for `vegetation` `mean`, `median`, `p10`, `p90`; for `open_water` and `snow` `km2` and `percent_of_clear`. The two groups are optional and never appear together. `open_water` rows also have `usual_water_clear_percent`: how much of the ground that is usually water was clear in the pass. It is absent when the record could not be read or has no such ground.
 
 `FirstToLastSchema`: `from`, `to` (dates), `common_clear_percent`, then `median_change` (vegetation), or `from_km2`, `to_km2`, and `change_km2` (the others).
 
@@ -625,10 +626,13 @@ output: z.object({
 | The last period is still running | `{period} is not over, so a later pass can still change its row or fill its gap.` |
 | Two rows or more without ground clear in both | `No ground was clear in both the first and the last row, so first_to_last is left out.` |
 | Rows read from Earth Search | `Planetary Computer did not answer, so the passes of {dates} were read from the Earth Search copy.` |
-| The surface water record failed, or holds nothing here | `The surface water record could not be read, so water_record is left out. Send the same call again to get it.` or `The surface water record holds nothing for this area, so water_record is left out.` |
+| `open_water` rows with under 90% of the usual water clear | `Cloud, or sun glint that the source takes for cloud, hid over 10% of the usual water on {dates}, so km2 misses part of it there. Set every to pass over the same months to see their other passes.` The advice is left out with `every: pass` |
+| The surface water record could not be read | `The surface water record could not be read, so water_record is left out and the rows can miss water under sun glint or on shaded slopes. Send the same call again to read it.` `water_record` is read on a grid of its own for Sentinel-2, so either part can stand alone |
+| The surface water record holds nothing here | `The surface water record holds nothing for this area, so water_record is left out.` |
+| The elevation could not be read, `open_water` | `The elevation data could not be read, so the rows can count shaded slopes as water. Send the same call again to read it.` |
 | `every: pass` or `month` across more than one year, `vegetation`, and at least one row | `Greenness follows the seasons; compare the same months, or set every to year with a season.` |
 | `every: year` without `season` | `Each row is the clearest pass of its year, so rows come from different months. Set season, such as 7-8, to compare like with like.` |
-| `open_water` rows after 2020 | `The surface water record ends in December 2020; later rows are measured here alone.` |
+| `open_water` rows after 2020 | `The surface water record ends in December 2020, so water_record does not cover later rows.` |
 | Landsat rows from both sensor generations | `Rows mix Landsat {a} and Landsat {b} sensors, whose bands differ slightly.` |
 
 **Deadline.** A raster slot is held for the reads alone, never for the choices. All passes are chosen before the first is measured, which takes one slot for all reads. The choices leave 10 s for the reads and 5 s more for every pass chosen, up to half of the call, and stop there. Passes that take so many requests that one period fills the queue, as Sentinel-2 does over 100 km, are measured as soon as they are chosen: the choices for later periods could otherwise use up the time for the first row. When no slot is free for a later turn, the rows before it are returned. `next_start` is set to the first unfinished period, rows before it are returned, rows after it are dropped so that no period comes twice, and `complete` is false.
@@ -927,7 +931,7 @@ z.object({
 | Key | Formula | Sentinel-2 | Landsat | Counted | Caveat |
 |:----|:--------|:-----------|:--------|:--------|:-------|
 | `vegetation` | NDVI = (NIR − red) / (NIR + red) | B08, B04 | `nir08`, `red` | Every clear pixel; mean, median, 10th and 90th percentile | Compare like seasons; snow lowers it |
-| `open_water` | MNDWI = (green − SWIR 1) / (green + SWIR 1) | B03, B11 | `green`, `swir16` | Above 0, see Open water below | Misses muddy or shallow water and water under trees; salt lakes |
+| `open_water` | MNDWI = (green − SWIR 1) / (green + SWIR 1) | B03, B11 | `green`, `swir16` | Above 0, with the class layer, the slope, and the water record; see Open water below | Misses muddy or shallow water, water under trees, and new water on shaded slopes; dark lava and deep shadow on flat ground; salt lakes |
 | `snow` | The source's snow class | SCL 11 | `qa_pixel` bit 5 | Snow pixels over clear pixels | Snow and bright cloud can be confused |
 | `burned_area` | dNBR = NBR before − NBR after, NBR = (NIR − SWIR 2) / (NIR + SWIR 2) | B8A, B12 | `nir08`, `swir22` | Above 0.27 | Harvest and drying also lower the ratio |
 | `new_water_radar` | Smoothed VH in dB, after divided by before | Sentinel-1 VH | | Above 1.25, after the masks below | Blind among buildings and dense trees; wind on open water and flooded rice fields look alike |
@@ -936,9 +940,31 @@ Percentiles come from a histogram of 2,000 equal bins from −1 to 1.
 
 ### Open water
 
-`imagery_measure_area` and `imagery_compare_dates` share one rule. A clear pixel is open water when MNDWI is above 0, the source's class layer does not call it snow or ice, and either its green reflectance is under 0.2 or the class layer calls it water.
+`imagery_measure_area` and `imagery_compare_dates` share one rule (`open-water.ts`). A clear pixel that the source's class layer does not call snow or ice is open water in either of two cases:
 
-Snow and salt crust are bright in green and dark in SWIR 1, as water is, so the index alone counts both: a snowed-in farm in Iowa as 25 km² of water, and the dry Lake Poopó of October 2024 as 615 km², where this rule gives 44. A limit on brightness alone would drop 72% of the water over the shallow sand of the Bahamas, which the class layer keeps. Muddy rivers stay under the limit: the 99th percentile is 0.18 at the mouth of the Yellow River and 0.15 in the Gironde.
+1. **By the index.** MNDWI is above 0, and green reflectance is under 0.2 or the class layer calls the pixel water. Ground steeper than 5% needs one thing more: the water record ever saw water there, or the class layer calls the pixel water and the sun reached it.
+2. **By the class.** The class layer calls the pixel water, the ground is usually water, and SWIR 1 reflectance is under 0.1.
+
+The record saw water where its `occurrence` is 1 or more, and the ground is *usually water* where it is 50 or more. Open sea is both, and ground outside the record neither. The slope is the one of `new_water_radar` (`slope.ts`). Ground without elevation data counts as flat.
+
+The sun reached the ground when the cosine of the angle between the sun and the line upright on the ground is above 0.3, and no other ground of the area stands more than 5 m above the line to the sun (`sunlight.ts`). The position of the sun follows from the time of the pass and the center of the area. It is within 0.1° of the angles that the metadata of 1,760 Landsat scenes state.
+
+Each part answers for ground that the index alone gets wrong:
+
+| Ground | Index alone | This rule |
+|:-------|:------------|:----------|
+| Snow and salt crust are bright in green and dark in SWIR 1, as water is | A snowed-in farm in Iowa is 25 km² of water, and the dry Lake Poopó of October 2024 is 615 km² | Snow never counts, and 44 km² |
+| Deep clear water reflects under 1% in green, so a little sun glint in SWIR 1 puts the index below 0 | A box of 15 km on Lake Tahoe holds 25 to 180 km² of water, by the pass | 168 to 170 km² in all six passes |
+| Shaded slopes pass the index | 38 to 44 km² of 225 km² in the Dolomites in December and January, from Sentinel-2 | 0.4 to 0.6 km² |
+| A reservoir lies on slopes, because the elevation is that of its bed or its shore | The index is right: 512 km² of the reservoir of the Grand Ethiopian Renaissance Dam in January 2025, from Landsat. Without any slopes it would be 362 km² | 512 km² |
+
+- A limit on brightness alone would drop 72% of the water over the shallow sand of the Bahamas, which the class layer keeps. Muddy rivers stay under the limit: the 99th percentile is 0.18 at the mouth of the Yellow River and 0.15 in the Gironde.
+- The class layer alone would call 16 to 37 km² of lava beside Kilauea water. The record of 1984 to 2020 keeps that out, and new water is still found by the index: 79.8 of 80.5 km² of the flood south of Valencia on October 30, 2024.
+- The sun decides only where the class layer calls a steep slope water and the record never saw it wet. Landsat's class layer calls shade water, as on 21 of 225 km² in the Dolomites in January. Without the record, class and sun still find most of a reservoir: all 65 km² of the Ilısu reservoir from Landsat, and 50 from Sentinel-2.
+- Mountains outside the area cast no shadow here, because the elevation is read for the area alone. Cut into 64 areas of 1.9 km, the same passes gain at most 1.3 km² of water in 225.
+- What is left, on ground that the record never saw wet: deep shadow between the towers of Manhattan counts as up to 8 km² of water in 225, and dark lava in the south of Iceland, which the class layer calls water, as up to 18.
+
+Both layers are read once per call on the measurement grid, beside the bands, and every row uses the same two. They exist on Planetary Computer alone, so the wait for them is bounded: half of the time left for the rows of `imagery_measure_area`, and all but 5 s of the time left in `imagery_compare_dates`. When one cannot be read in that time, its part of the rule is left out for the whole call, `complete` is false, and the notice says which figures that touches. Without the record nothing counts by the class, and steep ground counts by the class and the sun alone. Without the elevation no ground is steep. A call without a measured row, or with a change that could not be measured, says nothing about a missing layer. `method.credits` names each layer that holds a value on the grid.
 
 Wet salt crust and very shallow brine look alike in every band used here, so in salt lakes the rule can err either way, and the caveat says so.
 
@@ -968,7 +994,7 @@ UN-SPIDER's recommended practice for Sentinel-1, step by step:
 1. Read `vh` before and after on the measurement grid. Pixels that are masked, or not above 0, are `no_data`.
 2. Replace each pixel by the mean power within 50 m, then convert to decibels. When a pixel is wider than 50 m this step changes nothing.
 3. Leave out pixels that hold water 10 months a year or more, as `permanent_water`: `jrc-gsw` asset `seasonality`, values 10 to 12.
-4. Leave out slopes above 5%, as `steep_terrain`: from `cop-dem-glo-30` asset `data` read with `reproject=bilinear`, by central differences from 30 m on each side, the size of its own pixels. Between neighboring cells of a finer grid the steep share would grow with the grid: around Valencia 25% at 13 m against 19% at 27 m. Ground without elevation data is kept, and the caveat gives its share.
+4. Leave out slopes above 5%, as `steep_terrain`: from `cop-dem-glo-30` asset `data` read with `reproject=bilinear`, by central differences from 30 m on each side, the size of its own pixels (`slope.ts`). Between neighboring cells of a finer grid the steep share would grow with the grid: around Valencia 25% at 13 m against 19% at 27 m. Ground without elevation data is kept, and the caveat gives its share.
 5. On the ground that is left, which is `compared_percent`, divide after by before. Keep ratios above 1.25.
 6. Drop groups of 8 pixels or fewer, counting diagonal neighbors.
 
@@ -976,7 +1002,7 @@ Steps 3 and 4 can leave out most of an area: 0.1% of a Himalayan gorge remains, 
 
 ### Surface water record
 
-Collection `jrc-gsw`, March 1984 to December 2020, made from Landsat at 30 m. Assets `transitions` and `occurrence` are read once per area on the measurement grid. `ever_water_km2` counts `occurrence` 1 to 100, and `usual_water_km2` counts 50 to 100. The open sea has transition 1 and occurrence 255, and counts in both. Ground without a tile, or with occurrence 255 and another transition, is outside the record: `covers_percent` gives the share inside it.
+Collection `jrc-gsw`, March 1984 to December 2020, made from Landsat at 30 m. Assets `transitions` and `occurrence` are read on a grid of 30 m, or coarser for a large area. Landsat is measured on the same grid, so the open water rule then shares the read. `ever_water_km2` counts `occurrence` 1 to 100, and `usual_water_km2` counts 50 to 100. The open sea has transition 1 and occurrence 255, and counts in both. Ground without a tile, or with occurrence 255 and another transition, is outside the record: `covers_percent` gives the share inside it.
 
 | Code | `class` | | Code | `class` |
 |---:|:------|:--|---:|:------|
@@ -1070,7 +1096,7 @@ What the interfaces rest on:
 - `LayerName` is a role (`red`, `nir`, `swir16`, `class`, `vv`, and so on). Each provider maps it to an asset name.
 - `check` returns the records that supply covered pixels. `render` and `readLayers` read only those.
 - `coversBbox` is the box of the valid pixels on the check grid, clipped to the area.
-- `readStatic` finds the tiles of an undated collection with one search by box, cached for 24 hours, and merges them like the records of a pass.
+- `readStatic` finds the tiles of an undated collection with one search by box, cached for 24 hours, and merges them like the records of a pass. Equal reads at the same time share their crops, and no crop is kept.
 - `render` returns JPEG bytes. The handler converts them to base64 and calls `ctx.content.image(data, 'image/jpeg')`. HOT and Planetary Computer label the type `image/jpg`; the server always sends `image/jpeg`.
 
 ### Earth Search fallback
@@ -1089,7 +1115,7 @@ Bands of one record are read one after the other, and the projection loop yields
 
 UTM is a function of 25 lines (`utm.ts`): the Krüger series to the fourth order on WGS84, within a millimeter of `proj4`. Read this way, `B08` was identical to Planetary Computer in 99.5% of pixels over a 2 km box, and `B8A` in 94.2% over a 20 km box at 2048 px.
 
-Landsat, radar, NAIP, land cover, and the surface water record have no open second source. They fail with `source_unavailable`.
+Landsat, radar, NAIP, land cover, the surface water record, and the elevation have no open second source here. They fail with `source_unavailable`, except for `open_water`, which goes on without the undated layers.
 
 ### `DisasterIndex`
 
@@ -1136,7 +1162,7 @@ Landsat, radar, NAIP, land cover, and the surface water record have no open seco
 | Reads at once for one pass or layer | 4 |
 | Periods worked on at once | 4 |
 | Calls working on rasters at once | 3, for the whole process; 20 more wait up to 10 s, then `server_busy` |
-| Memory of the process | Not limited as such; the raster slots bound it. Measured on Node: 350 to 770 MB at the peak of the largest single calls (100 km, 2048 px), about 480 MB with five calls at once. A body is stretched into the output array as it arrives and dropped |
+| Memory of the process | Bounded by the raster slots. Measured on Node: 350 to 770 MB at the peak of the largest calls (100 km, 2048 px). A body is stretched into the output array as it arrives and dropped |
 | Geocoder | 1 request a second, for the whole process |
 
 | Kind of read | One attempt | All attempts (`ladderMs`) | Usual answer time |
@@ -1181,9 +1207,9 @@ None. The chain from an event to its pictures, the meaning of a `scene_id`, and 
 | 6 | `B8A`, `B12`, `SCL` on the measurement grid | Change step | One per record up to 30 km a side, two above, more above 60 km |
 | 7 | In process | dNBR, class areas, map, JPEG | 0 |
 
-`new_water_radar` replaces step 3 with a cover read of `vv` and adds one read each of `jrc-gsw` and `cop-dem-glo-30`. With `change: none` and `source: auto` a HOT search runs beside step 2.
+`new_water_radar` replaces step 3 with a cover read of `vv` and adds one read each of `jrc-gsw` and `cop-dem-glo-30`. `open_water` adds the same two reads. With `change: none` and `source: auto` a HOT search runs beside step 2.
 
-`imagery_measure_area` resolves the area once, searches once for a page of months and once per year, and runs step 4 once per period and step 6 once per period kept, plus one read of `jrc-gsw` for `open_water`.
+`imagery_measure_area` resolves the area once, searches once for a page of months and once per year, and runs step 4 once per period and step 6 once per period kept, plus, for `open_water`, one read of `cop-dem-glo-30` and one of `jrc-gsw`, or two where Sentinel-2 is measured on a finer grid than the record.
 
 `imagery_get_image` runs steps 1 to 5 for one side, plus one HOT and one NAIP search for `sharper`, which never delay the picture.
 
@@ -1198,8 +1224,9 @@ Real questions with their answers from the live services on 2026-12-23, to check
 | Cloud over the area | `find_scenes`, Paiporta, October and November 2024, `sources: [sentinel-2]` | Cloud over the town, within 2 points: 10-01 1.0, 10-06 12.3 (and 81.5 haze), 10-11 78.5, 10-16 0.9, 10-21 100, 10-26 0, 10-31 33.3, 11-05 95.9, 11-10 0, 11-15 87.2, 11-20 0, 11-25 100 |
 | What was under water while it was cloudy? | `compare_dates`, `bbox: [-0.46, 39.36, -0.30, 39.46]`, `before: 2024-10-20`, `after: 2024-11-01`, `change: new_water_radar` | Orbit 110 on both dates; 17.5 km² newly dark, within 10%, mostly rice fields north of the lagoon. About 66% compared; 14% is `permanent_water` and 19% `steep_terrain`, within 3 points |
 | Can radar show the river change in a gorge? | `compare_dates`, `bbox: [85.30, 28.15, 85.40, 28.29]`, `event_date: 2026-08-26`, `change: new_water_radar` | Orbit 85, ascending, August 16 and 28, though orbit 19 has a pair as close in days, August 24 and September 5, whose second pass comes later. Both pictures; `change` is `not_measured` with `steep_terrain` above 99%. Orbit 121, descending, only touches the edge of the box, so none of its passes is in `runners_up`. With `before: 2026-08-16` and `after: 2026-08-28` in place of the event, the same two passes |
-| How far has Lake Mead shrunk? | `measure_area`, `bbox: [-114.86, 35.98, -114.05, 36.55]`, `open_water`, `every: year`, June to July, from 2000 | About 498 km² in June 2000 and 237 km² in July 2022, from Landsat. A call for 2022 alone needs `source: landsat`. The water class of the same passes gives 509 and 239 km² |
-| What does the long record say about Lake Poopó? | `measure_area`, `bbox: [-67.40, -19.20, -66.80, -18.40]`, `open_water`, `every: year`, `season: 8-10`, `start: 1986` | `water_record`: 3,127 km² ever water, 1,600 km² usual water, 1,043 km² `lost_permanent`, 1,299 km² `permanent_to_seasonal`. Four calls through `next_start` cover 1986 to 2025. Rows near 1,300 km² in 2022 and 2025, and under 60 km² in 2016, 2021, and 2024 |
+| How far has Lake Mead shrunk? | `measure_area`, `bbox: [-114.86, 35.98, -114.05, 36.55]`, `open_water`, `every: year`, June to July, from 2000 | About 497 km² in June 2000 and 238 km² in July 2022, from Landsat. A call for 2022 alone needs `source: landsat`. The water class of the same passes gives 509 and 238 km². With `every: pass` the June passes of 2022 read 153 to 209 km², and `usual_water_clear_percent` of 67 to 85 says why |
+| How did the reservoir of the Grand Ethiopian Renaissance Dam fill? | `measure_area`, `bbox: [35.05, 10.95, 35.35, 11.25]`, `open_water`, `every: year`, `season: 12`, `start: 2019`, `source: landsat` | About 12, 135, 220, 351, 457, and 519 km² in the Decembers of 2019 to 2024 |
+| What does the long record say about Lake Poopó? | `measure_area`, `bbox: [-67.40, -19.20, -66.80, -18.40]`, `open_water`, `every: year`, `season: 8-10`, `start: 1986` | `water_record`: 3,127 km² ever water, 1,600 km² usual water, 1,043 km² `lost_permanent`, 1,299 km² `permanent_to_seasonal`. Four calls through `next_start` cover 1986 to 2025. Rows near 1,300 km² in 2022 and 2025, and under 60 km² in 2016, 2021, 2023, and 2024 |
 | How much burned in the Palisades fire? | `compare_dates`, `bbox: [-118.70, 34.02, -118.47, 34.13]`, `before: 2025-01-02`, `after: 2025-01-12`, `change: burned_area` | 83.7 km² above 0.27, with 88% compared and 12% left out as `water`. The fire agency lists 94.9 km² inside the perimeter |
 | Latest clear picture of central Austin | `get_image`, `place: Austin, Texas` | A pass from the last 30 days: December 19, with the fully overcast pass of December 21 in `skipped` |
 | Is an Iowa crop field greener than last July? | `measure_area`, `latitude: 42.96`, `longitude: -94.5`, `size_km: 0.4`, `vegetation`, `every: year`, `season: 7-7`, `start: 2025`, `end: 2026` | Medians of 0.90 on July 2, 2025 and 0.92 on July 7, 2026 |
@@ -1225,7 +1252,7 @@ Paths are under `src/`. Tests mirror them under `tests/`, with their shared fake
 | `mcp-server/server-instructions.ts` | The text under Server Instructions |
 | `mcp-server/tools/definitions/` | One file per tool: schemas, errors, handler, `format()`. `index.ts` registers them |
 | `mcp-server/tools/{get-image,compare-dates,measure-area,get-land-cover,find-scenes}/` | The steps and notice texts of one tool |
-| `mcp-server/tools/shared/` | Area and date inputs, caps, output schemas and rounding, paging, text blocks, and what several tools say in a notice |
+| `mcp-server/tools/shared/` | Area and date inputs, caps, output schemas and rounding, paging, text blocks, the undated ground below open water, and what several tools say in a notice |
 | `services/types.ts`, `registry.ts`, `init-services.ts` | The interfaces, `getServices()`, and the one place that builds the classes |
 | `services/reference/reference-tables.ts` | Sources, views, thresholds, class codes, stretches, credit lines, limits |
 | `services/shared/` | HTTP with retries and pacers, the call budget, caches, raster slots, the STAC client, the Earth Search switch |
@@ -1268,7 +1295,7 @@ Paths are under `src/`. Tests mirror them under `tests/`, with their shared fake
 | 24 | No place lookup tool | The geocoder's policy does not allow offering it as a place search |
 | 25 | Boxes across the 180° meridian are supported by splitting | Fiji and the Russian Far East are ordinary requests, and the merge step already joins parts |
 | 26 | NDVI change threshold of 0.20 | No published break is cited for it. It is this server's own fixed limit and is stated in every result; the burn and radar limits are published ones |
-| 27 | Slope from Copernicus DEM GLO-30 | It covers the globe on the same endpoint as the radar data |
+| 27 | Slope from Copernicus DEM GLO-30, for radar and for open water | It covers the globe on the same endpoint as the images |
 | 28 | Signed links are not returned | The terms bar sharing tokens. The sign URL gives each user their own |
 | 29 | Pictures are returned, with URLs beside them | A link alone cannot answer what a place looked like. The URLs serve clients that drop image blocks |
 | 30 | No SQL workspace, no local mirror | Results are pictures and short series, and the archives are read by crop |
@@ -1277,7 +1304,7 @@ Paths are under `src/`. Tests mirror them under `tests/`, with their shared fake
 | 33 | `search_days` governs only the regular sources | NAIP flies every 2 to 3 years, and the before image of a disaster release is often months or years older than the event. A 30 or 45 day window finds neither |
 | 34 | Two scene IDs from different sources can be compared when no change is measured | A drone mosaic from before a flood against a satellite image from after it is a common pairing. Index changes across two sensors are not measurements, so `change` still needs one source |
 | 35 | `compared_percent` counts only ground the method can judge, and `excluded` names the rest | In a gorge nearly all ground is too steep for the radar method. Counting it as compared would read as "no new water" |
-| 36 | `open_water` series carry the JRC surface water record | It gives an independent check of the server's own rows, from 1984 to 2020, for one more read |
+| 36 | `open_water` series carry the JRC surface water record | It says how the water changed from 1984 to 2020, beside rows measured pass by pass |
 | 37 | The smallest area is 0.1 km a side, and only places are padded to 1 km | Images with 0.3 m pixels or finer show a single street at full detail, and a measured field is not widened to its neighbors |
 | 38 | `near_date` replaces `sort` instead of being a `sort` value | One input says both that the order is by date and which date |
 | 39 | `scene_ids` that match nothing are listed, not fatal | The rest of the list is still wanted |
@@ -1285,6 +1312,9 @@ Paths are under `src/`. Tests mirror them under `tests/`, with their shared fake
 | 41 | An upload is a copy only when the publisher's collection holds the original | Of 1,542 uploads sampled, 376 name a Maxar, Vantor, or Planet image, and for 307 of those the upload is the only open copy. Most are Maxar images from 2010 to 2021 |
 | 42 | The event search takes the outline of a large place | Of 82 events, the outline of the United States meets 17 and its box 29, most of them elsewhere. A square around its center meets none |
 | 43 | Bright ground counts as open water only when the class layer says water | See Open water under Measurement methods. A limit on near infrared gave the same area at Lake Eyre (254 against 248 km²) and costs one more band per pass |
+| 44 | `open_water` goes by the slope and the water record beside the index | Compared on 110 passes over 24 areas. The index alone loses glinting lakes and counts shaded mountains, and the class layer alone counts lava and shade. Leaving out every slope that is not usually water would lose the upper shore of a full reservoir and 29% of a new one, so the sun decides there. A slope limit of 10% let through one and a half to four times the false water of 5% in the Alps. A SWIR 1 limit of 0.05 lost another 3.5 points of Lake Geneva, and salt crust lies above 0.1 |
+| 45 | `open_water` without the record or the elevation gives figures and says so, instead of failing | On flat ground without glint the figures are the same without them, reservoirs keep most of their slopes, and Sentinel-2 can go on from Earth Search while Planetary Computer is silent |
+| 46 | `open_water` rows say how much of the usual water was clear | A lake can fill a small part of the area. On June 1, 2022, 97% of a box around Lake Mead was clear, and the 3% that Landsat's class layer calls cloud lay over a third of its usual water |
 
 ## Known Limitations
 
@@ -1292,6 +1322,7 @@ Paths are under `src/`. Tests mirror them under `tests/`, with their shared fake
 - Disaster releases exist only for events their publishers chose. NAIP covers the United States.
 - Vantor, Maxar, and OpenAerialMap publish no cloud layer. Their figure is the provider's, or none.
 - Land cover ends in 2023. The surface water record ends in 2020, and its permanent water layer describes that year.
+- `open_water` finds water that is newer than the record by the index alone, so a new reservoir can lose area on a day of sun glint, and new water on a shaded slope is not counted. Ground for which Copernicus DEM GLO-30 has no tile counts as flat.
 - `new_water_radar` leaves out slopes over 5% and does not compute radar shadow or layover, so it says little in gorges and mountains. The radar pictures, from both flight directions, are the evidence there.
 - Between November 2011 and April 2013 only Landsat 7 was flying, with gaps in every image. Over areas wider than a gap, that period often ends up in `gaps`.
 - NAIP has no `change`: its values are not reflectance. The infrared view shows tree canopy.

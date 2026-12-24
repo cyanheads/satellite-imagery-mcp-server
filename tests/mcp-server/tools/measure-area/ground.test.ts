@@ -13,7 +13,7 @@ import {
   measureInput,
 } from '@/mcp-server/tools/measure-area/ground.js';
 import { measuredArea } from '@/mcp-server/tools/shared/measured-area.js';
-import type { Measure } from '@/services/types.js';
+import type { Measure, Terrain } from '@/services/types.js';
 import { areaOf } from '../../../helpers/areas.js';
 import { cellsOf } from '../../../helpers/cells.js';
 import { gridAt } from '../../../helpers/grids.js';
@@ -45,7 +45,12 @@ const CODES: Record<Source, Record<string, number>> = {
 type Cell = readonly [name: string, first: number, second: number];
 
 /** The ground of ten cells, as a source stores them. */
-function ground(measure: Measure, source: Source, cells: readonly Cell[]): Ground {
+function ground(
+  measure: Measure,
+  source: Source,
+  cells: readonly Cell[],
+  terrain?: Terrain,
+): Ground {
   const store = (reflectance: number) =>
     source === 'landsat' ? storedByLandsat(reflectance) : reflectance * 10_000;
   const classes = Uint16Array.from(cells, ([name]) => CODES[source][name] ?? 0);
@@ -59,7 +64,7 @@ function ground(measure: Measure, source: Source, cells: readonly Cell[]): Groun
     // A crop masks the cells without data.
     valid: Uint8Array.from(cells, ([name]) => (name === 'none' ? 0 : 1)),
   };
-  return groundOf(measure, source, stack, ROW);
+  return groundOf(measure, source, stack, ROW, terrain);
 }
 
 const BOTH = ['sentinel-2', 'landsat'] as const;
@@ -99,6 +104,39 @@ describe.each(BOTH)('one pass of %s', (source) => {
     ]);
     // Seven of the ten cells are clear, and the first three of them are water.
     expect(figuresOf(shown, ROW)).toEqual({ clear_percent: 70, km2: 3, percent_of_clear: 42.9 });
+  });
+
+  it('says how much of the usual water was clear, whatever it showed there', () => {
+    const shown = (occurrence: readonly number[]) =>
+      figuresOf(
+        ground(
+          'open_water',
+          source,
+          [
+            ['water', 0.05, 0.01],
+            ['water', 0.05, 0.01],
+            ['bare', 0.3, 0.4], // A shore that fell dry.
+            ['cloud', 0.6, 0.5],
+            ['shadow', 0.05, 0.01],
+            ['none', 0, 0],
+            ['land', 0.1, 0.2],
+            ['land', 0.1, 0.2],
+            ['cloud', 0.6, 0.5],
+            ['cloud', 0.6, 0.5],
+          ],
+          { occurrence: Uint8Array.from(occurrence) },
+        ),
+        ROW,
+      );
+    // Three of the six cells that held water in half of the observations or more.
+    expect(shown([100, 90, 50, 90, 90, 90, 49, 0, 49, 0])).toEqual({
+      clear_percent: 50,
+      km2: 2,
+      percent_of_clear: 40,
+      usual_water_clear_percent: 50,
+    });
+    // The record knows no such ground here.
+    expect(shown([49, 0, 0, 0, 0, 0, 0, 0, 0, 0])).not.toHaveProperty('usual_water_clear_percent');
   });
 
   it('counts snow by the class layer alone', () => {

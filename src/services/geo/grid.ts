@@ -29,6 +29,14 @@ export interface Grid {
   width: number;
 }
 
+/** Where the cells of a grid lie on the ground, in meters. */
+export interface CellSpacing {
+  /** Distance of each row's center from the north edge. */
+  readonly southM: Float64Array;
+  /** Width of a cell in each row. */
+  readonly widthM: Float64Array;
+}
+
 /** The WGS84 ellipsoid. */
 export const EQUATOR_RADIUS_M = 6_378_137;
 export const FLATTENING = 1 / 298.257223563;
@@ -98,6 +106,23 @@ export function rowCellAreasM2(grid: Grid): Float64Array {
   return Float64Array.from({ length: grid.height }, (_, row) =>
     cellAreaM2(north - (row + 1) * step, north - row * step, cellDegrees),
   );
+}
+
+/** Where the rows and the cells of a grid lie on the ground. */
+export function cellSpacing({ bbox, height, width }: Grid): CellSpacing {
+  const [west, south, east, north] = bbox;
+  const step = (north - south) / height;
+  const southM = new Float64Array(height);
+  const widthM = new Float64Array(height);
+  let edgeM = 0;
+  for (let row = 0; row < height; row++) {
+    const top = north - row * step;
+    const { heightKm, widthKm } = boxSidesKm([west, top - step, east, top]);
+    southM[row] = edgeM + heightKm * 500;
+    widthM[row] = (widthKm * 1000) / width;
+    edgeM += heightKm * 1000;
+  }
+  return { southM, widthM };
 }
 
 /** 1 for every cell whose center lies inside the area's geometry, else 0. `undefined` when the area is its box. */

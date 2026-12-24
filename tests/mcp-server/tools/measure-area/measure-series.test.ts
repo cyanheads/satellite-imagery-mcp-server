@@ -22,11 +22,12 @@ import {
   useMeasuring,
 } from '../../../helpers/measuring.js';
 import type { PaintedFacts, PaintedScene } from '../../../helpers/painted-scenes.js';
-import { paintedCrops, STRIP } from '../../../helpers/painted-scenes.js';
+import { isElevation, isRecord, paintedCrops, STRIP } from '../../../helpers/painted-scenes.js';
 import { type AskedCrop, cropIn, PLANETARY_CROPS, renderer } from '../../../helpers/renderer.js';
 import { fillRasterSlots } from '../../../helpers/shared-reasons.js';
 import { notInText } from '../../../helpers/shown-in-text.js';
 import { callTool } from '../../../helpers/tool-call.js';
+import { filesOf, GLINTING_LAKE } from '../../../helpers/water-ground.js';
 
 useMeasuring();
 
@@ -230,6 +231,30 @@ describe('passes so large that few fit into one call', () => {
     expect(periodsOf(result.rows)).toEqual(['2024-01']);
     expect(result).toMatchObject({ next_start: '2024-02', complete: false });
     expect(notInText({ result, text })).toEqual([]);
+  });
+
+  it.each([
+    ['are measured by one read of the undated layers', 0, ['01', '02', '03', '04'], 1],
+    // The first three months are chosen in one turn, and `water_record` is read with them. The slopes and the record for the rows come with the fourth.
+    ['have the undated layers read once the first of them is chosen', 3, ['04'], 2],
+  ])('%s', async (_, cloudyMonths, measured, recordReads) => {
+    const lake = filesOf('landsat', GLINTING_LAKE);
+    const scenes = monthly([1, 2, 3, 4], (number) =>
+      number <= cloudyMonths ? { cloud: 100 } : { paint: lake },
+    );
+    serve(
+      scenes.flatMap((pass) => inFrames(pass, 4)),
+      { occurrence: 90, transitions: 1 },
+    );
+    const args = { measure: 'open_water', start: '2024-01', end: '2024-04' };
+    const { result } = await measure(args);
+    expect(periodsOf(result.rows)).toEqual(measured.map((number) => `2024-${number}`));
+    // The glint counts by the record alone.
+    for (const row of result.rows) expect(row).toMatchObject({ percent_of_clear: 100 });
+    expect(result).toMatchObject({ complete: true });
+    const crops = network.sentTo(PLANETARY_CROPS).map(cropIn);
+    expect(crops.filter(isElevation)).toHaveLength(1);
+    expect(crops.filter(isRecord)).toHaveLength(recordReads);
   });
 
   it('keep the rows made before the server got busy', async () => {

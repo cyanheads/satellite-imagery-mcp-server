@@ -16,11 +16,20 @@ const MAX_STEP_MS = 20;
 /** Real time, taken before a test puts a fake clock in its place. */
 const realNow = performance.now.bind(performance);
 
+/** Time the clock passes over in one go. */
+export interface Skip {
+  /** True from the moment on when the call does little but wait. */
+  isDue: () => boolean;
+  /** Short enough to leave time for a file that is still being unpacked. */
+  ms: number;
+}
+
 /**
  * Starts a call and runs the clock until it ends, as `runToEnd` does.
  * Unpacking a tile takes real time, which fake timers do not wait for. Here the clock follows real time, only faster, so the call's own time is not used up before its files are read.
+ * @param skip For a call that also waits long for an answer that never comes.
  */
-export async function runWithFiles<T>(run: () => Promise<T>): Promise<Ending<T>> {
+export async function runWithFiles<T>(run: () => Promise<T>, skip?: Skip): Promise<Ending<T>> {
   const startedAt = Date.now();
   let ending: Ending<T> | undefined;
   run().then(
@@ -32,8 +41,13 @@ export async function runWithFiles<T>(run: () => Promise<T>): Promise<Ending<T>>
     },
   );
   let last = realNow();
+  let ahead = skip;
   while (!ending) {
     await turn();
+    if (ahead?.isDue()) {
+      await vi.advanceTimersByTimeAsync(ahead.ms);
+      ahead = undefined;
+    }
     const now = realNow();
     await vi.advanceTimersByTimeAsync(Math.min(MAX_STEP_MS, Math.ceil((now - last) * SPEED)));
     last = now;

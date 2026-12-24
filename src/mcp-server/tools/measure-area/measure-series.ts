@@ -20,8 +20,18 @@ import {
   pickForPeriod,
 } from '@/mcp-server/tools/measure-area/period-pick.js';
 import type { Entry, SeriesSource } from '@/mcp-server/tools/measure-area/series.js';
-import { readFailure, unlessTimeIsUp, workInTurn } from '@/mcp-server/tools/shared/in-turn.js';
+import {
+  ifReadable,
+  readFailure,
+  unlessTimeIsUp,
+  workInTurn,
+} from '@/mcp-server/tools/shared/in-turn.js';
 import type { MeasuredArea } from '@/mcp-server/tools/shared/measured-area.js';
+import {
+  readTerrain,
+  type TerrainReading,
+  type TerrainSources,
+} from '@/mcp-server/tools/shared/terrain.js';
 import { passDay } from '@/services/catalog/pass-grouping.js';
 import { passAsRead } from '@/services/pixels/earth-search-copy.js';
 import { LIMITS } from '@/services/reference/reference-tables.js';
@@ -64,6 +74,8 @@ export interface MeasuredSeries {
   change?: GroundChange & { from: string; to: string };
   /** Oldest first, without a break. */
   finished: readonly FinishedEntry[];
+  /** The undated layers the rows of `open_water` go by. Absent without a row. */
+  terrain?: TerrainSources;
   /** Label of the first entry the time did not reach. */
   unfinished?: string;
   /** Read for `open_water`. Absent when it could not be. */
@@ -97,7 +109,11 @@ export async function measureSeries(
   const readsAtOnce = periodsAtOnce(entries, LIMITS.periodChecksAtOnce);
   const grounds: (Ground | undefined)[] = [];
   const outcomes: (Gap | Row | undefined)[] = [];
+  const isOpenWater = request.measure === 'open_water';
   let waterRecord: WaterRecord | undefined;
+  /** Read once, beside the first passes, for every row of the call. */
+  let terrain: Promise<TerrainReading> | undefined;
+  let sources: TerrainSources | undefined;
 
   const turnSize = readsAtOnce === 1 ? choicesAtOnce : entries.length;
   for (let start = 0; start < entries.length; start += turnSize) {
@@ -118,19 +134,31 @@ export async function measureSeries(
       .flatMap((pick, index) => (pick?.kind === 'pass' ? [{ index: start + index, pick }] : []));
     const readRows = () =>
       workInTurn(chosen, readsAtOnce, clock, async ({ index, pick }, shared) => {
-        const { ground, outcome } = await readRow(pick, request, shared, ctx);
+        const { ground, outcome } = await readRow(pick, terrain, request, shared, ctx);
         grounds[index] = ground;
         outcomes[index] = outcome;
         dropMiddle(grounds, finishedCount(entries, outcomes));
         return true;
       });
-    const readsRecord = start === 0 && request.measure === 'open_water';
+    const readsRecord = start === 0 && isOpenWater;
     if ((chosen.length > 0 || readsRecord) && !budget.expired) {
-      const readAll = () =>
-        Promise.all([readsRecord ? readWaterRecord(request, clock, ctx) : undefined, readRows()]);
+      const readAll = () => {
+        if (isOpenWater && chosen.length > 0) {
+          // The rows wait for it, so half of the time stays theirs.
+          terrain ??= readTerrain(request.measured.grid, clock.remainingMs() / 2, clock, ctx);
+        }
+        return Promise.all([
+          readsRecord
+            ? ifReadable(clock, () => getServices().water.read(request.area, clock, ctx))
+            : undefined,
+          terrain,
+          readRows(),
+        ]);
+      };
       try {
         const read = await unlessTimeIsUp(clock, () => withRasterSlot(clock, readAll));
         waterRecord ??= read?.[0];
+        sources ??= read?.[1];
       } catch (error) {
         // The rows of earlier turns stand, and the next call goes on from there.
         if (start === 0 || failureReason(error) !== 'server_busy') throw error;
@@ -150,6 +178,7 @@ export async function measureSeries(
   return {
     finished,
     ...(change && { change }),
+    ...(sources && rowsOf(finished).length > 0 && { terrain: sources }),
     ...(unfinished && { unfinished }),
     ...(waterRecord && { waterRecord }),
   };
@@ -187,9 +216,13 @@ async function choosePasses(
   });
 }
 
-/** Reads one chosen pass and counts it. The ground comes along for the change between two rows. */
+/**
+ * Reads one chosen pass and counts it. The ground comes along for the change between two rows.
+ * @param terrain Under way for `open_water` alone.
+ */
 async function readRow(
   { check, pass }: ChosenPass,
+  terrain: Promise<TerrainReading> | undefined,
   { measure, measured, minClear, source }: MeasureRequest,
   budget: CallBudget,
   ctx: Context,
@@ -198,15 +231,11 @@ async function readRow(
   let measuredPass: Pass;
   try {
     const layers = layersOf(measure, source);
-    const stack = await getServices().pixels.readLayers(
-      pass,
-      check,
-      measured.grid,
-      layers,
-      budget,
-      ctx,
-    );
-    ground = groundOf(measure, source, stack, measured);
+    const [stack, undated] = await Promise.all([
+      getServices().pixels.readLayers(pass, check, measured.grid, layers, budget, ctx),
+      terrain,
+    ]);
+    ground = groundOf(measure, source, stack, measured, undated?.at(pass.takenAt));
     measuredPass = passAsRead(pass, check, stack);
   } catch (error) {
     const failure = readFailure(error, budget);
@@ -219,21 +248,6 @@ async function readRow(
     return { outcome: { kind: 'gap', reason: 'too_cloudy', bestClear } };
   }
   return { ground, outcome: { kind: 'row', date: passDay(pass), figures, pass: measuredPass } };
-}
-
-/** The surface water record, for `open_water` alone. `undefined` when it could not be read: the rows stand without it. */
-async function readWaterRecord(
-  { area, measure }: MeasureRequest,
-  clock: CallBudget,
-  ctx: Context,
-): Promise<WaterRecord | undefined> {
-  if (measure !== 'open_water') return;
-  try {
-    return await getServices().water.read(area, clock, ctx);
-  } catch (error) {
-    if (!clock.expired) readFailure(error, clock);
-    return;
-  }
 }
 
 /** Entries from the first one on that all have a result. Entries that share a label count together, because the next call starts at a label. */

@@ -20,7 +20,7 @@ import {
   strips,
   useMeasuring,
 } from '../../../helpers/measuring.js';
-import { type Paint, SQUARE } from '../../../helpers/painted-scenes.js';
+import { isRecord, type Paint, SQUARE } from '../../../helpers/painted-scenes.js';
 import { cropIn, PLANETARY_CROPS } from '../../../helpers/renderer.js';
 import { notInText } from '../../../helpers/shown-in-text.js';
 
@@ -228,10 +228,11 @@ describe('open_water', () => {
     expect(result.method).toMatchObject({
       formula: 'MNDWI = (green - SWIR 1) / (green + SWIR 1); sentinel-2: green B03, SWIR 1 B11',
       threshold:
-        'MNDWI above 0, on ground with green reflectance under 0.2 or classed as water by the source, and not classed as snow or ice',
+        "MNDWI above 0, on ground with green reflectance under 0.2 or classed as water by the source. Slopes over 5% count only where the JRC surface water record ever saw water, or where the source classes them as water and the sun reaches them. Also ground classed as water with SWIR 1 reflectance under 0.1 that is water in 50% or more of the record's observations, or open sea. Snow and ice never count.",
       pixel_m: 20,
+      caveat:
+        'Misses muddy or shallow water, water under trees, and new water on shaded slopes. Dark lava and deep shadow on flat ground, as between tall buildings, can count as water. In a salt lake it can miss bright shallow water and count wet salt crust, and landsat can class a bright shore as cloud, shadow, or snow, which leaves it out. Look at a picture of the same pass there.',
     });
-    expect(result.method.caveat).toContain('salt lake');
     expect(notInText({ result, text })).toEqual([]);
   });
 
@@ -356,6 +357,7 @@ describe('the surface water record', () => {
     expect(result.method.credits).toEqual([
       'Landsat 8 image courtesy of the U.S. Geological Survey, 2020',
       CREDIT,
+      'Produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved',
     ]);
     expect(result).toMatchObject({ complete: true });
     expect(result).not.toHaveProperty('notice');
@@ -375,7 +377,7 @@ describe('the surface water record', () => {
   });
 
   it('is left out of an answer about ground it holds nothing for', async () => {
-    serve([scene], 'none');
+    serve([scene], { tiles: [] });
     const { result, text } = await measure(ARGS);
     expect(result).not.toHaveProperty('water_record');
     expect(result).toMatchObject({
@@ -387,14 +389,14 @@ describe('the surface water record', () => {
   });
 
   it('leaves the rows standing when it cannot be read, and the same call gets it later', async () => {
-    serve([scene], { crops: status(503) });
+    serve([scene], { crops: (crop) => isRecord(crop) && status(503) });
     const { result, text } = await measure(ARGS);
     expect(result.rows[0]).toMatchObject({ km2: 2 });
     expect(result).not.toHaveProperty('water_record');
     expect(result).toMatchObject({
       complete: false,
       notice:
-        'The surface water record could not be read, so water_record is left out. Send the same call again to get it.',
+        'The surface water record could not be read, so water_record is left out and the rows can miss water under sun glint or on shaded slopes. Send the same call again to read it.',
     });
     expect(notInText({ result, text })).toEqual([]);
     serve([scene], { transitions, occurrence });
@@ -416,13 +418,13 @@ describe('the surface water record', () => {
     expect(notInText({ result, text })).toEqual([]);
   });
 
-  it('is read for open water alone', async () => {
-    serve([landsat(8, FIRST)], { crops: status(503) });
+  it('is read for open water alone, as the elevation is', async () => {
+    serve([landsat(8, FIRST)], { crops: () => status(503) });
     for (const measured of ['vegetation', 'snow']) {
       const { result } = await measure({ ...L8, measure: measured, ...SUMMER });
       expect(result).toMatchObject({ complete: true });
       expect(result).not.toHaveProperty('water_record');
     }
-    expect(bandsRead().filter((assets) => assets.includes('transitions'))).toEqual([]);
+    expect(bandsRead()).toEqual(['qa_pixel', 'nir08,red,qa_pixel']);
   });
 });

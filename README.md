@@ -113,7 +113,7 @@ Every tool that takes an area accepts exactly one of `place` (a name), `bbox` (`
 
 - CC BY-NC images may not be used commercially. They are marked `non_commercial: true`
 - Every image and every measured figure carries its license and a credit line. Show the credit line with whatever you pass on
-- Land cover is the annual map by Impact Observatory and Esri (CC BY 4.0). The long water record is JRC Global Surface Water (free with acknowledgement)
+- Land cover is the annual map by Impact Observatory and Esri (CC BY 4.0). The long water record is JRC Global Surface Water (free with acknowledgement), and slopes come from Copernicus DEM GLO-30 (free with its notice)
 - Sentinel, Landsat, NAIP, land cover, water record, and elevation data are read from [Microsoft Planetary Computer](https://planetarycomputer.microsoft.com/); disaster and community images from [OpenAerialMap](https://openaerialmap.org/)'s API and the publishers' catalogs. When Planetary Computer does not answer, Sentinel-2 is read from [Earth Search](https://earth-search.aws.element84.com/v1)
 
 ## Limits

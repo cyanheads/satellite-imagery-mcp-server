@@ -1,5 +1,5 @@
 /**
- * @fileoverview New pixel arrays worked out from other ones. `Uint8Array.from(values, convert)` gives the same result through an iterator, which on Node blocks the server for a tenth of a second on every array of a million pixels.
+ * @fileoverview New pixel arrays worked out from other ones. They fill the array in a loop, which on Node is many times faster than `Uint8Array.from(values, convert)` with the same result.
  * @module services/raster/pixel-values
  */
 

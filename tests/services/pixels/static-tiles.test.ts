@@ -12,7 +12,7 @@ import { disposeUpstreams } from '@/services/shared/http.js';
 import type { Bbox, StaticLayer } from '@/services/types.js';
 import { catalogOf, type Item, PLANETARY } from '../../helpers/catalog.js';
 import { runToEnd } from '../../helpers/clock.js';
-import { FakeNetwork } from '../../helpers/fake-network.js';
+import { delayed, FakeNetwork } from '../../helpers/fake-network.js';
 import { cropIn, PLANETARY_CROPS, renderer } from '../../helpers/renderer.js';
 
 const ctx = createMockContext();
@@ -193,4 +193,47 @@ it('the list of tiles is kept for a day', async () => {
   await vi.advanceTimersByTimeAsync(2 * 3_600_000);
   await read('water_seasonality');
   expect(network.sentTo(PLANETARY)).toHaveLength(2);
+});
+
+describe('equal reads at the same time', () => {
+  /** Starts reads of the record together, each with a budget of its own, in milliseconds. */
+  const readTogether = (...waits: number[]) =>
+    runToEnd(async () => {
+      const reads = waits.map(async (waitMs) => {
+        using budget = startCallBudget(new AbortController().signal, waitMs);
+        const { bands } = await tiles.read(['water_occurrence'], GRID, budget, ctx);
+        return bands.map((band) => [...band]);
+      });
+      return (await Promise.allSettled(reads)).map((read) =>
+        read.status === 'fulfilled' ? read.value : 'gave up',
+      );
+    });
+
+  it('share one crop, and a later read asks again', async () => {
+    network.on(PLANETARY, catalogOf([WATER_WEST, WATER_EAST]));
+    network.on(
+      PLANETARY_CROPS,
+      renderer(() => 80),
+    );
+    const all = [[80, 80, 80, 80]];
+    expect(await readTogether(30_000, 30_000)).toMatchObject({ value: [all, all] });
+    expect(cropsSent()).toHaveLength(2);
+    expect((await read('water_occurrence')).bands).toEqual(all);
+    expect(cropsSent()).toHaveLength(4);
+  });
+
+  it('wait each for its own time', async () => {
+    network.on(PLANETARY, catalogOf([WATER_WEST, WATER_EAST]));
+    network.on(
+      PLANETARY_CROPS,
+      delayed(
+        5000,
+        renderer(() => 80),
+      ),
+    );
+    expect(await readTogether(2000, 30_000)).toMatchObject({
+      value: ['gave up', [[80, 80, 80, 80]]],
+    });
+    expect(cropsSent()).toHaveLength(2);
+  });
 });

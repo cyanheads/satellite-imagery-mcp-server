@@ -17,6 +17,7 @@ import {
 import { daysBetween } from '@/mcp-server/tools/shared/dates.js';
 import { roundPercent } from '@/mcp-server/tools/shared/outputs.js';
 import { neverHereNotice, SCATTERED_GAPS } from '@/mcp-server/tools/shared/picture-notices.js';
+import { unreadNotices } from '@/mcp-server/tools/shared/terrain.js';
 import { roundBox } from '@/services/geo/box.js';
 import { DATES, THRESHOLDS } from '@/services/reference/reference-tables.js';
 import type { Measure, Pass, SceneSource } from '@/services/types.js';
@@ -60,6 +61,12 @@ export function seriesNotice(facts: NoticeFacts): string[] {
       !facts.result.change &&
       'No ground was clear in both the first and the last row, so first_to_last is left out.',
     copyFragment(rows),
+    ...unreadNotices(
+      facts.result.terrain?.missing ?? [],
+      'the rows',
+      facts.measure === 'open_water' && !facts.result.waterRecord,
+    ),
+    hiddenWaterFragment(facts, rows),
     recordFragment(facts, rows),
     comparisonFragment(facts, rows),
     sensorFragment(rows),
@@ -159,19 +166,28 @@ function copyFragment(rows: readonly Row[]): string | undefined {
   return `Planetary Computer did not answer, so the passes of ${dates.join(', ')} were read from the Earth Search copy.`;
 }
 
+/** A lake can fill a small part of the area, and then the clear share of the area says little about it. */
+function hiddenWaterFragment({ every }: NoticeFacts, rows: readonly Row[]): string | undefined {
+  const dates = rows.flatMap(({ date, figures: { usual_water_clear_percent: clear = 100 } }) =>
+    100 - clear > THRESHOLDS.hiddenWaterPercent ? [date] : [],
+  );
+  if (dates.length === 0) return;
+  const finding = `Cloud, or sun glint that the source takes for cloud, hid over ${THRESHOLDS.hiddenWaterPercent}% of the usual water on ${dates.join(', ')}, so km2 misses part of it there.`;
+  return every === 'pass'
+    ? finding
+    : `${finding} Set every to pass over the same months to see their other passes.`;
+}
+
 function recordFragment(
-  { measure, result: { waterRecord } }: NoticeFacts,
+  { result: { waterRecord } }: NoticeFacts,
   rows: readonly Row[],
 ): string | undefined {
-  if (measure !== 'open_water') return;
-  if (!waterRecord) {
-    return 'The surface water record could not be read, so water_record is left out. Send the same call again to get it.';
-  }
+  if (!waterRecord) return;
   if (roundPercent(waterRecord.covers) === 0) {
     return 'The surface water record holds nothing for this area, so water_record is left out.';
   }
   return rows.some(({ date }) => date.slice(0, 7) > DATES.waterRecordTo)
-    ? 'The surface water record ends in December 2020; later rows are measured here alone.'
+    ? 'The surface water record ends in December 2020, so water_record does not cover later rows.'
     : undefined;
 }
 
