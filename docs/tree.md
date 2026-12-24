@@ -1,6 +1,6 @@
 # satellite-imagery-mcp-server - Directory Structure
 
-Generated on: 2026-12-24 19:31:15
+Generated on: 2026-12-24 20:07:06
 
 ```text
 satellite-imagery-mcp-server/
@@ -25,6 +25,7 @@ satellite-imagery-mcp-server/
 │   └── settings.json
 ├── changelog/
 │   ├── 0.1.x/
+│   ├── 0.2.x/
 │   └── template.md
 ├── docs/
 │   └── design.md
