@@ -8,6 +8,7 @@ import {
   type Row,
   rowsOf,
 } from '@/mcp-server/tools/measure-area/measure-series.js';
+import type { Season } from '@/mcp-server/tools/measure-area/periods.js';
 import {
   autoSource,
   SERIES_SOURCES,
@@ -38,6 +39,9 @@ export interface NoticeFacts extends Pick<SeriesRequest, 'every' | 'season' | 's
 
 /** Days of the longest year. A longer series holds the same months more than once. */
 const YEAR_DAYS = 366;
+
+/** Rows of a season that lie no further apart within it than this show like with like. */
+const SAME_WEEKS_DAYS = 30;
 
 /** Landsat satellites by the generation of their sensor. */
 const LANDSAT_GENERATIONS = [
@@ -75,8 +79,9 @@ export function seriesNotice(facts: NoticeFacts): string[] {
 
 function nextFragment({
   isAutoSource,
+  measure,
   nextStart,
-  result: { finished },
+  result: { change, finished },
   source,
 }: NoticeFacts): string | undefined {
   const first = finished[0]?.entry.label;
@@ -85,7 +90,12 @@ function nextFragment({
   const covered = first === last ? first : `${first} to ${last}`;
   // `auto` goes by the year of `start`, so a later start can stand for another satellite.
   const keep = isAutoSource && autoSource(nextStart) !== source ? ` and source ${source}` : '';
-  return `This call covered ${covered}. Call again with start ${nextStart}${keep} for the rest.`;
+  const whole =
+    measure === 'snow'
+      ? ''
+      : ` For the change over the whole series, pass its first and last scene_id to imagery_compare_dates as before and after, with change ${measure}.`;
+  const reach = change ? ` first_to_last covers this call alone.${whole}` : '';
+  return `This call covered ${covered}. Call again with start ${nextStart}${keep} for the rest.${reach}`;
 }
 
 function noRowsFragment({
@@ -197,13 +207,36 @@ function comparisonFragment(
 ): string | undefined {
   if (rows.length === 0) return;
   if (every === 'year') {
-    return !season
-      ? 'Each row is the clearest pass of its year, so rows come from different months. Set season, such as 7-8, to compare like with like.'
-      : undefined;
+    return season
+      ? withinSeasonNotice(measure, season, rows)
+      : 'Each row is the clearest pass of its year, so rows come from different months. Set season, such as 7-8, to compare like with like.';
   }
   return measure === 'vegetation' && daysBetween(window.from, window.to) > YEAR_DAYS
     ? 'Greenness follows the seasons; compare the same months, or set every to year with a season.'
     : undefined;
+}
+
+/** Says that the rows of a season of several months come from different weeks of it, for the measures that change within weeks. */
+function withinSeasonNotice(
+  measure: Measure,
+  { first }: Season,
+  rows: readonly Row[],
+): string | undefined {
+  if (measure === 'open_water') return;
+  const start = String(first).padStart(2, '0');
+  const placed = rows
+    .map(({ date }) => {
+      const [year = '', month = ''] = date.split('-');
+      // A season across New Year began in the year before its last months.
+      const began = month >= start ? year : String(Number(year) - 1);
+      return { date, day: daysBetween(`${began}-${start}-01`, date) };
+    })
+    .sort((a, b) => a.day - b.day);
+  const earliest = placed[0];
+  const latest = placed.at(-1);
+  if (!earliest || !latest || latest.day - earliest.day <= SAME_WEEKS_DAYS) return;
+  const subject = measure === 'snow' ? 'Snow cover' : 'Greenness';
+  return `Within the season the passes lie up to ${latest.day - earliest.day} days apart, from ${earliest.date} to ${latest.date}. ${subject} changes in that time, so narrow season to compare like with like.`;
 }
 
 function sensorFragment(rows: readonly Row[]): string | undefined {

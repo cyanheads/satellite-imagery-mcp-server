@@ -35,6 +35,34 @@ const S2 = { source: 'sentinel-2' };
 const YEARLY = { every: 'year', season: '7-8' };
 const daysOf = ({ rows }: Measured) => rows.map(({ date }) => date);
 
+/** Ends the part about the next call, when this one has a change from its first row to its last. */
+const WHOLE_SERIES =
+  'first_to_last covers this call alone. For the change over the whole series, pass its first and last scene_id to imagery_compare_dates as before and after, with change vegetation.';
+
+describe('the rows of a season', () => {
+  const winters = { ...S2, every: 'year', start: '2023', end: '2024', season: '12-2' };
+
+  it('that lie weeks apart within it are named, across New Year too', async () => {
+    serve([sentinel2('2022-12-10'), sentinel2('2024-02-20')]);
+    const { result, text } = await measure(winters);
+    expect(daysOf(result)).toEqual(['2022-12-10', '2024-02-20']);
+    expect(result.notice).toBe(
+      'Within the season the passes lie up to 72 days apart, from 2022-12-10 to 2024-02-20. Greenness changes in that time, so narrow season to compare like with like.',
+    );
+    expect(notInText({ result, text })).toEqual([]);
+    expect((await measure({ ...winters, measure: 'snow' })).result.notice).toContain(
+      'Snow cover changes in that time',
+    );
+  });
+
+  it('that are at most 30 days apart within it get no such line', async () => {
+    serve([sentinel2('2022-12-31'), sentinel2('2024-01-30')]);
+    const { result } = await measure(winters);
+    expect(daysOf(result)).toEqual(['2022-12-31', '2024-01-30']);
+    expect(result).not.toHaveProperty('notice');
+  });
+});
+
 describe('a series longer than one call', () => {
   it('says what this call covered and where the next one starts', async () => {
     serve(['2024-01-10', '2024-02-10', '2024-03-10'].map((day) => landsat(8, day)));
@@ -43,7 +71,7 @@ describe('a series longer than one call', () => {
     expect(result).toMatchObject({
       next_start: '2024-03',
       complete: true,
-      notice: 'This call covered 2024-01 to 2024-02. Call again with start 2024-03 for the rest.',
+      notice: `This call covered 2024-01 to 2024-02. Call again with start 2024-03 for the rest. ${WHOLE_SERIES}`,
     });
     expect(notInText({ result, text })).toEqual([]);
     const single = await measure({ ...args, max_points: 1 });
@@ -58,13 +86,13 @@ describe('a series longer than one call', () => {
     const { result } = await measure(args);
     expect(result.source).toBe('landsat');
     expect(result.notice).toBe(
-      'This call covered 2014 to 2015. Call again with start 2016 and source landsat for the rest.',
+      `This call covered 2014 to 2015. Call again with start 2016 and source landsat for the rest. ${WHOLE_SERIES}`,
     );
     const next = await measure({ ...args, start: '2016', source: 'landsat' });
     expect(daysOf(next.result)).toEqual(['2016-07-10', '2017-07-10']);
     // The caller who named it keeps it anyway.
     expect((await measure({ ...args, source: 'landsat' })).result.notice).toBe(
-      'This call covered 2014 to 2015. Call again with start 2016 for the rest.',
+      `This call covered 2014 to 2015. Call again with start 2016 for the rest. ${WHOLE_SERIES}`,
     );
   });
 
@@ -494,7 +522,7 @@ it('several parts stand in one notice, with what to do next first', async () => 
   });
   expect(result.rows.map(({ period }) => period)).toEqual(['2011', '2013']);
   expect(result.notice).toBe(
-    'This call covered 2011 to 2013. Call again with start 2014 for the rest. The surface water record holds nothing for this area, so water_record is left out. Each row is the clearest pass of its year, so rows come from different months. Set season, such as 7-8, to compare like with like. Rows mix Landsat 5 and Landsat 8 sensors, whose bands differ slightly.',
+    'This call covered 2011 to 2013. Call again with start 2014 for the rest. first_to_last covers this call alone. For the change over the whole series, pass its first and last scene_id to imagery_compare_dates as before and after, with change open_water. The surface water record holds nothing for this area, so water_record is left out. Each row is the clearest pass of its year, so rows come from different months. Set season, such as 7-8, to compare like with like. Rows mix Landsat 5 and Landsat 8 sensors, whose bands differ slightly.',
   );
   expect(notInText({ result, text })).toEqual([]);
 });

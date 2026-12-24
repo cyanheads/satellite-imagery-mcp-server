@@ -99,7 +99,7 @@ const GapSchema = z.object({
   reason: z
     .enum(GAP_REASONS)
     .describe(
-      `Why it has no row. no_pass: no pass over the area. too_cloudy: less of the area was clear than min_clear_percent. partial_cover: the best pass covers under ${THRESHOLDS.usableCoverPercent}% of the area. damaged: the file holds no usable values. read_failed: the image service did not deliver it.`,
+      `Why it has no row. no_pass: no pass over the area. too_cloudy: the clearest pass read was clear over less of the area than min_clear_percent; a month or a year has up to ${LIMITS.periodChecks} passes read, those with the least cloud by the provider's figure. partial_cover: the best pass covers under ${THRESHOLDS.usableCoverPercent}% of the area. damaged: the file holds no usable values. read_failed: the image service did not deliver it.`,
     ),
   best_clear_percent: z
     .number()

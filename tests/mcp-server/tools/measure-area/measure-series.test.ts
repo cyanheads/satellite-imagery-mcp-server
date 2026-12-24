@@ -92,7 +92,7 @@ describe('the end of the time', () => {
       next_start: '2024-03',
       complete: false,
       notice:
-        'The time for one call ran out before the series ended. This call covered 2024-01 to 2024-02. Call again with start 2024-03 for the rest.',
+        'The time for one call ran out before the series ended. This call covered 2024-01 to 2024-02. Call again with start 2024-03 for the rest. first_to_last covers this call alone. For the change over the whole series, pass its first and last scene_id to imagery_compare_dates as before and after, with change vegetation.',
     });
     expect(notInText({ result, text })).toEqual([]);
 
