@@ -687,7 +687,7 @@ input: z.object({
   ...areaInput,
   start: blank(z.string().optional()),
   end: blank(z.string().optional()),
-  sources: blank(z.array(blank(SceneSourceSchema, SOURCE_ALIASES)).min(1).optional()),
+  sources: blank(z.array(blank(SceneSourceSchema, SOURCE_ALIASES)).optional()),
   max_area_cloud: blank(z.number().min(0).max(100).optional()),
   sort: blank(z.enum(['newest', 'clearest']).default('newest')),
   near_date: blank(z.string().optional()),
@@ -1126,7 +1126,7 @@ Landsat, radar, NAIP, land cover, and the surface water record have no open seco
 | Memory of the process | Not limited as such; the raster slots bound it. Measured on Node: 350 to 770 MB at the peak of the largest single calls (100 km, 2048 px), about 480 MB with five calls at once. A body is stretched into the output array as it arrives and dropped |
 | Geocoder | 1 request a second, for the whole process |
 
-| Kind of read | One attempt | All attempts (`ladderMs`) | Times seen on 2026-12-23 |
+| Kind of read | One attempt | All attempts (`ladderMs`) | Usual answer time |
 |:-------------|------------:|--------------------------:|:-------------------------|
 | Search | 8 s | 12 s | 0.1 to 0.9 s |
 | Check, 768 px or less | 8 s | 12 s | 0.4 to 2.7 s |
@@ -1154,7 +1154,7 @@ Both go in `server.json`, `manifest.json` (`mcp_config.env` and `user_config`), 
 
 None. The chain from an event to its pictures, the meaning of a `scene_id`, and the difference between the area and scene cloud figures fit in the instructions and field descriptions.
 
-## Workflow Analysis
+## Upstream requests per call
 
 `imagery_compare_dates` with `event_date` and `change: burned_area`:
 
@@ -1174,9 +1174,9 @@ None. The chain from an event to its pictures, the meaning of a `scene_id`, and 
 
 `imagery_get_image` runs steps 1 to 5 for one side, plus one HOT and one NAIP search for `sharper`, which never delay the picture.
 
-## Acceptance checks
+## Reference answers
 
-Real questions with the answers seen on 2026-12-23. Live checks, run by hand or behind an opt-in test flag; numbers may move by 3% unless noted.
+Real questions with their answers from the live services on 2026-12-23, to check a change of behavior against by hand. Numbers may move by 3% unless noted. The tests under `tests/` run offline, against recorded answers and fakes, and do not repeat these calls.
 
 | Question | Call | Expected |
 |:---------|:-----|:---------|
@@ -1188,7 +1188,7 @@ Real questions with the answers seen on 2026-12-23. Live checks, run by hand or 
 | How far has Lake Mead shrunk? | `measure_area`, `bbox: [-114.86, 35.98, -114.05, 36.55]`, `open_water`, `every: year`, June to July, from 2000 | About 498 km² in June 2000 and 237 km² in July 2022, from Landsat. A call for 2022 alone needs `source: landsat`. The water class of the same passes gives 509 and 239 km² |
 | What does the long record say about Lake Poopó? | `measure_area`, `bbox: [-67.40, -19.20, -66.80, -18.40]`, `open_water`, `every: year`, `season: 8-10`, `start: 1986` | `water_record`: 3,127 km² ever water, 1,600 km² usual water, 1,043 km² `lost_permanent`, 1,299 km² `permanent_to_seasonal`. Four calls through `next_start` cover 1986 to 2025. Rows near 1,300 km² in 2022 and 2025, and under 60 km² in 2016, 2021, and 2024 |
 | How much burned in the Palisades fire? | `compare_dates`, `bbox: [-118.70, 34.02, -118.47, 34.13]`, `before: 2025-01-02`, `after: 2025-01-12`, `change: burned_area` | 83.7 km² above 0.27, with 88% compared and 12% left out as `water`. The fire agency lists 94.9 km² inside the perimeter |
-| Latest clear picture of central Austin | `get_image`, `place: Austin, Texas` | A pass from the last 30 days; a fully overcast newer pass appears in `skipped`. On 2026-12-23: December 19 used, December 21 skipped |
+| Latest clear picture of central Austin | `get_image`, `place: Austin, Texas` | A pass from the last 30 days: December 19, with the fully overcast pass of December 21 in `skipped` |
 | Is an Iowa crop field greener than last July? | `measure_area`, `latitude: 42.96`, `longitude: -94.5`, `size_km: 0.4`, `vegetation`, `every: year`, `season: 7-7`, `start: 2025`, `end: 2026` | Medians of 0.90 on July 2, 2025 and 0.92 on July 7, 2026 |
 | Snow on Mount Rainier, spring and autumn | `measure_area`, `snow`, a box around the summit | Late April holds close to twice the snow of mid September |
 | Land cover | `get_land_cover`, `bbox: [-0.46, 39.36, -0.30, 39.46]` | 2023: built area the largest class at about 44%, crops 38%, water 15%, before rounding |
@@ -1201,20 +1201,6 @@ Real questions with the answers seen on 2026-12-23. Live checks, run by hand or 
 | A pass that touches the area with a ragged footprint | `find_scenes`, `bbox: [39.248, -6.870, 39.280, -6.806]`, `scene_ids: [planet/20261218_075217_89_300b_strip]` | `covers_area_percent` far under 100 although the item's box matches the area, and `covers_bbox` set |
 | Two publishers, two names for one fire | `find_disasters`, `place: Le Porge` | `vantor/Bordeaux-France-Wildfire-July-2026` and `planet/gironde-wildfire-2026` |
 | A pre-event release months before the event | `compare_dates`, `bbox: [-1.15, 44.79, -1.12, 44.81]`, `event_date: 2026-07-23`, `source: vantor` | March 4 and August 1, 2026, although `search_days` is 45 |
-
-Offline tests with recorded or synthetic data:
-
-- An upstream crop and the in-process stretch agree on every value (PNG fixture against NumPy fixture).
-- The encoder writes sizes from 1 × 1 to 2048 × 2048 that `jpeg-js` decodes to the same dimensions, within a fixed error on flat and photographic input.
-- `utmForward` against known coordinates; the summed cell areas of the whole ellipsoid give 510,065,621.7 km².
-- Both Earth Search offset cases, with the flag and without.
-- Merging the same tiles in any arrival order gives the same bytes.
-- A fake Planetary Computer that answers 503, or never answers, leads to the fallback inside the deadline; one that answers 404 does not, and neither does the 50 s clock.
-- For each tool, a deadline that fires halfway returns the partial result described above, and `imagery_measure_area` returns no period twice.
-- Every handler path writes `complete`.
-- `tools/list` advertises the default of every input that has one.
-- An OpenAerialMap item with `datetime: null` is listed, and a copy of a Planet scene is not.
-- For `new_water_radar`, `compared_percent` and `excluded` add to 100, and steep ground never counts as compared.
 
 ## Source Layout
 

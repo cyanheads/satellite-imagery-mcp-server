@@ -1,6 +1,6 @@
 # satellite-imagery-mcp-server - Directory Structure
 
-Generated on: 2026-12-24 08:56:08
+Generated on: 2026-12-24 10:25:58
 
 ```text
 satellite-imagery-mcp-server/
@@ -24,6 +24,7 @@ satellite-imagery-mcp-server/
 │   ├── extensions.json
 │   └── settings.json
 ├── changelog/
+│   ├── 0.1.x/
 │   └── template.md
 ├── docs/
 │   └── design.md
@@ -147,6 +148,7 @@ satellite-imagery-mcp-server/
 │   │   │   │   ├── pick-pair.ts
 │   │   │   │   ├── plan.ts
 │   │   │   │   ├── search-sides.ts
+│   │   │   │   ├── shared-orbits.ts
 │   │   │   │   ├── side-output.ts
 │   │   │   │   └── sides.ts
 │   │   │   ├── definitions/
@@ -189,6 +191,7 @@ satellite-imagery-mcp-server/
 │   │   │       ├── in-turn.ts
 │   │   │       ├── inputs.ts
 │   │   │       ├── measured-area.ts
+│   │   │       ├── newest-passes.ts
 │   │   │       ├── outputs.ts
 │   │   │       ├── paging.ts
 │   │   │       ├── picture-notices.ts
@@ -205,7 +208,8 @@ satellite-imagery-mcp-server/
 │   │   ├── disasters/
 │   │   │   ├── disaster-index.ts
 │   │   │   ├── event-dates.ts
-│   │   │   └── event-text.ts
+│   │   │   ├── event-text.ts
+│   │   │   └── photographed-areas.ts
 │   │   ├── earth-search/
 │   │   │   ├── cog-reader.ts
 │   │   │   ├── earth-search-items.ts
@@ -216,8 +220,10 @@ satellite-imagery-mcp-server/
 │   │   │   └── utm.ts
 │   │   ├── geo/
 │   │   │   ├── area-resolver.ts
+│   │   │   ├── box.ts
 │   │   │   ├── footprint.ts
 │   │   │   ├── grid.ts
+│   │   │   ├── input-geometry.ts
 │   │   │   └── polygon-mask.ts
 │   │   ├── land-cover/
 │   │   │   └── land-cover-service.ts
@@ -237,6 +243,7 @@ satellite-imagery-mcp-server/
 │   │   │   ├── static-tiles.ts
 │   │   │   └── view-painting.ts
 │   │   ├── place/
+│   │   │   ├── place-choice.ts
 │   │   │   └── place-service.ts
 │   │   ├── raster/
 │   │   │   ├── change-detection.ts
@@ -244,6 +251,7 @@ satellite-imagery-mcp-server/
 │   │   │   ├── indices.ts
 │   │   │   ├── jpeg-encoder.ts
 │   │   │   ├── pixel-groups.ts
+│   │   │   ├── pixel-values.ts
 │   │   │   ├── radar-change.ts
 │   │   │   ├── reflectance.ts
 │   │   │   └── stretch.ts
@@ -261,7 +269,8 @@ satellite-imagery-mcp-server/
 │   │   │   ├── http.ts
 │   │   │   ├── raster-gate.ts
 │   │   │   ├── stac-client.ts
-│   │   │   └── text.ts
+│   │   │   ├── text.ts
+│   │   │   └── time.ts
 │   │   ├── water/
 │   │   │   └── water-record-service.ts
 │   │   ├── init-services.ts
@@ -280,11 +289,23 @@ satellite-imagery-mcp-server/
 │   │   │   ├── items.json
 │   │   │   └── scl-head.bin
 │   │   └── geocoder/
+│   │       ├── amazon.json
+│   │       ├── bali.json
+│   │       ├── georgia.json
+│   │       ├── hawaii.json
 │   │       ├── jamaica.json
+│   │       ├── kansas-city.json
+│   │       ├── mississippi.json
+│   │       ├── new-york.json
+│   │       ├── north-sea.json
 │   │       ├── paris.json
+│   │       ├── rhodes-greece.json
+│   │       ├── santiago.json
+│   │       ├── sao-paulo-brazil.json
 │   │       ├── springfield.json
 │   │       ├── taveuni.json
 │   │       ├── tokyo.json
+│   │       ├── valencia-spain.json
 │   │       └── zurich.json
 │   ├── fuzz/
 │   │   └── tools.fuzz.test.ts
@@ -324,6 +345,7 @@ satellite-imagery-mcp-server/
 │   │   └── tools/
 │   │       ├── compare-dates/
 │   │       │   ├── plan.test.ts
+│   │       │   ├── shared-orbits.test.ts
 │   │       │   └── sides.test.ts
 │   │       ├── definitions/
 │   │       │   ├── compare-dates.change.test.ts
@@ -341,6 +363,8 @@ satellite-imagery-mcp-server/
 │   │       │   ├── list-notices.test.ts
 │   │       │   ├── list-request.test.ts
 │   │       │   └── side-by-side.test.ts
+│   │       ├── get-image/
+│   │       │   └── image-notices.test.ts
 │   │       ├── get-land-cover/
 │   │       │   ├── cover-figures.test.ts
 │   │       │   ├── cover-map.test.ts
@@ -444,6 +468,7 @@ satellite-imagery-mcp-server/
 ├── biome.json
 ├── bun.lock
 ├── bunfig.toml
+├── CHANGELOG.md
 ├── CLAUDE.md
 ├── devcheck.config.json
 ├── Dockerfile
@@ -452,6 +477,7 @@ satellite-imagery-mcp-server/
 ├── mcp.json
 ├── package.json
 ├── plugin.json
+├── README.md
 ├── server.json
 ├── tsconfig.build.json
 ├── tsconfig.json

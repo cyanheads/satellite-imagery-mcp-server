@@ -1,7 +1,7 @@
 {
   "name": "satellite-imagery-mcp-server",
   "version": "0.1.0",
-  "description": "Get satellite images of any place by name and date, compare before and after an event, and measure vegetation, water, snow, burned area, and land cover via MCP. STDIO or Streamable HTTP.",
+  "description": "Get satellite images of any place on land by name and date, compare before and after an event, and measure vegetation, water, snow, burned area, and land cover via MCP. STDIO or Streamable HTTP.",
   "author": {
     "name": "cyanheads",
     "email": "casey@caseyjhand.com",
@@ -35,8 +35,8 @@
   "mcpServers": "./.codex-plugin/mcp.json",
   "interface": {
     "displayName": "satellite-imagery-mcp-server",
-    "shortDescription": "Get satellite images of any place by name and date, compare before and after an event, and measure vegetation, water, snow, burned area, and land cover via MCP. STDIO or Streamable HTTP.",
-    "longDescription": "Free satellite pictures of any place on land, by place name and rough date, with no API key. Get the clearest recent image, a before-and-after pair around a flood, fire, or earthquake, or a measured area of vegetation, open water, snow, burned ground, or land cover. Sentinel-2, Landsat, and Sentinel-1 radar cover the world, aerial photos cover the United States, and disaster releases show single houses. Cloud is checked over the area asked about, and every image names its satellite, date, licence, and credit line.",
+    "shortDescription": "Get satellite images of any place on land by name and date, compare before and after an event, and measure vegetation, water, snow, burned area, and land cover via MCP. STDIO or Streamable HTTP.",
+    "longDescription": "Satellite and aerial pictures of any place on land, by place name and rough date, with no API key. Get the latest usable image, a before-and-after pair around a flood, fire, or earthquake, or measured areas of vegetation, open water, snow, burned ground, and land cover. Sentinel-2, Landsat, and Sentinel-1 radar cover land and coast worldwide, aerial photographs cover the United States, and disaster releases show single houses for the events their publishers chose. Cloud is checked over the area asked about, and every image comes with its date, source, license, and credit line. The disaster releases are licensed for non-commercial use only.",
     "developerName": "cyanheads",
     "category": "data",
     "capabilities": [

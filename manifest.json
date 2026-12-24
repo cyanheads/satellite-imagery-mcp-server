@@ -2,7 +2,7 @@
   "manifest_version": "0.3",
   "name": "satellite-imagery-mcp-server",
   "version": "0.1.0",
-  "description": "Get satellite images of any place by name and date, compare before and after an event, and measure vegetation, water, snow, burned area, and land cover via MCP. STDIO or Streamable HTTP.",
+  "description": "Get satellite images of any place on land by name and date, compare before and after an event, and measure vegetation, water, snow, burned area, and land cover via MCP. STDIO or Streamable HTTP.",
   "author": {
     "name": "cyanheads"
   },
@@ -55,7 +55,7 @@
     }
   },
   "tools_generated": true,
-  "prompts_generated": true,
+  "prompts_generated": false,
   "user_config": {
     "geocoder_url": {
       "type": "string",
