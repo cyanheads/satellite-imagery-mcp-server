@@ -947,7 +947,7 @@ Percentiles come from a histogram of 2,000 equal bins from −1 to 1.
 
 The record saw water where its `occurrence` is 1 or more, and the ground is *usually water* where it is 50 or more. Open sea is both, and ground outside the record neither. The slope is the one of `new_water_radar` (`slope.ts`). Ground without elevation data counts as flat.
 
-The sun reached the ground when the cosine of the angle between the sun and the line upright on the ground is above 0.3, and no other ground of the area stands more than 5 m above the line to the sun (`sunlight.ts`). The position of the sun follows from the time of the pass and the center of the area. It is within 0.1° of the angles that the metadata of 1,760 Landsat scenes state.
+The sun reached the ground when the cosine of the angle between the sun and the line upright on the ground is above 0.3, and no other ground of the area stands more than 5 m above the line to the sun (`sunlight.ts`). The position of the sun follows from the time of the pass and the center of the area. For 513 Landsat scenes it is within 0.1° of the angles in their metadata. Planetary Computer dates a Sentinel-2 scene by the start of its data take, minutes before the satellite reached the area, so there the sun is up to 4° off in height and 8° in direction.
 
 Each part answers for ground that the index alone gets wrong:
 
