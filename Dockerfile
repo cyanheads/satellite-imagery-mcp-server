@@ -129,7 +129,7 @@ ENV NODE_ENV=production
 # OCI image metadata (https://github.com/opencontainers/image-spec/blob/main/annotations.md)
 ARG APP_VERSION
 LABEL org.opencontainers.image.title="satellite-imagery-mcp-server"
-LABEL org.opencontainers.image.description="Get satellite images of any place on land by name and date, compare before and after an event, and measure vegetation, water, snow, burned area, and land cover via MCP. STDIO or Streamable HTTP."
+LABEL org.opencontainers.image.description="Get Sentinel and Landsat satellite images of any place on land by name and date, compare before and after an event, and measure burned area, water, and vegetation via MCP. STDIO or Streamable HTTP."
 LABEL org.opencontainers.image.licenses="Apache-2.0"
 LABEL org.opencontainers.image.version="${APP_VERSION}"
 LABEL org.opencontainers.image.source="https://github.com/cyanheads/satellite-imagery-mcp-server"

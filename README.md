@@ -1,6 +1,6 @@
 <div align="center">
   <h1>@cyanheads/satellite-imagery-mcp-server</h1>
-  <p><b>Get satellite images of any place on land by name and date, compare before and after an event, and measure vegetation, water, snow, burned area, and land cover via MCP. STDIO or Streamable HTTP.</b>
+  <p><b>Get Sentinel and Landsat satellite images of any place on land by name and date, compare before and after an event, and measure burned area, water, and vegetation via MCP. STDIO or Streamable HTTP.</b>
   <div>7 Tools</div>
   </p>
 </div>
@@ -23,113 +23,113 @@
 
 ## Overview
 
-Satellite and aerial images from public archives, addressed by place name and date. Get one picture or a before and after pair, measure how much burned, flooded, or turned green, track vegetation, water, or snow back to 1982, and find disaster images that show single houses. No account or API key is needed for any source. Runs as a stdio process or a local Streamable HTTP server.
+Sentinel and Landsat satellite images of any place on land, by name and date, back to 1982. See a town before and after a flood, measure what a wildfire burned, or track a lake or forest year by year. No account or API key needed.
 
 ### Tools
 
 | Tool | Description |
 |:---|:---|
-| `imagery_get_image` | One picture of a place: the latest usable pass, or the one nearest a date |
-| `imagery_compare_dates` | Before and after pictures on one grid, optionally with a change map and square kilometers |
-| `imagery_measure_area` | Vegetation, open water, or snow over an area through time |
-| `imagery_get_land_cover` | Square kilometers per land cover class and year, 2017 to 2023 |
-| `imagery_find_scenes` | The images that exist for a place and period, with cloud over the area and the original files |
-| `imagery_find_disasters` | Disasters with free images that show single houses |
+| `imagery_get_image` | A picture of a place: the latest clear pass, or the one nearest a date |
+| `imagery_compare_dates` | Matching pictures from before and after an event, with an optional map and measurement of what changed |
+| `imagery_measure_area` | Vegetation, open water, or snow over an area, by pass, month, or year |
+| `imagery_get_land_cover` | Square kilometers of trees, crops, built area, water, and four more classes, 2017 to 2023 |
+| `imagery_find_scenes` | Every image of a place in a period, how clear each one is there, and the original files for GIS software |
+| `imagery_find_disasters` | Floods, fires, earthquakes, and storms with free images sharp enough to show single houses |
 | `imagery_list_reference` | Sources, views, formulas, thresholds, licenses, and limits |
+
+### Image sources
+
+| `source` | Images | Dates | Pixel size | License |
+|:---|:---|:---|:---|:---|
+| `sentinel-2` | Satellite, worldwide every few days | June 2015 on | 10 m | Copernicus Sentinel data terms |
+| `landsat` | Satellite, worldwide every 8 to 16 days | August 1982 on | 30 m | Public domain |
+| `sentinel-1` | Radar satellite, every 6 to 12 days in most places | October 2014 on | 10 m | CC BY 4.0 |
+| `naip` | Aerial photographs of the United States, every 2 to 3 years | 2010 on | 0.3 to 1 m | Public domain |
+| `vantor` | Satellite, released after disasters | October 2021 on | 0.3 to 0.8 m | **CC BY-NC 4.0** |
+| `maxar` | Satellite, released after disasters | June 2010 to November 2025 (searched OpenAerialMap copy) | 0.3 to 0.8 m | **CC BY-NC 4.0** |
+| `planet` | Satellite, released after disasters | October 2023 on | 0.5 to 4 m | **CC BY-NC 4.0** |
+| `openaerialmap` | Community drone, aerial, and satellite uploads | Varies | 0.01 to 4 m | Set by the uploader |
+
+- At 10 to 30 m you can make out fields, coastlines, and city blocks. Single houses need one of the sharper sources, which cover only some places
+- Nothing is live: satellites pass every few days, and images appear after processing. Cloud hides the ground from every source but `sentinel-1`
+- Worldwide means land and coast, not the poles
+- CC BY-NC images may not be used commercially. Any image with a non-commercial license, uploads included, carries `non_commercial: true`
 
 ## Capability reference
 
-Every tool that takes an area accepts exactly one of `place` (a name), `bbox` (`[west, south, east, north]`), `latitude` with `longitude`, or `geometry` (a GeoJSON Polygon or MultiPolygon), up to 110 km a side. `size_km` sets the side of a square around a `place` or a point. `imagery_find_disasters` takes the area as an optional filter of any size.
+Tools that work on a place take one area, up to 110 km a side, in one of four forms:
+
+- `place`: a name, such as `"Lake Mead"`. The area is the box around the place, not its boundary; a place over 110 km a side becomes a 40 km square at its center
+- `bbox`: `[west, south, east, north]` in decimal degrees
+- `latitude` and `longitude`: a 5 km square around the point
+- `geometry`: a GeoJSON Polygon or MultiPolygon. Measurements stay inside it, and pictures show the box around it
+
+`size_km` sets the side of the square around a `place` or a point. In `imagery_find_disasters` the area is optional and can be any size.
 
 ### `imagery_get_image` <sub>tool</sub>
 
-- `date` is `latest` (default), a day, a month, or a year; also `source`, `view` (`natural`, `infrared`, `shortwave`, `radar`), `scene_id`, `max_area_cloud` (default 20%), `search_days` (default 30, up to 400), and `size_px` (64 to 2048, default 1024)
-- One JPEG, north up, with `status` (`usable`, `best_available`, `cloud_unknown`, `none`), the passes skipped, and the sharper images that exist for the place
-- What does Austin look like now? `{ "place": "Austin, Texas" }`
+- `date` is `latest` (default), a day, a month, or a year. `search_days` sets how far to look (default 30, up to 400), and `max_area_cloud` how much cloud to accept (default 20%)
+- `view` is `natural` (default), `infrared`, `shortwave`, or `radar`, which sees through cloud
+- `source` is `auto` by default: Sentinel-2 from July 2015, Landsat before. A `scene_id` shows one exact pass instead
+- Returns one JPEG, north up, up to 1024 px on its longest side (raise `size_px` for up to 2048). `status` is `usable`, `best_available` when every pass was too cloudy or partial, `cloud_unknown`, or `none`
+- `sharper` lists finer images of the place. When one reaches only part of the area, pass its `covers_bbox` as `bbox` to see it
 
 ---
 
 ### `imagery_compare_dates` <sub>tool</sub>
 
-- `event_date` picks the last usable pass before the event and the first after it; `before` and `after` name a side as a day, month, year, range, or `scene_id`. `search_days` defaults to 45
-- `change` is `none` (default), `burned_area`, `vegetation`, `open_water`, or `new_water_radar`, and adds a change map, square kilometers per class, and the share of the area the method could judge. With `none`, disaster images are used where they cover both sides
-- The flood in Paiporta, Spain: `{ "place": "Paiporta, Spain", "event_date": "2024-10-29" }`
-- How much burned in the Palisades fire? `{ "bbox": [-118.70, 34.02, -118.47, 34.13], "before": "2025-01-02", "after": "2025-01-12", "change": "burned_area" }`
-- Water under cloud south of Valencia: `{ "bbox": [-0.46, 39.36, -0.30, 39.46], "before": "2024-10-20", "after": "2024-11-01", "change": "new_water_radar" }`
+- `event_date` (a day or a month) picks the last usable pass before the event and the first after it, up to `search_days` away (default 45, up to 400). Or name `before` and `after`: a day, month, year, range, or `scene_id`
+- `change` is `none` (default), `burned_area`, `vegetation`, `open_water`, or `new_water_radar`. A change adds a map, square kilometers per class, and `compared_percent`, the share of the area that could be judged
+- `size_px` sets the longest side of both photographs (default 1024, up to 2048) and the change map (64 to 1024 px), without changing the measured figures
+- `new_water_radar` finds flood water under cloud, but not among buildings, under dense trees, or on slopes over 5 degrees
+- The first pass after a long fire or flood began can show only part of it. Set `after` to a day once it was over
+- With `change` at `none`, Vantor, Maxar, or Planet images are used when they cover the area on both sides. For pictures you can use commercially, set `source` to `sentinel-2` or `landsat`
+- House-level pictures of the October 2024 flood in Spain: `{ "place": "Paiporta, Spain", "size_km": 1, "event_date": "2024-10-29" }`
+- What the January 2025 Palisades fire burned: `{ "bbox": [-118.70, 34.02, -118.47, 34.13], "before": "2025-01-02", "after": "2025-01-12", "change": "burned_area" }`
 
 ---
 
 ### `imagery_measure_area` <sub>tool</sub>
 
-- `measure` is `vegetation` (NDVI), `open_water`, or `snow`, with `start`, optional `end`, `every` (`pass`, `month`, `year`), `season`, `min_clear_percent` (default 80), and `max_points` (default 6, up to 12); `next_start` continues the series
-- Each row is one real pass with its date and clear share; periods without one are listed in `gaps` with a reason. `open_water` also carries the 1984 to 2020 surface water record
-- How full is Lake Mead each early summer? `{ "bbox": [-114.86, 35.98, -114.05, 36.55], "measure": "open_water", "every": "year", "season": "6-7", "start": "2021", "end": "2026" }`
-- Late summer snow on Mount Rainier: `{ "latitude": 46.853, "longitude": -121.76, "size_km": 15, "measure": "snow", "every": "year", "season": "9", "start": "2022", "end": "2026" }`
+- `measure` is `vegetation` (NDVI), `open_water`, or `snow` (both in square kilometers), from `start` to `end` (default today)
+- `every` gives one row per `pass`, `month` (default), or `year`. `season`, such as `7-8`, keeps a yearly series to the same months
+- One call covers 6 periods, or up to 12 with `max_points`. `next_start` continues the series, and `first_to_last` is the change within one call
+- Each row is one real pass with its `scene_id` and `clear_percent`, at least 80 unless you set `min_clear_percent`. Periods without one are in `gaps` with a `reason`
+- `open_water` adds `water_record`, where water was from 1984 to 2020 according to JRC Global Surface Water
+- Lake Mead each early summer: `{ "bbox": [-114.86, 35.98, -114.05, 36.55], "measure": "open_water", "every": "year", "season": "6-7", "start": "2021", "end": "2026" }`
 
 ---
 
 ### `imagery_get_land_cover` <sub>tool</sub>
 
-- `years` from 2017 to 2023 (default the first and last), and `include_map` for one color-coded map per year
-- Water, trees, flooded vegetation, crops, built area, bare ground, snow and ice, and rangeland in square kilometers and percent, with the change from the first year to the last
-- How much of Valencia is built up? `{ "place": "Valencia, Spain" }`
+- `years` takes any from 2017 to 2023, by default the first and the last. `include_map` adds one color-coded map per year, sized by `size_px` (64 to 1024 px, default 1024; measured figures do not change)
+- Gives square kilometers and percent of water, trees, flooded vegetation, crops, built area, bare ground, snow and ice, and rangeland, with `change` from the first year to the last
+- Read from the annual maps of Impact Observatory and Esri (CC BY 4.0). A model assigns the classes, so small changes can be classification noise
 
 ---
 
 ### `imagery_find_scenes` <sub>tool</sub>
 
-- `start`, `end`, or `near_date`; `sources` (default all but `sentinel-1`), `max_area_cloud`, `sort` (`newest`, `clearest`), `limit` (default 10, up to 50) with `cursor`, or up to 50 `scene_ids`
-- One row per pass with cloud and cover over the area, license, and credit line; `include_files` adds each file's URL, resolution, and size for GIS software
-- Which Sentinel-2 passes saw Paiporta around the flood? `{ "place": "Paiporta, Spain", "start": "2024-10-20", "end": "2024-11-10", "sources": ["sentinel-2"] }`
+- Takes `start` and `end`, `near_date`, or up to 50 `scene_ids`. Without dates it lists the last 60 days of Sentinel-2 and Landsat, and every date of the other sources
+- `sources` is all but `sentinel-1` by default. Filter with `max_area_cloud`, order by `newest` (default) or `clearest` with `sort`, and page with `limit` (default 10, up to 50) and `cursor`
+- Each row is one pass with its cloud and cover over your area, license, and credit line. `latest_by_source` has the newest pass of every source
+- `include_files` adds the URL, resolution, and size of each original file; `assets` filters those files to up to 50 named assets (case-insensitive, turning files on even without `include_files`, and changeable across `cursor` pages). Where a file has `open_with`, open that URL first for a short-lived download link
 
 ---
 
 ### `imagery_find_disasters` <sub>tool</sub>
 
-- Filter by area, `query` words, `since`, `until`, or `publisher` (`vantor`, `maxar`, `planet`), all optional; `limit` (default 10, up to 100) with `cursor`
-- Each event lists the boxes photographed, ready to pass as `bbox` to the other tools, its license and credit, and `other_releases` of the same event
-- Are there house-level images of the fire near Le Porge? `{ "place": "Le Porge, France" }`
+- Filter by area, `query`, `since`, `until`, or `publisher` (`vantor`, `maxar`, `planet`), all optional. Page with `limit` (default 10, up to 100) and `cursor`
+- Every word of `query` must match the event's name, date, or description. Publishers rarely name towns, so search for a town with `place`
+- Each event lists the `areas` photographed, `images_searchable` (`all`, `some`, `none`, or `unknown` in the searched OpenAerialMap copy), and `catalog_url` for the publisher's own catalog. Where `images_searchable` is `all` or `some`, pass an area as `bbox` to `imagery_find_scenes` with `sources` set to the publisher, or a box of 1 to 2 km inside it to `imagery_compare_dates` to see houses
+- `other_releases` names the same disaster at other publishers; `publishers_missing` names catalogs that could not be read
 
 ---
 
 ### `imagery_list_reference` <sub>tool</sub>
 
 - `topic` is `sources`, `views`, `measures`, `change_methods`, `land_cover_classes`, `licenses`, or `limits`
-- Printed from the same tables the other tools compute from
-- Which sources are there? `{ "topic": "sources" }`
-
-## Image sources
-
-| `source` | What it is | Years | Ground size of a pixel | How often and where | License |
-|:---|:---|:---|:---|:---|:---|
-| `sentinel-2` | Optical satellite | June 2015 on | 10 m | Every few days, land and coast worldwide | Copernicus Sentinel data terms |
-| `landsat` | Optical satellite, Landsat 4 to 9 | August 1982 on | 30 m | Every 8 to 16 days, land and coast worldwide | Public domain |
-| `sentinel-1` | Radar satellite | October 2014 on | 10 m | Every 6 to 12 days in most places | CC BY 4.0 |
-| `naip` | Aerial photographs | 2010 on | 0.3 to 1 m | Every 2 to 3 years, United States | Public domain |
-| `vantor` | Disaster releases | October 2021 on | 0.3 to 0.8 m | Events the publisher chose | **CC BY-NC 4.0** |
-| `maxar` | Disaster releases | June 2010 to November 2025 | 0.3 to 0.8 m | Events the publisher chose | **CC BY-NC 4.0** |
-| `planet` | Disaster releases | October 2023 on | 0.5 to 4 m | Events the publisher chose | **CC BY-NC 4.0** |
-| `openaerialmap` | Community drone, aerial, and satellite uploads | Varies | 0.01 to 4 m | Where someone uploaded | Set per image by the uploader |
-
-- CC BY-NC images may not be used commercially. They are marked `non_commercial: true`
-- Every image and every measured figure carries its license and a credit line. Show the credit line with whatever you pass on
-- Land cover is the annual map by Impact Observatory and Esri (CC BY 4.0). The long water record is JRC Global Surface Water (free with acknowledgement), and slopes come from Copernicus DEM GLO-30 (free with its notice)
-- Sentinel, Landsat, NAIP, land cover, water record, and elevation data are read from [Microsoft Planetary Computer](https://planetarycomputer.microsoft.com/); disaster and community images from [OpenAerialMap](https://openaerialmap.org/)'s API and the publishers' catalogs. When Planetary Computer does not answer, Sentinel-2 is read from [Earth Search](https://earth-search.aws.element84.com/v1)
-
-## Limits
-
-- No images of the last hours. Satellites pass every few days, and a pass appears after processing
-- No single cars or people at 10 m, and no single houses at 10 or 30 m. Those show only in the aerial, disaster, and community sources, where they cover the place
-- Cloud hides the ground from optical satellites. Radar (`view: "radar"`, `change: "new_water_radar"`) sees flood water under cloud, but not among buildings or dense trees, and not on slopes over 5%
-- Land and coast only, not the poles. Nothing before August 1982. Days are UTC
-- Areas are up to 110 km a side. A named place larger than that is cut to a 40 km square around its center, and the result says so
-- Land cover covers 2017 to 2023; the surface water record ends in December 2020
-- Planetary Computer is a preview service that Microsoft may change. Only Sentinel-2 has a second source here
-- The server returns pictures and figures. It does not say what a picture shows
-
-## Place names
-
-Place names are looked up with the public [Nominatim](https://nominatim.openstreetmap.org/) service of OpenStreetMap by default, under its [usage policy](https://operations.osmfoundation.org/policies/nominatim/). It allows one request a second for the whole server, however many callers there are, so lookups are queued and cached; reuse the returned `bbox` for further calls on the same place. To use another Nominatim-compatible geocoder, set `IMAGERY_GEOCODER_URL` to its base URL.
+- Returns the tables the other tools compute from: bands, formulas, thresholds, credit lines, caps, and accepted spellings
 
 ## Features
 
@@ -137,14 +137,17 @@ Built on [`@cyanheads/mcp-ts-core`](https://github.com/cyanheads/mcp-ts-core): s
 
 Imagery-specific:
 
-- Cloud and cover are measured over the requested area, not taken from the whole scene, where the source publishes a cloud layer
-- Pictures of a pair share one grid and one fixed stretch, so unchanged ground looks unchanged
-- A `scene_id` names one satellite pass and can be passed from one tool to the next
-- Pixel math and JPEG encoding run in the server, with no GDAL, native add-on, or scene download
+- Cloud is counted over your area wherever the source publishes a cloud layer, since a scene that is mostly clear can still hide one town
+- Before and after pictures share one grid and one fixed brightness range, so unchanged ground looks unchanged
+- Sentinel, Landsat, NAIP, and land cover data come from [Microsoft Planetary Computer](https://planetarycomputer.microsoft.com/), a preview service. When it does not answer, Sentinel-2 is read from [Earth Search](https://earth-search.aws.element84.com/v1); the others have no second copy
+- Disaster and community images come from the [OpenAerialMap](https://openaerialmap.org/) API, and disaster events from the publishers' own catalogs
+- Place names are looked up in OpenStreetMap's public [Nominatim](https://nominatim.openstreetmap.org/) service, one a second for all callers together ([usage policy](https://operations.osmfoundation.org/policies/nominatim/)). Reuse the returned `bbox` for more calls on a place, or set `IMAGERY_GEOCODER_URL` to another geocoder
+- Three calls work on pictures or measurements at once. Up to 20 more wait, for 10 seconds at most, then fail with `server_busy`
 
 Agent-friendly output:
 
-- Provenance: `credit`, `license`, `non_commercial`, `served_by`, and `source_urls` on images; `method` with formula, threshold, scene IDs, and caveat on measurements
+- Provenance: pictures carry `credit`, `license`, `non_commercial`, and `source_urls`; measurements carry a `method` with formula, threshold, scene IDs, and caveat. Show the credit line with whatever you pass on
+- Pictures arrive as image blocks, and `block` in each image record says which is which. The server never says what a picture shows; that reading is the client's
 - Partial results say so: `complete: false` with a `notice` naming what is missing and the next call to make
 - Typed failures with a recovery hint, such as `ambiguous_place` with its candidates, `area_too_large`, `unknown_scene`, and `source_unavailable`
 
@@ -239,10 +242,11 @@ The image defaults to HTTP transport, stateless session mode, and logs to `/var/
 
 | Directory | Purpose |
 |:---|:---|
-| `src/index.ts` | `createApp()` entry point. Registers the tools and starts the services. |
+| `src/index.ts` | `createApp()` entry point. Registers the tools, published skill, and services. |
+| `skills/` | Published operational skill (`satellite-imagery-guide`) for agents calling the `imagery_*` tools. |
 | `src/config` | The two `IMAGERY_*` settings, validated with Zod. |
 | `src/mcp-server/tools` | Tool definitions (`definitions/*.tool.ts`) and the steps behind them. |
-| `src/services` | Catalog search, pixel reads, raster math, place lookup, and the reference tables. |
+| `src/services` | Catalog search, pixel reads, raster math, place lookup, disaster events, land cover, the water record, and the reference tables. |
 | `tests/` | Tests, mirroring the `src/` structure. |
 | `docs/design.md` | How the tools and methods work, and why. |
 
@@ -266,4 +270,4 @@ bun run test
 
 ## License
 
-This project is licensed under the Apache 2.0 License. See the [LICENSE](./LICENSE) file for details. Images and data keep the licenses of their sources, listed above.
+This project is licensed under the Apache 2.0 License. See the [LICENSE](./LICENSE) file for details. Images keep the licenses of their sources, listed under [Image sources](#image-sources).

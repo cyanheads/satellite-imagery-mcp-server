@@ -17,6 +17,7 @@ await createApp({
   sessionMode: 'stateless',
   usageReporting: { endpoint: 'https://telemetry.cyanheads.com/v1/reports' },
   tools: allToolDefinitions,
+  skills: 'skills',
   setup() {
     getServerConfig();
     initServices();

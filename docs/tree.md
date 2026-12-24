@@ -1,6 +1,6 @@
 # satellite-imagery-mcp-server - Directory Structure
 
-Generated on: 2026-12-24 12:48:30
+Generated on: 2026-12-24 19:31:15
 
 ```text
 satellite-imagery-mcp-server/
@@ -135,6 +135,9 @@ satellite-imagery-mcp-server/
 │   ├── prune-musl-packages.ts
 │   ├── release-github.ts
 │   └── tree.ts
+├── skills/
+│   └── satellite-imagery-guide/
+│       └── SKILL.md
 ├── src/
 │   ├── config/
 │   │   └── server-config.ts
@@ -191,6 +194,7 @@ satellite-imagery-mcp-server/
 │   │   │       ├── in-turn.ts
 │   │   │       ├── inputs.ts
 │   │   │       ├── measured-area.ts
+│   │   │       ├── missing-disasters.ts
 │   │   │       ├── newest-passes.ts
 │   │   │       ├── outputs.ts
 │   │   │       ├── paging.ts
@@ -373,6 +377,7 @@ satellite-imagery-mcp-server/
 │   │       ├── find-scenes/
 │   │       │   ├── list-notices.test.ts
 │   │       │   ├── list-request.test.ts
+│   │       │   ├── scene-files.test.ts
 │   │       │   └── side-by-side.test.ts
 │   │       ├── get-image/
 │   │       │   └── image-notices.test.ts
@@ -451,6 +456,7 @@ satellite-imagery-mcp-server/
 │   │   │   ├── pixel-groups.test.ts
 │   │   │   ├── radar-change.test.ts
 │   │   │   ├── reflectance.test.ts
+│   │   │   ├── slope.test.ts
 │   │   │   ├── stretch.test.ts
 │   │   │   └── sunlight.test.ts
 │   │   ├── reference/
