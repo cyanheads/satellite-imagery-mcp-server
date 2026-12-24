@@ -15,7 +15,6 @@ import {
   unreadNotice,
 } from '@/mcp-server/tools/get-image/image-notices.js';
 import {
-  finishedLookup,
   missingSharperNotice,
   searchSharper,
   sharperThan,
@@ -36,6 +35,7 @@ import {
   SourceChoiceSchema,
   ViewSchema,
 } from '@/mcp-server/tools/shared/inputs.js';
+import { missingDisasters } from '@/mcp-server/tools/shared/missing-disasters.js';
 import { newestPasses } from '@/mcp-server/tools/shared/newest-passes.js';
 import {
   AREA_ERRORS,
@@ -53,10 +53,12 @@ import { pictureBlocks } from '@/mcp-server/tools/shared/picture.js';
 import {
   cutPlaceNotice,
   cutSearchNotice,
+  reachedPartHint,
   viewProblem,
 } from '@/mcp-server/tools/shared/picture-notices.js';
 import { passAsRead } from '@/services/pixels/earth-search-copy.js';
 import {
+  isPublisher,
   LIMITS,
   SOURCE_ALIASES,
   SOURCES,
@@ -64,20 +66,37 @@ import {
   VIEW_ALIASES,
 } from '@/services/reference/reference-tables.js';
 import { getServices } from '@/services/registry.js';
-import { startBeside } from '@/services/selection/beside.js';
+import { settledLookup, startBeside } from '@/services/selection/beside.js';
 import { defaultView, sourceGroups } from '@/services/selection/search-scope.js';
 import { startCallBudget } from '@/services/shared/call-budget.js';
 import type { SceneSource, SeenPass } from '@/services/types.js';
 
 const SharperSchema = z
   .object({
-    scene_id: z.string().describe('Pass it with the same area to imagery_get_image.'),
+    scene_id: z
+      .string()
+      .describe(
+        'Pass it to imagery_get_image with the same area, or with covers_bbox as bbox when that is given.',
+      ),
     date: z.string().describe('UTC date of the image.'),
     m_per_px: z.number().describe('Ground size of one pixel in meters.'),
+    covers_area_percent: z
+      .number()
+      .optional()
+      .describe(
+        'Share of the area inside the outline of the image, an estimate. 0 means under about 1%.',
+      ),
+    covers_bbox: z
+      .array(z.number())
+      .length(4)
+      .optional()
+      .describe(
+        `Box around the part of the area that the image reaches, as [west, south, east, north]. Pass it as bbox, without the other area fields, to see the image there. Absent when that box is ${THRESHOLDS.usableCoverPercent}% of the area or more.`,
+      ),
     license: z.string().describe('License of the image.'),
     non_commercial: z.boolean().describe('True when the license forbids commercial use.'),
   })
-  .describe('A sharper image that touches the area. Its cover was not measured.');
+  .describe('A sharper image that touches the area. It was not read.');
 
 /** Shows one place on one date. */
 export const getImageTool = tool('imagery_get_image', {
@@ -209,14 +228,27 @@ export const getImageTool = tool('imagery_get_image', {
             },
           );
         }
-        throw ctx.fail('unknown_scene', `${named.sceneId} holds no image of this area.`);
+        throw ctx.fail(
+          'unknown_scene',
+          `${named.sceneId} holds no image of this area.`,
+          reachedPartHint(named, area),
+        );
       }
 
-      // The lookup never holds a picture back. Without a picture it is the best answer left.
-      const sharper = finishedLookup(shown ? sharperLookup.ended : await sharperLookup.end(), ctx);
+      // The lookup never holds a picture back for long. Without a picture it is the best answer left.
+      const sharperOutcome = shown
+        ? await sharperLookup.endWithin(LIMITS.besideWaitMs)
+        : await sharperLookup.end();
+      const sharper = settledLookup(sharperOutcome, ctx, 'The lookup of sharper images failed.');
       // Without any pass, the advice depends on whether the area has one at another date.
       const isEmpty = candidates.passes.length === 0;
-      const newest = isEmpty ? await newestPasses(area, budget, ctx) : undefined;
+      const searchedPublishers = candidates.searched.filter(isPublisher);
+      const [newest, missingReleases] = isEmpty
+        ? await Promise.all([
+            newestPasses(area, budget, ctx),
+            missingDisasters(area, searchedPublishers, budget, ctx),
+          ])
+        : [undefined, []];
       ctx.signal.throwIfAborted();
       const asked = {
         choice,
@@ -233,7 +265,7 @@ export const getImageTool = tool('imagery_get_image', {
         cutPlaceNotice(area),
         ...(shown
           ? shownNotices(shown, candidates, rejected, asked)
-          : nothingNotices(candidates, asked, newest)),
+          : nothingNotices(candidates, asked, newest, missingReleases)),
         isUnread ? unreadNotice(picked.notChecked) : undefined,
         cutSearchNotice(candidates.completeBackTo),
         missingSharperNotice(sharper),
@@ -263,7 +295,11 @@ export const getImageTool = tool('imagery_get_image', {
         skipped: rejected.map(skippedOutput),
         not_checked: picked.notChecked,
         ...(sharper && {
-          sharper: sharperThan(shown?.pass.nativeM ?? coarsestOf(candidates.searched), sharper),
+          sharper: sharperThan(
+            shown?.pass.nativeM ?? coarsestOf(candidates.searched),
+            sharper,
+            area,
+          ),
         }),
       };
     } catch (error) {
@@ -320,7 +356,15 @@ function coarsestOf(sources: readonly SceneSource[]): number {
 function sharperLines(sharper: z.infer<typeof SharperSchema>[] | undefined): string[] {
   if (!sharper) return ['- sharper: not available'];
   if (sharper.length === 0) return ['- sharper: none'];
-  return sharper.map(({ date, license, m_per_px, non_commercial, scene_id }) =>
-    fieldLine({ scene_id, date, m_per_px, license, non_commercial }),
+  return sharper.map((image) =>
+    fieldLine({
+      scene_id: image.scene_id,
+      date: image.date,
+      m_per_px: image.m_per_px,
+      covers_area_percent: image.covers_area_percent,
+      covers_bbox: image.covers_bbox,
+      license: image.license,
+      non_commercial: image.non_commercial,
+    }),
   );
 }

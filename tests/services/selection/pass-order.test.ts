@@ -4,14 +4,26 @@
  */
 
 import { describe, expect, it } from 'vitest';
+import { sharperThan } from '@/mcp-server/tools/get-image/sharper.js';
+import { reachedPartHint } from '@/mcp-server/tools/shared/picture-notices.js';
 import { groupPasses } from '@/services/catalog/pass-grouping.js';
+import { ringOfBox } from '@/services/geo/footprint.js';
 import {
   clearestWithinFirst,
+  coverByOutline,
   coveringFirst,
   isLikelyToCover,
   nearestFirst,
+  partReached,
 } from '@/services/selection/pass-order.js';
-import type { Bbox, CatalogRecord, Pass, ResolvedArea, SceneSource } from '@/services/types.js';
+import type {
+  Bbox,
+  CatalogRecord,
+  Pass,
+  Position,
+  ResolvedArea,
+  SceneSource,
+} from '@/services/types.js';
 import { areaOf } from '../../helpers/areas.js';
 import { recordedItem, recordFrom } from '../../helpers/catalog.js';
 
@@ -36,6 +48,65 @@ function passAt(takenAt: string, sceneCloudPercent?: number): Pass {
     ...(sceneCloudPercent !== undefined && { sceneCloudPercent }),
   };
 }
+
+/** A pass whose one record has this outline. */
+function outlinedBy(...ring: Position[]): Pass {
+  const [record] = LANDSAT!.records;
+  return { ...LANDSAT!, records: [{ ...record!, footprint: [ring] }] };
+}
+
+/** A pass whose one record has the outline of a box. */
+const boxed = (bbox: Bbox): Pass => outlinedBy(...ringOfBox(bbox));
+
+describe('the part of an area that a pass reaches', () => {
+  it('is the box of an upload too small to show in the area', () => {
+    const drone = boxed([-0.4201, 39.4152, -0.4199, 39.4155]);
+    expect(partReached(drone, AREA)).toEqual([-0.4201, 39.4152, -0.4199, 39.4155]);
+    // The next call that the failure of a named pass offers, and the entry of a sharper image.
+    expect(reachedPartHint(drone, AREA).recovery?.hint).toContain(
+      'Pass bbox as [-0.4201, 39.4152, -0.4199, 39.4155], without the other area fields',
+    );
+    const lookup = { failed: [], passes: [{ ...drone, source: 'naip' as const }] };
+    expect(sharperThan(60, lookup, AREA)).toMatchObject([
+      { covers_area_percent: 0, covers_bbox: [-0.4201, 39.4152, -0.4199, 39.4155] },
+    ]);
+  });
+
+  it('ends at the edge of the area', () => {
+    expect(partReached(boxed([-0.5, 39.42, -0.41, 39.5]), AREA)).toEqual([
+      -0.424, 39.42, -0.41, 39.426,
+    ]);
+  });
+
+  it('is what a scene holds whose edge runs aslant through the area, not the box of the scene', () => {
+    // The edge climbs by one degree of latitude for each of longitude and enters the area at its south side.
+    const scene = outlinedBy([-1, 38.824], [0, 39.824], [0, 38], [-1, 38], [-1, 38.824]);
+    expect(partReached(scene, AREA)).toEqual([-0.414, 39.41, -0.408, 39.416]);
+  });
+
+  it('is found on both sides of the 180° meridian', () => {
+    const area = areaOf([179.9, 10, -179.9, 10.2], { widthKm: 21.9, heightKm: 22.1 });
+    expect(partReached(boxed([-179.99, 10.1, -179.95, 10.15]), area)).toEqual([
+      -179.99, 10.1, -179.95, 10.15,
+    ]);
+    expect(partReached(boxed([179.95, 10.1, 180.05, 10.15]), area)).toEqual([
+      179.95, 10.1, -179.95, 10.15,
+    ]);
+  });
+
+  it('is not given for a pass over the whole area, nor for one beside it', () => {
+    expect(partReached(boxed([-0.5, 39.3, -0.3, 39.5]), AREA)).toBeUndefined();
+    expect(partReached(boxed([-0.408, 39.41, -0.3, 39.426]), AREA)).toBeUndefined();
+    expect(reachedPartHint(boxed([-0.5, 39.3, -0.3, 39.5]), AREA)).toEqual({});
+  });
+
+  it('is not given when its box is nearly the area, whose gaps then lie inside it', () => {
+    // Half of the area, on one side of its diagonal.
+    const half = outlinedBy([-0.424, 39.41], [-0.408, 39.426], [-0.408, 39.41], [-0.424, 39.41]);
+    expect(coverByOutline(half, AREA)).toBeCloseTo(50, -1);
+    expect(partReached(half, AREA)).toBeUndefined();
+  });
+});
 
 const timesOf = (passes: Pass[]) => passes.map(({ takenAt }) => takenAt);
 

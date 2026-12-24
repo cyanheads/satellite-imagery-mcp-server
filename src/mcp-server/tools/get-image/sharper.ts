@@ -4,10 +4,9 @@
  */
 
 import type { Context } from '@cyanheads/mcp-ts-core';
-import { McpError } from '@cyanheads/mcp-ts-core/errors';
 import { windowAround } from '@/mcp-server/tools/get-image/find-picture.js';
 import { type DateSpan, utcDay } from '@/mcp-server/tools/shared/dates.js';
-import { roundPixelM } from '@/mcp-server/tools/shared/outputs.js';
+import { roundPercent, roundPixelM } from '@/mcp-server/tools/shared/outputs.js';
 import { listed } from '@/mcp-server/tools/shared/picture-notices.js';
 import {
   isNonCommercial,
@@ -16,8 +15,7 @@ import {
   SOURCES,
 } from '@/services/reference/reference-tables.js';
 import { getServices } from '@/services/registry.js';
-import type { Outcome } from '@/services/selection/beside.js';
-import { nearestFirst } from '@/services/selection/pass-order.js';
+import { coverByOutline, nearestFirst, partReached } from '@/services/selection/pass-order.js';
 import type { CallBudget } from '@/services/shared/call-budget.js';
 import type { PassSearch, ResolvedArea, SceneSource } from '@/services/types.js';
 
@@ -47,21 +45,6 @@ export async function searchSharper(
   return { failed, passes: nearestFirst(passes, requested) };
 }
 
-/** What the lookup found, or `undefined` when it is still running or an image service failed it. */
-export function finishedLookup(
-  outcome: Outcome<SharperLookup> | undefined,
-  { log, signal }: Pick<Context, 'log' | 'signal'>,
-): SharperLookup | undefined {
-  if (!outcome) return;
-  if ('value' in outcome) return outcome.value;
-  signal.throwIfAborted();
-  const { failure } = outcome;
-  // The end of the call's time arrives as an abort reason, which is a DOMException.
-  if (!(failure instanceof McpError || failure instanceof DOMException)) throw failure;
-  log.warning('The lookup of sharper images failed.', { reason: failure.message });
-  return;
-}
-
 /** Says which sources the list of sharper images lacks. */
 export function missingSharperNotice(lookup: SharperLookup | undefined): string | undefined {
   const missing = lookup?.failed ?? SHARP_SOURCES;
@@ -70,16 +53,22 @@ export function missingSharperNotice(lookup: SharperLookup | undefined): string 
   return `Sharper images from ${names} are not listed, because the lookup did not finish. Call imagery_find_scenes with sources set to ${names} for them.`;
 }
 
-/** The nearest image of each source whose pixels are finer than the size given in meters. */
-export function sharperThan(pixelM: number, { passes }: SharperLookup) {
+/** The nearest image of each source whose pixels are finer than the size given in meters, with the part of the area its outline reaches. */
+export function sharperThan(pixelM: number, { passes }: SharperLookup, area: ResolvedArea) {
   const finer = passes.filter(({ nativeM }) => nativeM < pixelM);
   return SHARP_SOURCES.flatMap((source) => finer.find((pass) => pass.source === source) ?? [])
     .slice(0, LIMITS.maxSharper)
-    .map(({ license, nativeM, sceneId, takenAt }) => ({
-      scene_id: sceneId,
-      date: utcDay(takenAt),
-      m_per_px: roundPixelM(nativeM),
-      license,
-      non_commercial: isNonCommercial(license),
-    }));
+    .map((pass) => {
+      const { license, nativeM, sceneId, takenAt } = pass;
+      const part = partReached(pass, area);
+      return {
+        scene_id: sceneId,
+        date: utcDay(takenAt),
+        m_per_px: roundPixelM(nativeM),
+        covers_area_percent: roundPercent(coverByOutline(pass, area)),
+        ...(part && { covers_bbox: [...part] }),
+        license,
+        non_commercial: isNonCommercial(license),
+      };
+    });
 }

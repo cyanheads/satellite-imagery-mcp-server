@@ -14,6 +14,7 @@ import {
   type Fragments,
   isCloudJudged,
   listed,
+  missingReleasesNotice,
   neverHereNotice,
   outOfRangeNotice,
   radarAdvice,
@@ -22,8 +23,14 @@ import {
   unknownCloudNotice,
 } from '@/mcp-server/tools/shared/picture-notices.js';
 import { passAsRead } from '@/services/pixels/earth-search-copy.js';
-import { LIMITS, SOURCES, THRESHOLDS } from '@/services/reference/reference-tables.js';
-import type { AreaCheck, Pass, SceneSource, SourceChoice } from '@/services/types.js';
+import { isPublisher, LIMITS, SOURCES, THRESHOLDS } from '@/services/reference/reference-tables.js';
+import type {
+  AreaCheck,
+  MissingRelease,
+  Pass,
+  SceneSource,
+  SourceChoice,
+} from '@/services/types.js';
 
 /** What the caller asked for, as far as the notice repeats it. */
 export interface Asked {
@@ -43,6 +50,7 @@ export function nothingNotices(
   { copies, searched, window }: Candidates,
   { requested, searchDays }: Asked,
   newest: ReadonlyMap<SceneSource, Pass> | undefined,
+  missingReleases: readonly MissingRelease[] = [],
 ): Fragments {
   const outOfRange = outOfRangeNotice(searched, window.from, window.to);
   const isLatest = requested?.kind === 'latest';
@@ -52,7 +60,7 @@ export function nothingNotices(
   if (isNeverHere) {
     const others = [...(newest?.keys() ?? [])];
     return [
-      neverHereNotice(searched),
+      neverHereNotice(searched, missingReleases),
       ...copiesNotices(copies),
       others.length > 0
         ? `Set source to ${listed(others, 'disjunction')}, which ${others.length > 1 ? 'have' : 'has'} images here.`
@@ -78,6 +86,16 @@ export function nothingNotices(
     ];
   }
   const names = listed(searched, 'conjunction');
+  if (searched.some(isPublisher)) {
+    const scope = isLatest ? 'of this area' : `of this area near ${date}`;
+    return [
+      `The searched OpenAerialMap catalog holds no ${listed(searched, 'disjunction')} image ${scope}.`,
+      missingReleasesNotice(missingReleases),
+      outOfRange,
+      ...copiesNotices(copies),
+      `Call imagery_find_scenes with sources set to ${names} for the dates in the searched copy, or set source to auto.`,
+    ];
+  }
   const [has, it] = searched.length > 1 ? ['have', 'they have'] : ['has', 'it has'];
   return [
     `${names} ${has} no image of this area ${isLatest ? 'at all' : `near ${date}`}.`,
@@ -107,9 +125,9 @@ export function shownNotices(
   ];
 }
 
-/** Says how many passes were left unread, when none of those read is good enough. */
+/** Says how many passes were left unread, when none of those read is good enough. They are the last in the order, so a smaller `search_days` would only drop them. */
 export function unreadNotice(notChecked: number): string {
-  return `${notChecked} more passes in the window were not read; shorten search_days or move date to reach them.`;
+  return `${notChecked} more passes in the window were not read. Set date to another day to reach them, or call imagery_find_scenes with max_area_cloud to list the clear ones.`;
 }
 
 /** Says which uploads were left out because a publisher's own collection holds the original. */

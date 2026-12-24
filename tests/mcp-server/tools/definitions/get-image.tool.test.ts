@@ -11,6 +11,12 @@ import { disposeServices, initServices } from '@/services/init-services.js';
 import { catalogOf, HOT, type Item, PLANETARY, searchIn } from '../../../helpers/catalog.js';
 import { runToEnd } from '../../../helpers/clock.js';
 import {
+  documentsOf,
+  MAXAR_FILES,
+  MAXAR_URL,
+  recordedCatalogs,
+} from '../../../helpers/disasters.js';
+import {
   EARTH_SEARCH,
   earthItem,
   earthSearchOf,
@@ -18,7 +24,7 @@ import {
 } from '../../../helpers/earth-search.js';
 import { body, delayed, FakeNetwork, json, silent, status } from '../../../helpers/fake-network.js';
 import { useFreshClock } from '../../../helpers/fresh-clock.js';
-import { GEOCODER, recordedPlace } from '../../../helpers/geocoder.js';
+import { GEOCODER, match, recordedPlace } from '../../../helpers/geocoder.js';
 import { decodeJpeg, pixelAt } from '../../../helpers/jpeg.js';
 import { npyFile } from '../../../helpers/npy.js';
 import { openTiles } from '../../../helpers/open-tiles.js';
@@ -31,7 +37,7 @@ import {
   servePainted,
 } from '../../../helpers/painted-scenes.js';
 import { cropIn, HOT_CROPS, PLANETARY_CROPS } from '../../../helpers/renderer.js';
-import { PAIPORTA } from '../../../helpers/scenes.js';
+import { cropsOf, PAIPORTA } from '../../../helpers/scenes.js';
 import {
   fillRasterSlots,
   SHARED_REASONS,
@@ -409,7 +415,7 @@ describe('without a usable pass', () => {
     expect(part.result).toMatchObject({ status: 'usable', scene: { covers_area_percent: 100 } });
   });
 
-  it('counts the passes past the fortieth, and a shorter search reaches them', async () => {
+  it('counts the passes past the fortieth, and another date reaches them', async () => {
     const cloudy = Array.from({ length: 45 }, (_, index) =>
       sentinel2(daysAgo(index + 1), { cloud: 100 }),
     );
@@ -418,11 +424,10 @@ describe('without a usable pass', () => {
     expect(result).toMatchObject({ status: 'best_available', not_checked: 6, complete: false });
     expect(result.skipped).toHaveLength(39);
     expect(result.notice).toContain(
-      '6 more passes in the window were not read; shorten search_days or move date to reach them.',
+      '6 more passes in the window were not read. Set date to another day to reach them, or call imagery_find_scenes with max_area_cloud to list the clear ones.',
     );
-    expect((await get({ search_days: 3, date: daysAgo(47) })).result.scene?.scene_id).toBe(
-      s2Id(daysAgo(46)),
-    );
+    const other = await get({ bbox: STRIP, search_days: 50, date: daysAgo(47) });
+    expect(other.result.scene?.scene_id).toBe(s2Id(daysAgo(46)));
   });
 });
 
@@ -501,7 +506,39 @@ describe('without any pass', () => {
       'naip has no image of this area near 2018-06-01 to 2018-06-30. Call imagery_find_scenes with sources set to naip for every date it has, or set source to auto.',
     );
     expect((await get({ source: 'disaster_release' })).result.notice).toBe(
-      'vantor, maxar, and planet have no image of this area at any date. Their coverage: Places hit by disasters the publisher chose. Set source to naip, which has images here.',
+      'The searched OpenAerialMap catalog holds no vantor, maxar, or planet image of this area. Their coverage: Places hit by disasters the publisher chose. Set source to naip, which has images here.',
+    );
+  });
+
+  it('names a verified missing disaster event and never says "at all" or "for every date it has" for publishers', async () => {
+    const catalogs = recordedCatalogs();
+    serve(painted('naipWest', '2025-10-07'));
+    network.on(MAXAR_FILES, documentsOf(catalogs));
+
+    // disaster_release over STRIP (inside Floods-Spain-Oct24) with no HOT Maxar scenes.
+    const missing = await get({ source: 'disaster_release' });
+    expect(missing.result.notice).not.toMatch(/at any date|at all|for every date/);
+    expect(missing.result.notice).toContain(
+      'The searched OpenAerialMap catalog holds no vantor, maxar, or planet image of this area.',
+    );
+    expect(missing.result.notice).toContain(
+      `Listed event missing from the searched copy here: maxar/Floods-Spain-Oct24 (${MAXAR_URL}/Floods-Spain-Oct24/collection.json).`,
+    );
+  });
+
+  it('uses searched-copy wording and out-of-range copy note on a date-scoped publisher miss', async () => {
+    // Date-scoped maxar call when a later maxar scene exists (>1100 days away) and the searched window lies before 2010-06.
+    serve(painted('maxar', '2024-10-31'));
+    const dated = await get({ source: 'maxar', date: '2005-01' });
+    expect(dated.result.notice).not.toMatch(/at any date|at all|for every date/);
+    expect(dated.result.notice).toContain(
+      'The searched OpenAerialMap catalog holds no maxar image of this area near 2005-01-01 to 2005-01-31.',
+    );
+    expect(dated.result.notice).toContain(
+      'maxar images in the searched OpenAerialMap copy run from 2010-06 to 2025-11',
+    );
+    expect(dated.result.notice).toContain(
+      'Call imagery_find_scenes with sources set to maxar for the dates in the searched copy, or set source to auto.',
     );
   });
 
@@ -712,10 +749,98 @@ describe('sharper images', () => {
     expect(result).toMatchObject({ status: 'none', complete: true });
     expect(result.sharper).toHaveLength(4);
   });
+
+  it('waits briefly for sharper images that finish within one second, and keeps them on a repeated call', async () => {
+    serve(sentinel2('2024-10-26'), ...sharp);
+    network.on(HOT, delayed(400, catalogOf(sharp.map(({ item }) => item))));
+    const first = await get({ scene_id: s2Id('2024-10-26') });
+    expect(first.result.complete).toBe(true);
+    expect(first.result.sharper).toHaveLength(4);
+    expect(first.elapsedMs).toBeLessThanOrEqual(1000);
+
+    const sentBeforeRepeat =
+      network.sentTo(PLANETARY).length +
+      network.sentTo(HOT).length +
+      network.sentTo(PLANETARY_CROPS).length +
+      network.sentTo(HOT_CROPS).length;
+    const second = await get({ scene_id: s2Id('2024-10-26') });
+    const sentAfterRepeat =
+      network.sentTo(PLANETARY).length +
+      network.sentTo(HOT).length +
+      network.sentTo(PLANETARY_CROPS).length +
+      network.sentTo(HOT_CROPS).length;
+    expect(second.result.complete).toBe(true);
+    expect(second.result.sharper).toEqual(first.result.sharper);
+    expect(sentAfterRepeat - sentBeforeRepeat).toBe(0);
+  });
+
+  it('bounds the wait for a slow sharper lookup to one second', async () => {
+    serve(sentinel2('2026-12-18'));
+    network.on(HOT, silent());
+    const { elapsedMs, result } = await get({ scene_id: s2Id('2026-12-18') });
+    expect(elapsedMs).toBeLessThanOrEqual(1000);
+    expect(result).toMatchObject({ status: 'usable', complete: false });
+    expect(result).not.toHaveProperty('sharper');
+    expect(result.notice).toContain('Sharper images from');
+  });
+
+  it('returns the finished picture when the call deadline runs out during the sharper wait', async () => {
+    const clear = sentinel2(daysAgo(5), { cloud: 0 });
+    const timed = [
+      ...Array.from({ length: 4 }, (_, index) => sentinel2(daysAgo(index + 1), { cloud: 100 })),
+      clear,
+    ];
+    serve(...timed);
+    network.on(GEOCODER, delayed(7000, json([match('Paiporta, Valencia, Spain', PAIPORTA)])));
+    network.on(PLANETARY, delayed(7000, catalogOf(timed.map(({ item }) => item))));
+    const checkCrops = delayed(7000, cropsOf(timed));
+    const renderCrop = delayed(19_500, body(pictureOf(clear)));
+    network.on(PLANETARY_CROPS, (request) =>
+      (cropIn(request).format === 'jpg' ? renderCrop : checkCrops)(request),
+    );
+    // Paginate HOT at 7 s/page with a non-empty feature so sharperLookup stays in-flight past 49.5 s.
+    const filler = painted('maxar', '2024-10-31').item;
+    let page = 0;
+    network.on(
+      HOT,
+      delayed(7000, (request) =>
+        json({
+          features: [{ ...filler, id: `${filler.id}-${++page}` }],
+          links: [{ rel: 'next', method: 'GET', href: `https://${HOT}?token=p${page}` }],
+        })(request),
+      ),
+    );
+    // 7 s geocode + 7 s search + 7 s round-1 checks + 7 s clear SCL + 7 s damage check + 14.5 s jpg = 49.5 s, leaving 500 ms before the 50 s deadline.
+    const { elapsedMs, result } = await callTool<Shown>(
+      getImageTool,
+      { place: 'Paiporta', source: 'sentinel-2', size_px: 100 },
+      undefined,
+      runToEnd,
+    );
+    expect(elapsedMs).toBe(50_000);
+    expect(result.status).toBe('usable');
+    expect(result.complete).toBe(false);
+    expect(result).not.toHaveProperty('sharper');
+    expect(result.notice).toContain('Sharper images from');
+  });
+
+  it('cancels the sharper wait immediately when the caller leaves', async () => {
+    serve(sentinel2('2026-12-18'));
+    network.on(HOT, silent());
+    const client = new AbortController();
+    setTimeout(() => client.abort(), 200);
+    const { code, elapsedMs } = await failingCall(
+      getImageTool,
+      { bbox: [...STRIP], size_px: 100, scene_id: s2Id('2026-12-18') },
+      client.signal,
+    );
+    expect(code).toBe(JsonRpcErrorCode.RequestCancelled);
+    expect(elapsedMs).toBeLessThan(500);
+  });
 });
 
 describe('a search cut at 10,000 records', () => {
-  it('says from which day on it is whole', async () => {
+  it('says from which day on it is whole, and an earlier date reaches the days before', async () => {
     // Forty records a day from 2026-12-22 back, all of one pass. The 10,000th is the last of the 250th day, 2026-04-17, so the 249 days from 2026-04-18 on are whole.
     const template = landsat('2026-12-20').item;
     const items = Array.from({ length: 10_040 }, (_, index): Item => {
@@ -728,17 +853,21 @@ describe('a search cut at 10,000 records', () => {
     });
     serve();
     network.on(PLANETARY, (request) => {
-      const { limit, token } = searchIn(request);
+      const { datetime, limit, token } = searchIn(request);
+      const [, until = ''] = datetime.split('/');
+      const found = items.filter(({ properties }) => String(properties.datetime) <= until);
       const start = Number(token ?? 0);
       const next = { rel: 'next', method: 'POST', body: { token: String(start + limit) } };
-      return json({ features: items.slice(start, start + limit), links: [next] })(request);
+      return json({ features: found.slice(start, start + limit), links: [next] })(request);
     });
     network.on(PLANETARY_CROPS, status(404));
     const { result } = await get({ bbox: STRIP, source: 'landsat', search_days: 400 });
     expect(result).toMatchObject({ status: 'none', complete: false, not_checked: 209 });
     expect(result.notice).toContain(
-      'The search stopped at 10000 records, so passes before 2026-04-18 are missing. Pass a smaller area or a later date to reach them.',
+      'The search stopped at 10000 records, so passes before 2026-04-18 are missing. Pass a smaller area or an earlier date to reach them.',
     );
+    const earlier = await get({ bbox: STRIP, source: 'landsat', date: '2026-04-17' });
+    expect(earlier.result.skipped.map(({ date }) => date)).toContain('2026-04-17');
   });
 });
 
