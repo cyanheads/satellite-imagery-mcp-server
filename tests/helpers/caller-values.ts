@@ -62,6 +62,10 @@ const CURSOR = mixed(
   ['next', '2'],
 );
 const FLAG = mixed([true, false], ['true', 1]);
+const ASSET = mixed(
+  ['B04', 'b08', 'SCL', 'visual', 'red', 'nir08', 'qa_pixel', 'vv', 'image', 'udm2', 'ms_analytic'],
+  ['B99', ' B04 ', '\u200B'],
+);
 
 const RING = [
   [-0.43, 39.41],
@@ -198,6 +202,7 @@ const CALLS: Readonly<Record<string, CallParts>> = {
         { weight: 1, arbitrary: mixed([[2020]], [[2017, 2024], '2017-2023', 2020, ['2020']]) },
       ),
       include_map: FLAG,
+      size_px: PIXELS,
     },
   },
   imagery_find_scenes: {
@@ -211,6 +216,7 @@ const CALLS: Readonly<Record<string, CallParts>> = {
       near_date: DAY,
       scene_ids: fc.array(SCENE, { maxLength: 4 }),
       include_files: FLAG,
+      assets: fc.array(ASSET, { maxLength: 5 }),
       limit: COUNT,
       cursor: CURSOR,
     },

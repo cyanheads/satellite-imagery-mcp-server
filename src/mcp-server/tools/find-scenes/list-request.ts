@@ -14,7 +14,7 @@ import {
 } from '@/mcp-server/tools/shared/dates.js';
 import type { SortKey } from '@/mcp-server/tools/shared/paging.js';
 import { LIMITS, SCENE_SOURCES, SOURCES } from '@/services/reference/reference-tables.js';
-import { addDays, today as todayUtc } from '@/services/shared/time.js';
+import { addDays, today as todayUtc, wholeSeconds } from '@/services/shared/time.js';
 import type { DateWindow, Pass, SceneSource } from '@/services/types.js';
 
 /** Sort place of a pass without a cloud figure: after every percentage. */
@@ -112,7 +112,11 @@ function sortKeyOf(
   nearest: DateSpan | undefined,
   sort: ListInputs['sort'],
 ): (pass: Pass) => SortKey {
-  const newest = ({ sceneId, takenAt }: Pass): SortKey => [-Date.parse(takenAt), sceneId];
+  // The two Sentinel-2 catalogs date a pass milliseconds apart. By the second it keeps its place when a later page comes from the other one.
+  const newest = ({ sceneId, takenAt }: Pass): SortKey => [
+    -Date.parse(wholeSeconds(takenAt)),
+    sceneId,
+  ];
   if (nearest) {
     return (pass) => [Math.abs(daysFrom(nearest, utcDay(pass.takenAt))), ...newest(pass)];
   }

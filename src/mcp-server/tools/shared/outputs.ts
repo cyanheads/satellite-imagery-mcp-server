@@ -103,7 +103,7 @@ export const SceneSchema = z.object({
     .length(4)
     .optional()
     .describe(
-      'Box around the covered part, as [west, south, east, north]; pass it as bbox to look at that part alone. Absent when the pass covers the whole area, or when its gaps lie all over it.',
+      'Box around the covered part, as [west, south, east, north]; pass it as bbox to look at that part alone. For an image too small to count, whose covers_area_percent is 0, it is the box of its outline here. Absent when the pass covers the whole area, or when its gaps lie all over it.',
     ),
   area_cloud_percent: z
     .number()

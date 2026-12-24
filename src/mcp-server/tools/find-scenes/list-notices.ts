@@ -5,16 +5,21 @@
 
 import type { FoundPasses } from '@/mcp-server/tools/find-scenes/find-passes.js';
 import type { PageRow, ScenePage } from '@/mcp-server/tools/find-scenes/read-page.js';
+import type { AssetFilter } from '@/mcp-server/tools/find-scenes/scene-files.js';
 import {
   type Fragments,
   listed,
+  missingReleasesNotice,
   neverHereNotice,
 } from '@/mcp-server/tools/shared/picture-notices.js';
-import type { DateWindow, Pass, SceneSource } from '@/services/types.js';
+import { isPublisher, SCENE_SOURCES } from '@/services/reference/reference-tables.js';
+import type { DateWindow, MissingRelease, Pass, SceneSource } from '@/services/types.js';
 
 /** What a page was asked to hold, as far as the notice repeats it. */
 interface PageFacts {
   readonly hasNextPage: boolean;
+  /** True for one of several pages ordered by the provider's cloud figure. */
+  readonly isPagedByCloud: boolean;
   readonly maxAreaCloud?: number | undefined;
   readonly sources: readonly SceneSource[];
 }
@@ -23,25 +28,47 @@ interface PageFacts {
  * Says that the period holds no pass, and how to reach the ones there are.
  * @param sources Sources listed that answered.
  * @param newest Newest pass of every source. `undefined` when the lookup did not finish.
+ * @param isAroundDay True when the call gave `near_date`, which then found nothing.
  */
 export function emptyNotice(
   { from, to }: DateWindow,
   sources: readonly SceneSource[],
   newest: ReadonlyMap<SceneSource, Pass> | undefined,
+  isAroundDay: boolean,
+  missingReleases: readonly MissingRelease[] = [],
 ): string {
   if (newest?.size === 0) {
+    if (sources.length > 0 && sources.every(isPublisher)) {
+      return neverHereNotice(sources, missingReleases);
+    }
+    if (sources.some(isPublisher)) {
+      const missing = missingReleasesNotice(missingReleases);
+      return [
+        'No source in the searched catalogs has an image of this area. Regular sources cover land and coast, not the poles.',
+        missing,
+      ]
+        .filter(Boolean)
+        .join(' ');
+    }
     return 'No source has an image of this area at any date. They cover land and coast, not the poles.';
   }
   const days = sources.flatMap((source) => newest?.get(source)?.takenAt.slice(0, 10) ?? []).sort();
   if (sources.length > 0 && (newest ? days.length === 0 : !from)) {
     const others = newest ? ' The newest pass of the other sources is in latest_by_source.' : '';
-    return `${neverHereNotice(sources)}${others}`;
+    return `${neverHereNotice(sources, missingReleases)}${others}`;
   }
   const [earliest] = days;
   if (!newest || !earliest) {
-    return 'No pass in this period. Set an earlier start or a later end to look further.';
+    const missing = missingReleasesNotice(missingReleases);
+    return ['No pass in this period. Set an earlier start or a later end to look further.', missing]
+      .filter(Boolean)
+      .join(' ');
   }
   const before = days.findLast((day) => from && day < from);
+  // The newest pass can be years after the period, and the passes beside it are the ones wanted.
+  if (!before && !isAroundDay) {
+    return `No pass in this period. Pass near_date as ${to}, without start and end, to list the passes nearest to it. The newest pass of each source here is in latest_by_source.`;
+  }
   const reach = before
     ? `set start to ${before} or earlier`
     : `set end to ${days.find((day) => day > to) ?? earliest} or later`;
@@ -84,7 +111,7 @@ export function foundNotices(
 /** Says what was not read over the area, and that a cloud limit left nothing. */
 export function pageNotices(
   { filteredOut, rows }: ScenePage,
-  { hasNextPage, maxAreaCloud, sources }: PageFacts,
+  { hasNextPage, isPagedByCloud, maxAreaCloud, sources }: PageFacts,
 ): Fragments {
   const count = (reason: PageRow['unread']) =>
     rows.filter(({ unread }) => unread === reason).length;
@@ -108,5 +135,65 @@ export function pageNotices(
     copies > 0
       ? `Planetary Computer did not answer, so ${copies === 1 ? '1 Sentinel-2 pass comes' : `${copies} Sentinel-2 passes come`} from the Earth Search copy.`
       : undefined,
+    copies > 0 && isPagedByCloud
+      ? 'The copy can give a pass another cloud figure, which moves it in the order of sort clearest. When the pages come from both catalogs, a pass can be on two of them or on none; with sort newest each keeps its place.'
+      : undefined,
   ];
+}
+
+/** Says that `latest_by_source` is absent because its lookup did not finish. */
+export function missingLatestNotice(
+  latest: ReadonlyMap<SceneSource, Pass> | undefined,
+): string | undefined {
+  return latest
+    ? undefined
+    : 'The newest pass of each source is not listed in latest_by_source, because the lookup did not finish.';
+}
+
+/**
+ * Reports requested `assets` names that no pass on the page has, and any source on the page that matched none of the requested names along with the asset names it does have on the page.
+ * Emits nothing when the page has no scenes.
+ */
+export function assetsNotices(
+  filter: AssetFilter,
+  availableBySource: ReadonlyMap<SceneSource, readonly string[]>,
+): Fragments {
+  if (availableBySource.size === 0) return [];
+  const allPageKeys = new Set<string>();
+  for (const assets of availableBySource.values()) {
+    for (const asset of assets) allPageKeys.add(asset.toLowerCase());
+  }
+  const unmatched = filter.names.filter((name) => !allPageKeys.has(name.toLowerCase()));
+  const emptySources = SCENE_SOURCES.filter((source) => {
+    const assets = availableBySource.get(source);
+    if (!assets) return false;
+    return !assets.some((asset) => filter.keys.has(asset.toLowerCase()));
+  });
+  return [
+    unmatched.length === 0
+      ? undefined
+      : unmatched.length === 1
+        ? `No pass on this page has an asset named ${unmatched[0]}.`
+        : `No pass on this page has assets named ${listed(unmatched, 'disjunction')}.`,
+    emptySources.length === 0 ? undefined : emptySourcesNotice(emptySources, availableBySource),
+  ];
+}
+
+function emptySourcesNotice(
+  emptySources: readonly SceneSource[],
+  availableBySource: ReadonlyMap<SceneSource, readonly string[]>,
+): string {
+  const [only] = emptySources;
+  if (emptySources.length === 1 && only) {
+    const available = availableBySource.get(only) ?? [];
+    const detail = available.length > 0 ? `available: ${available.join(', ')}` : 'no files listed';
+    return `${only} has none of the requested assets on this page (${detail}).`;
+  }
+  const details = emptySources
+    .map((source) => {
+      const available = availableBySource.get(source) ?? [];
+      return `${source} (${available.length > 0 ? available.join(', ') : 'no files listed'})`;
+    })
+    .join('; ');
+  return `${listed(emptySources, 'conjunction')} have none of the requested assets on this page. Available assets: ${details}.`;
 }

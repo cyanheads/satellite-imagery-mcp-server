@@ -90,6 +90,7 @@ const TOPICS: [topic: string, ids: string[]][] = [
       'max_points',
       'limit',
       'scene_ids',
+      'assets',
       'catalog_search',
       'pixels_measured',
       'time',
@@ -146,7 +147,9 @@ describe('imagery_list_reference', () => {
     expect(fact('sentinel-2', 'also accepted')).toBe('sentinel2, s2');
     expect(fact('landsat', 'dates')).toBe('1982-08 to today');
     expect(fact('landsat', 'also accepted')).toBeUndefined();
-    expect(fact('maxar', 'dates')).toBe('2010-06 to 2025-11');
+    expect(fact('maxar', 'dates')).toBe(
+      '2010-06 to 2025-11 (end of the searched OpenAerialMap copy)',
+    );
     expect(fact('maxar', 'pixel size')).toBe('0.3 to 0.8 m');
     expect(fact('maxar', 'searched')).toBe(
       '1100 days either side of a date, and without a limit for latest',
@@ -262,9 +265,11 @@ describe('imagery_list_reference', () => {
     expect(fact('area', 'smallest')).toBe('0.1 km; a smaller box is padded to it');
     expect(fact('dates', 'earliest')).toBe('1982-08-01');
     expect(fact('size_px', 'largest')).toBe('2048');
+    expect(fact('size_px', 'maps')).toBe('1024 at most');
     expect(fact('search_days', 'default in imagery_compare_dates')).toBe('45 a side');
     expect(fact('passes_read', 'imagery_find_scenes')).toBe('3 for each row of limit');
     expect(fact('limit', 'imagery_find_disasters')).toBe('up to 100, default 10');
+    expect(fact('assets', 'largest')).toBe('50');
     expect(fact('time', 'call')).toBe('50 s');
     expect(fact('time', 'picture or band read')).toBe('25 s with retries');
     expect(fact('calls_at_once', 'pictures and measurements')).toBe(

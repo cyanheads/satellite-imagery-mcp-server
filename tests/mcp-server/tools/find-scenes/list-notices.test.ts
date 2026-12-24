@@ -5,9 +5,16 @@
 
 import { describe, expect, it } from 'vitest';
 import type { FoundPasses } from '@/mcp-server/tools/find-scenes/find-passes.js';
-import { foundNotices, pageNotices } from '@/mcp-server/tools/find-scenes/list-notices.js';
+import {
+  assetsNotices,
+  emptyNotice,
+  foundNotices,
+  missingLatestNotice,
+  pageNotices,
+} from '@/mcp-server/tools/find-scenes/list-notices.js';
 import type { PageRow } from '@/mcp-server/tools/find-scenes/read-page.js';
-import type { Pass } from '@/services/types.js';
+import { assetFilterOf } from '@/mcp-server/tools/find-scenes/scene-files.js';
+import type { Pass, SceneSource } from '@/services/types.js';
 
 const FOUND: FoundPasses = {
   copies: new Map(),
@@ -30,7 +37,7 @@ const page = (
 ) =>
   pageNotices(
     { filteredOut, passed: filteredOut + rows.length, rows },
-    { hasNextPage: false, sources: ['sentinel-2'], ...facts },
+    { hasNextPage: false, isPagedByCloud: false, sources: ['sentinel-2'], ...facts },
   ).filter(Boolean);
 
 describe('what was left out of a list', () => {
@@ -130,5 +137,95 @@ describe('what is missing on a page', () => {
       'More passes follow on the page of next_cursor.',
     );
     expect(page([row()], 3, { maxAreaCloud: 5, hasNextPage: true })).toEqual([]);
+  });
+});
+
+describe('emptyNotice', () => {
+  const period = { from: '2025-03-01', to: '2025-11-30' };
+
+  it('keeps "at any date" for non-publisher sources when newest is empty', () => {
+    expect(emptyNotice(period, ['sentinel-2', 'landsat'], new Map(), false)).toBe(
+      'No source has an image of this area at any date. They cover land and coast, not the poles.',
+    );
+  });
+
+  it('never denies disaster publishers "at any date" even when newest is empty', () => {
+    const maxarOnly = emptyNotice(period, ['maxar'], new Map(), false);
+    expect(maxarOnly).not.toContain('at any date');
+    expect(maxarOnly).toContain('searched OpenAerialMap catalog');
+
+    const mixedWithEmptyNewest = emptyNotice(period, ['sentinel-2', 'maxar'], new Map(), false);
+    expect(mixedWithEmptyNewest).not.toContain('at any date');
+  });
+});
+
+describe('missingLatestNotice', () => {
+  it('is absent when latest_by_source settled (even empty), and explains when missing', () => {
+    expect(missingLatestNotice(new Map())).toBeUndefined();
+    expect(missingLatestNotice(undefined)).toBe(
+      'The newest pass of each source is not listed in latest_by_source, because the lookup did not finish.',
+    );
+  });
+});
+
+describe('assetsNotices', () => {
+  const filter = (names: string[]) => assetFilterOf(names)!;
+  const notice = (names: string[], available: [SceneSource, readonly string[]][]) =>
+    assetsNotices(filter(names), new Map(available)).filter(Boolean);
+
+  it('is silent on an empty page or when every requested name and source matched', () => {
+    expect(notice(['B04', 'bogus'], [])).toEqual([]);
+    expect(
+      notice(
+        ['b04', 'RED'],
+        [
+          ['sentinel-2', ['visual', 'B04', 'SCL']],
+          ['landsat', ['red', 'qa_pixel']],
+        ],
+      ),
+    ).toEqual([]);
+  });
+
+  it('names one or several unmatched requested assets keeping first spelling', () => {
+    expect(notice(['B04', 'B99', 'b99'], [['sentinel-2', ['B04', 'SCL']]])).toEqual([
+      'No pass on this page has an asset named B99.',
+    ]);
+    expect(notice(['B04', 'B99', 'Extra'], [['sentinel-2', ['B04', 'SCL']]])).toEqual([
+      'No pass on this page has assets named B99 or Extra.',
+    ]);
+  });
+
+  it('names one or several empty sources in canonical order with their available assets', () => {
+    expect(
+      notice(
+        ['B04'],
+        [
+          ['sentinel-2', ['B04', 'SCL']],
+          ['landsat', ['red', 'nir08', 'qa_pixel']],
+        ],
+      ),
+    ).toEqual([
+      'landsat has none of the requested assets on this page (available: red, nir08, qa_pixel).',
+    ]);
+    // Pass sources in reverse order; output follows SCENE_SOURCES order.
+    expect(
+      notice(
+        ['B04'],
+        [
+          ['openaerialmap', ['visual', 'original']],
+          ['maxar', ['visual', 'ms_analytic']],
+          ['sentinel-2', ['B04', 'SCL']],
+        ],
+      ),
+    ).toEqual([
+      'maxar and openaerialmap have none of the requested assets on this page. Available assets: maxar (visual, ms_analytic); openaerialmap (visual, original).',
+    ]);
+  });
+
+  it('handles a source with no files listed gracefully', () => {
+    expect(notice(['B04'], [['openaerialmap', []]])).toEqual([
+      'No pass on this page has an asset named B04.',
+      'openaerialmap has none of the requested assets on this page (no files listed).',
+    ]);
   });
 });

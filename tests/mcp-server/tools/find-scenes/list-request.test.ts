@@ -210,4 +210,19 @@ describe('the order', () => {
     const ids = inOrder([pass('2024-10-30'), twin], request().keyOf).map(({ sceneId }) => sceneId);
     expect(ids).toEqual(['landsat/LC08_197_20241030', 'landsat/LC08_198_20241030']);
   });
+
+  it.each([
+    { near_date: '2026-06-24' },
+    { sort: 'newest' as const },
+    { sort: 'clearest' as const },
+  ])('gives a pass one place, whichever catalog dates it, with %j', (inputs) => {
+    // The same pass in Planetary Computer and in Earth Search.
+    const at = (takenAt: string): Pass => ({ ...pass('2026-06-24', 5), takenAt });
+    const { keyOf } = request(inputs);
+    const last = at('2026-06-24T10:30:41.025Z');
+    const again = at('2026-06-24T10:30:41.000Z');
+    expect(keyOf(again)).toEqual(keyOf(last));
+    // A page that starts after it does not list it again.
+    expect(inOrder([again], keyOf, keyOf(last))).toEqual([]);
+  });
 });

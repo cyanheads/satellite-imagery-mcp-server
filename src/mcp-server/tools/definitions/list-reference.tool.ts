@@ -32,6 +32,7 @@ import {
   SOURCE_LICENSES,
   SOURCE_TERMS,
   SOURCES,
+  type SourceFacts,
   sceneCredit,
   THRESHOLDS,
   VIEW_ALIASES,
@@ -147,7 +148,7 @@ function sourceEntries(): Entry[] {
         id,
         description: source.description,
         facts: {
-          dates: datesOf(source.from, source.until),
+          dates: datesOf(source),
           coverage: source.coverage,
           'pixel size': `${range(source.pixelM)} m`,
           views: source.views.join(', '),
@@ -345,11 +346,12 @@ function limitEntries(): Entry[] {
     },
     {
       id: 'size_px',
-      description: 'Longest side of a picture in pixels.',
+      description: 'Longest side of a picture or map in pixels.',
       facts: {
         smallest: String(LIMITS.minPicturePx),
         largest: String(LIMITS.maxPicturePx),
         default: String(LIMITS.defaultPicturePx),
+        maps: `${LIMITS.measureGridPx} at most`,
         'finest pixel': `${LIMITS.finestPictureShare} of the sensor's pixel, so a small area gives a smaller picture`,
       },
     },
@@ -392,6 +394,11 @@ function limitEntries(): Entry[] {
       facts: { largest: String(LIMITS.maxSceneIds) },
     },
     {
+      id: 'assets',
+      description: 'Asset names requested in one call of imagery_find_scenes.',
+      facts: { largest: String(LIMITS.maxAssets) },
+    },
+    {
       id: 'catalog_search',
       description: 'Records one search returns.',
       facts: { largest: String(LIMITS.searchRecords) },
@@ -426,9 +433,14 @@ function limitEntries(): Entry[] {
   ];
 }
 
-function datesOf(from: string | undefined, until: string | undefined): string {
+function datesOf({
+  from,
+  until,
+  untilScope,
+}: Pick<SourceFacts, 'from' | 'until' | 'untilScope'>): string {
   if (!from) return 'set by the uploads';
-  return `${from} to ${until ?? 'today'}`;
+  if (!until) return `${from} to today`;
+  return untilScope ? `${from} to ${until} (end of ${untilScope})` : `${from} to ${until}`;
 }
 
 function range([finest, coarsest]: readonly [number, number]): string {

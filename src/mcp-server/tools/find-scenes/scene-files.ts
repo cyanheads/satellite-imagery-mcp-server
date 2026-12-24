@@ -7,8 +7,35 @@ import { z } from '@cyanheads/mcp-ts-core';
 import { markdownLink } from '@cyanheads/mcp-ts-core/utils';
 import { fieldLine } from '@/mcp-server/tools/shared/format.js';
 import { roundPixelM } from '@/mcp-server/tools/shared/outputs.js';
-import { getServices } from '@/services/registry.js';
-import type { Pass } from '@/services/types.js';
+import { cleanLine } from '@/services/shared/text.js';
+import type { SceneFile } from '@/services/types.js';
+
+/** Normalized caller-supplied `assets` filter: first spelling of each unique name and its lowercase lookup set. */
+export interface AssetFilter {
+  /** Lowercase form of every entry in `names`, for case-insensitive matching. */
+  readonly keys: ReadonlySet<string>;
+  /** Requested asset names in caller order, cleaned and deduplicated without regard to case. */
+  readonly names: readonly string[];
+}
+
+/**
+ * Cleans and deduplicates requested asset names without regard to case, keeping the first spelling of each.
+ * Returns `undefined` when no visible name remains.
+ */
+export function assetFilterOf(raw: readonly string[] | undefined): AssetFilter | undefined {
+  if (!raw || raw.length === 0) return;
+  const names: string[] = [];
+  const keys = new Set<string>();
+  for (const entry of raw) {
+    const cleaned = cleanLine(entry);
+    if (!cleaned) continue;
+    const key = cleaned.toLowerCase();
+    if (keys.has(key)) continue;
+    keys.add(key);
+    names.push(cleaned);
+  }
+  return names.length > 0 ? { keys, names } : undefined;
+}
 
 /** One file. */
 export const FileSchema = z
@@ -33,26 +60,25 @@ export const FileSchema = z
   })
   .describe('One file.');
 
-type FileOutput = z.infer<typeof FileSchema>;
+export type FileOutput = z.infer<typeof FileSchema>;
 
-/** The files of a pass over the area it was searched with. */
-export function filesOutput(pass: Pass): FileOutput[] {
-  return getServices()
-    .catalog.files(pass)
-    .map(
-      ({ asset, heightPx, mPerPx, openWith, sizeBytes, takenAt, tile, title, url, widthPx }) => ({
-        asset,
-        ...(title !== undefined && { title }),
-        url,
-        ...(mPerPx !== undefined && { m_per_px: roundPixelM(mPerPx) }),
-        ...(widthPx !== undefined && { width_px: widthPx }),
-        ...(heightPx !== undefined && { height_px: heightPx }),
-        ...(sizeBytes !== undefined && { size_bytes: sizeBytes }),
-        tile,
-        taken_at: takenAt,
-        ...(openWith !== undefined && { open_with: openWith }),
-      }),
-    );
+/** Shapes raw catalog files of a pass for output, optionally keeping only the assets named in `filter`. */
+export function shapeFiles(files: readonly SceneFile[], filter?: AssetFilter): FileOutput[] {
+  const kept = filter ? files.filter(({ asset }) => filter.keys.has(asset.toLowerCase())) : files;
+  return kept.map(
+    ({ asset, heightPx, mPerPx, openWith, sizeBytes, takenAt, tile, title, url, widthPx }) => ({
+      asset,
+      ...(title !== undefined && { title }),
+      url,
+      ...(mPerPx !== undefined && { m_per_px: roundPixelM(mPerPx) }),
+      ...(widthPx !== undefined && { width_px: widthPx }),
+      ...(heightPx !== undefined && { height_px: heightPx }),
+      ...(sizeBytes !== undefined && { size_bytes: sizeBytes }),
+      tile,
+      taken_at: takenAt,
+      ...(openWith !== undefined && { open_with: openWith }),
+    }),
+  );
 }
 
 /** Every file under the tile it belongs to. */

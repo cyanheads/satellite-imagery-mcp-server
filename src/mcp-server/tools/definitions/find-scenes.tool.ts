@@ -6,16 +6,19 @@
 import { tool, z } from '@cyanheads/mcp-ts-core';
 import { findByName, findInPeriod } from '@/mcp-server/tools/find-scenes/find-passes.js';
 import {
+  assetsNotices,
   emptyNotice,
   foundNotices,
+  missingLatestNotice,
   pageNotices,
 } from '@/mcp-server/tools/find-scenes/list-notices.js';
 import { readListRequest } from '@/mcp-server/tools/find-scenes/list-request.js';
 import { clearestFirst, readPage } from '@/mcp-server/tools/find-scenes/read-page.js';
 import {
+  assetFilterOf,
   FileSchema,
-  filesOutput,
   formatFiles,
+  shapeFiles,
 } from '@/mcp-server/tools/find-scenes/scene-files.js';
 import { areaInput } from '@/mcp-server/tools/shared/area-input.js';
 import { applyCap } from '@/mcp-server/tools/shared/caps.js';
@@ -35,6 +38,7 @@ import {
   SceneIdSchema,
   SceneSourceSchema,
 } from '@/mcp-server/tools/shared/inputs.js';
+import { missingDisasters } from '@/mcp-server/tools/shared/missing-disasters.js';
 import {
   AREA_ERRORS,
   AreaSchema,
@@ -48,18 +52,21 @@ import { CURSOR_MISMATCH, INVALID_CURSOR } from '@/mcp-server/tools/shared/pagin
 import { cutPlaceNotice } from '@/mcp-server/tools/shared/picture-notices.js';
 import {
   DATES,
+  isPublisher,
   LIMITS,
   SCENE_SOURCES,
   SOURCE_ALIASES,
 } from '@/services/reference/reference-tables.js';
 import { getServices } from '@/services/registry.js';
-import { startBeside } from '@/services/selection/beside.js';
+import { settledLookup, startBeside } from '@/services/selection/beside.js';
+import { partReached } from '@/services/selection/pass-order.js';
 import { startCallBudget } from '@/services/shared/call-budget.js';
+import type { Publisher, SceneFile, SceneSource } from '@/services/types.js';
 
 /** Lists the passes over one area. */
 export const findScenesTool = tool('imagery_find_scenes', {
   description:
-    'List the satellite and aerial images that exist for a place and period, one row per pass, with cloud and cover measured over the area, license, and credit line. Use it to choose a scene_id for the other tools, to see what a sharper source has, or, with include_files, to get the original band files for GIS software. Use imagery_get_image to see a picture.',
+    'List the satellite and aerial images that exist for a place and period, one row per pass, with cloud and cover measured over the area, license, and credit line. Use it to choose a scene_id for the other tools, to see what a sharper source has, or, with include_files or assets, to get the original band files for GIS software. Use imagery_get_image to see a picture.',
   annotations: { readOnlyHint: true, openWorldHint: true },
   auth: ['tool:imagery_find_scenes:read'],
   input: z.object({
@@ -86,13 +93,18 @@ export const findScenesTool = tool('imagery_find_scenes', {
       'List exactly these passes over the area, on one page. Replaces the dates, sources, cloud filter, order, limit, and cursor.',
     ),
     include_files: blank(z.boolean().default(false)).describe(
-      'Add every file of each pass with its URL, resolution, and size. Combine with scene_ids for a short answer.',
+      'Add every file of each pass with its URL, resolution, and size. Combine with scene_ids or assets for a short answer.',
+    ),
+    assets: blank(
+      z.array(z.string().max(LIMITS.maxAssetChars)).max(LIMITS.maxAssets).optional(),
+    ).describe(
+      'Return only these file asset names per pass, matched without regard to case, such as ["B04", "B08", "SCL"] for sentinel-2 or ["red", "nir08", "qa_pixel"] for landsat. Naming any asset turns files on even without include_files.',
     ),
     limit: blank(z.number().int().min(1).default(LIMITS.defaultScenesPerPage)).describe(
       `Passes per page. Default ${LIMITS.defaultScenesPerPage}; a larger value than ${LIMITS.maxScenesPerPage} is lowered to ${LIMITS.maxScenesPerPage} and says so.`,
     ),
     cursor: blank(CursorSchema.optional()).describe(
-      'next_cursor from the previous page, with the same inputs. limit and include_files may change.',
+      'next_cursor from the previous page, with the same inputs. limit, include_files, and assets may change.',
     ),
   }),
   output: z.object({
@@ -112,7 +124,9 @@ export const findScenesTool = tool('imagery_find_scenes', {
     total_passes: z
       .number()
       .int()
-      .describe('Passes in the period before the cloud filter, on all pages together.'),
+      .describe(
+        'Passes in the period before the cloud filter, on all pages together. It can change by a few from page to page when notice says that a page comes from the Earth Search copy, which can hold a pass that the main catalog lacks, or lack one.',
+      ),
     scenes: z
       .array(
         SceneSchema.extend({
@@ -124,7 +138,9 @@ export const findScenesTool = tool('imagery_find_scenes', {
           files: z
             .array(FileSchema)
             .optional()
-            .describe('Files of the pass over the area. Present with include_files.'),
+            .describe(
+              'Files of the pass over the area. Present with include_files or assets; empty when none match assets.',
+            ),
         }).describe('One pass.'),
       )
       .describe('The passes on this page.'),
@@ -180,6 +196,8 @@ export const findScenesTool = tool('imagery_find_scenes', {
     using budget = startCallBudget(ctx.signal);
     const { areas, catalog } = getServices();
     const { cursor, max_area_cloud: maxAreaCloud } = input;
+    const assetFilter = assetFilterOf(input.assets);
+    const showFiles = input.include_files || assetFilter !== undefined;
     const sceneIds = [...new Set(input.scene_ids?.map((id) => id.trim()))];
     // Named passes replace everything a list is made from.
     const request = sceneIds.length === 0 ? readListRequest(input) : undefined;
@@ -208,44 +226,85 @@ export const findScenesTool = tool('imagery_find_scenes', {
       const rule = { limit: limit.value, maxAreaCloud: request && maxAreaCloud };
       const page = await readPage(found.passes, rule, area, budget, ctx);
 
-      // An empty list has nothing else to offer, so it alone waits for the newest passes.
-      if (found.total === 0) await newest.end();
-      ctx.signal.throwIfAborted();
-      const latest = newest.ended && 'value' in newest.ended ? newest.ended.value : undefined;
+      // An empty list waits for the full lookup; a populated page waits briefly so cached or fast lookups finish.
+      const latestOutcome =
+        found.total === 0 ? await newest.end() : await newest.endWithin(LIMITS.besideWaitMs);
+      const latest = settledLookup(latestOutcome, ctx, 'The lookup of newest passes failed.');
 
       const nextCursor = found.cursorAfter(page.passed);
+      const hasNextPage = nextCursor !== undefined;
+      const isSortedByCloud =
+        request !== undefined && !request.nearest && input.sort === 'clearest';
       const sources = request?.sources ?? SCENE_SOURCES;
+      const emptySources =
+        found.total === 0 && found.period
+          ? sources.filter((source) => !found.failed.includes(source))
+          : [];
+      const emptyPublishers = emptySources.filter(
+        (source): source is Publisher => isPublisher(source) && !latest?.has(source),
+      );
+      const missingReleases =
+        emptyPublishers.length > 0
+          ? await missingDisasters(area, emptyPublishers, budget, ctx)
+          : [];
+      const orderedRows = isSortedByCloud ? clearestFirst(page.rows) : page.rows;
+      const availableBySource = new Map<SceneSource, Map<string, string>>();
+      const scenes = orderedRows.map(({ check, pass }) => {
+        // An image of one street leaves no pixel on the grid of a city, so its outline tells where it is.
+        const part = check?.covers === 0 && partReached(pass, area);
+        const rawFiles = showFiles ? catalog.files(pass) : undefined;
+        if (rawFiles && assetFilter)
+          recordAvailableAssets(availableBySource, pass.source, rawFiles);
+        return {
+          ...sceneOutput(pass, { check, requested: request?.nearest }),
+          ...(part && { covers_bbox: [...part] }),
+          area_checked: check !== undefined,
+          ...(rawFiles && { files: shapeFiles(rawFiles, assetFilter) }),
+        };
+      });
       const notices = [
         limit.notice,
         cutPlaceNotice(area),
         found.total === 0 && found.period
           ? emptyNotice(
               found.period,
-              sources.filter((source) => !found.failed.includes(source)),
+              emptySources,
               latest,
+              request?.nearest !== undefined,
+              missingReleases,
             )
           : undefined,
         ...foundNotices(found, sources),
-        ...pageNotices(page, { hasNextPage: nextCursor !== undefined, maxAreaCloud, sources }),
+        ...pageNotices(page, {
+          hasNextPage,
+          isPagedByCloud: isSortedByCloud && (hasNextPage || cursor !== undefined),
+          maxAreaCloud,
+          sources,
+        }),
+        missingLatestNotice(latest),
+        ...(assetFilter
+          ? assetsNotices(
+              assetFilter,
+              new Map(
+                Array.from(availableBySource, ([source, seen]) => [source, [...seen.values()]]),
+              ),
+            )
+          : []),
       ].filter((notice) => notice !== undefined);
       const isWhole =
         found.completeBackTo === undefined &&
         [found.failed, found.unanswered, found.unknown].every(({ length }) => length === 0) &&
-        page.rows.every(({ check }) => check);
+        page.rows.every(({ check }) => check) &&
+        latest !== undefined;
       if (!isWhole) ctx.enrich({ complete: false });
       if (notices.length > 0) ctx.enrich.notice(notices.join(' '));
 
-      const isSortedByCloud = request && !request.nearest && input.sort === 'clearest';
       return {
         area: areaOutput(area),
         ...(found.period?.from && { start: found.period.from }),
         ...(found.period && { end: found.period.to }),
         total_passes: found.total,
-        scenes: (isSortedByCloud ? clearestFirst(page.rows) : page.rows).map(({ check, pass }) => ({
-          ...sceneOutput(pass, { check, requested: request?.nearest }),
-          area_checked: check !== undefined,
-          ...(input.include_files && { files: filesOutput(pass) }),
-        })),
+        scenes,
         filtered_out: page.filteredOut,
         unknown_scene_ids: [...found.unknown],
         ...(latest && {
@@ -255,7 +314,7 @@ export const findScenesTool = tool('imagery_find_scenes', {
             scene_id: sceneId,
           })),
         }),
-        ...(nextCursor !== undefined && { next_cursor: nextCursor }),
+        ...(hasNextPage && { next_cursor: nextCursor }),
       };
     } catch (error) {
       if (!budget.expired) throw error;
@@ -290,13 +349,33 @@ export const findScenesTool = tool('imagery_find_scenes', {
             `### Pass ${index + 1}: ${scene.source}, ${scene.taken_at.slice(0, 10)}`,
             formatScene(scene),
             fieldLine({ area_checked }),
-            ...(files ? ['- files:', ...formatFiles(files)] : []),
+            ...(files
+              ? files.length > 0
+                ? ['- files:', ...formatFiles(files)]
+                : ['- files: none']
+              : []),
           ].join('\n'),
         ),
       ].join('\n\n'),
     },
   ],
 });
+
+function recordAvailableAssets(
+  bySource: Map<SceneSource, Map<string, string>>,
+  source: SceneSource,
+  files: readonly SceneFile[],
+): void {
+  let seen = bySource.get(source);
+  if (!seen) {
+    seen = new Map();
+    bySource.set(source, seen);
+  }
+  for (const { asset } of files) {
+    const key = asset.toLowerCase();
+    if (!seen.has(key)) seen.set(key, asset);
+  }
+}
 
 function formatLatest(
   latest: readonly { date: string; scene_id: string; source: string }[] | undefined,
