@@ -7,34 +7,53 @@ import { isClassCode } from '@/mcp-server/tools/get-land-cover/cover-figures.js'
 import { clippedTo, type MeasuredArea } from '@/mcp-server/tools/shared/measured-area.js';
 import type { ImageOutput } from '@/mcp-server/tools/shared/outputs.js';
 import type { Grid } from '@/services/geo/grid.js';
-import { paintLandCoverMap } from '@/services/raster/change-map.js';
+import { paintLandCoverMap, reduceGrid, reduceLandCover } from '@/services/raster/change-map.js';
 import { encodeJpeg } from '@/services/raster/jpeg-encoder.js';
 import { LAND_COVER, LIMITS, MAP_NO_DATA_COLOR } from '@/services/reference/reference-tables.js';
 
 /** A finished map. */
 export interface CoverMap {
-  /** Grid of the picture, finer than the one measured on when its pixels are repeated. */
+  /** Grid of the picture, finer than the one measured on when its pixels are repeated, or coarser when reduced. */
   grid: Grid;
   jpeg: Uint8Array;
   /** The colors that occur in the picture, and no others. */
   legend: ImageOutput['legend'];
 }
 
-/** Paints a map. Ground outside a geometry gets no class color. */
-export function drawCoverMap(codes: Uint8Array, { grid, inside }: MeasuredArea): CoverMap {
-  const times = timesRepeated(grid);
+/** Paints a map, enlarged up to `min(sizePx, 1024)` for small areas or reduced to `sizePx` for larger ones. Ground outside a geometry gets no class color. */
+export function drawCoverMap(
+  codes: Uint8Array,
+  { grid, inside }: MeasuredArea,
+  sizePx: number = LIMITS.defaultPicturePx,
+): CoverMap {
+  if (Math.max(grid.width, grid.height) > sizePx) {
+    const picture = reduceGrid(grid, sizePx);
+    const reduced = reduceLandCover(codes, inside, grid, picture);
+    const rgb = paintLandCoverMap(reduced.codes);
+    return {
+      grid: picture,
+      jpeg: encodeJpeg(rgb, picture.width, picture.height, LIMITS.mapQuality),
+      legend: legendOf(new Set(reduced.codes), reduced),
+    };
+  }
+  const times = timesRepeated(grid, sizePx);
   const picture = enlargedGrid(grid, times);
   const rgb = paintLandCoverMap(repeatPixels(clippedTo(codes, inside), grid.width, times));
+  const mapped = new Set(codes.filter((_, cell) => inside?.[cell] !== 0));
   return {
     grid: picture,
     jpeg: encodeJpeg(rgb, picture.width, picture.height, LIMITS.mapQuality),
-    legend: legendOf(codes, inside),
+    legend: legendOf(mapped, {
+      hasOutside: inside?.includes(0) ?? false,
+      hasNoDataOrCloud: ![...mapped].every(isClassCode),
+    }),
   };
 }
 
 /** How often to repeat each pixel along both sides. A map of a few kilometers is too small to read at one picture pixel per map pixel. */
-function timesRepeated({ height, width }: Grid): number {
-  return Math.max(1, Math.floor(LIMITS.defaultPicturePx / Math.max(width, height)));
+function timesRepeated({ height, width }: Grid, sizePx: number): number {
+  const cap = Math.min(sizePx, LIMITS.defaultPicturePx);
+  return Math.max(1, Math.floor(cap / Math.max(width, height)));
 }
 
 function enlargedGrid(grid: Grid, times: number): Grid {
@@ -65,11 +84,16 @@ function repeatPixels(codes: Uint8Array, width: number, times: number): Uint8Arr
   return enlarged;
 }
 
-function legendOf(codes: Uint8Array, inside: Uint8Array | undefined): CoverMap['legend'] {
-  const mapped = new Set(codes.filter((_, cell) => inside?.[cell] !== 0));
+function legendOf(
+  mapped: ReadonlySet<number>,
+  {
+    hasNoDataOrCloud,
+    hasOutside,
+  }: { readonly hasNoDataOrCloud: boolean; readonly hasOutside: boolean },
+): CoverMap['legend'] {
   const unmapped = [
-    ...(inside?.includes(0) ? ['outside the geometry'] : []),
-    ...([...mapped].every(isClassCode) ? [] : ['no data or cloud']),
+    ...(hasOutside ? ['outside the geometry'] : []),
+    ...(hasNoDataOrCloud ? ['no data or cloud'] : []),
   ];
   return [
     ...Object.values(LAND_COVER)

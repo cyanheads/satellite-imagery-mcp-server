@@ -4,7 +4,14 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { grayBackdrop, paintChangeMap, paintLandCoverMap } from '@/services/raster/change-map.js';
+import {
+  grayBackdrop,
+  paintChangeMap,
+  paintLandCoverMap,
+  paintReducedChangeMap,
+  reduceGrid,
+  reduceLandCover,
+} from '@/services/raster/change-map.js';
 import { encodeJpeg } from '@/services/raster/jpeg-encoder.js';
 import {
   BACKDROP_STRETCH,
@@ -16,6 +23,7 @@ import {
   LAND_COVER,
   LIMITS,
 } from '@/services/reference/reference-tables.js';
+import { gridAt } from '../../helpers/grids.js';
 import { decodeJpeg, pixelAt } from '../../helpers/jpeg.js';
 
 /** Red, green, and blue of #RRGGBB. */
@@ -167,5 +175,196 @@ describe('a map as a JPEG file', () => {
       ...new Set(pixels.map((color) => nearest(color, legend))),
     ]);
     expect(seen).toEqual(legend.map((color) => [color]));
+  });
+});
+
+describe('reduceGrid', () => {
+  it('returns the same grid when its longest side already fits sizePx', () => {
+    const grid = gridAt([0, 0], [128, 64], { eastM: 10, southM: 10 });
+    expect(reduceGrid(grid, 128)).toBe(grid);
+    expect(reduceGrid(grid, 1024)).toBe(grid);
+  });
+
+  it('scales landscape and portrait grids proportionally and updates pixelM', () => {
+    const landscape = gridAt([0, 0], [1024, 588], { eastM: 20, southM: 20 });
+    expect(reduceGrid(landscape, 128)).toMatchObject({
+      width: 128,
+      height: 74,
+      pixelM: 160,
+      parts: [{ bbox: landscape.bbox, column: 0, width: 128 }],
+    });
+
+    const portrait = gridAt([0, 0], [588, 1024], { eastM: 20, southM: 20 });
+    expect(reduceGrid(portrait, 128)).toMatchObject({
+      width: 74,
+      height: 128,
+      pixelM: 160,
+      parts: [{ bbox: portrait.bbox, column: 0, width: 74 }],
+    });
+
+    const thin = gridAt([0, 0], [1000, 2], { eastM: 10, southM: 10 });
+    expect(reduceGrid(thin, 64)).toMatchObject({ width: 64, height: 1 });
+  });
+
+  it('scales 180°-meridian split parts proportionally and keeps at least one column per part', () => {
+    const base = gridAt([0, 0], [128, 4], { eastM: 10, southM: 10 });
+    const [, south, , north] = base.bbox;
+    const split = {
+      ...base,
+      parts: [
+        { bbox: [179.999, south, 180, north] as const, column: 0, width: 48 },
+        { bbox: [-180, south, -179.998, north] as const, column: 48, width: 80 },
+      ],
+    };
+    expect(reduceGrid(split, 64).parts).toEqual([
+      { bbox: split.parts[0]?.bbox, column: 0, width: 24 },
+      { bbox: split.parts[1]?.bbox, column: 24, width: 40 },
+    ]);
+
+    const tallSplit = {
+      ...gridAt([0, 0], [4, 1000], { eastM: 10, southM: 10 }),
+      parts: [
+        { bbox: [179.999, south, 180, north] as const, column: 0, width: 2 },
+        { bbox: [-180, south, -179.998, north] as const, column: 2, width: 2 },
+      ],
+    };
+    expect(reduceGrid(tallSplit, 64)).toMatchObject({
+      width: 2,
+      height: 64,
+      parts: [
+        { column: 0, width: 1 },
+        { column: 1, width: 1 },
+      ],
+    });
+  });
+});
+
+describe('paintReducedChangeMap', () => {
+  const pixelsOf = (rgb: Uint8Array) =>
+    Array.from({ length: rgb.length / 3 }, (_, i) => [...rgb.subarray(3 * i, 3 * i + 3)]);
+
+  it('votes by majority over mapped pixel centers, breaking ties in legend order with unchanged last', () => {
+    // 4x1 -> 2x1: bin 0 = {0, 1}, bin 1 = {2, 3}.
+    const src = gridAt([0, 0], [4, 1], { eastM: 10, southM: 10 });
+    const out = gridAt([0, 0], [2, 1], { eastM: 20, southM: 20 });
+
+    // Bin 0 ties class 1 (#FEE08B) and class 4 (#A50026) -> class 1 wins.
+    // Bin 1 ties class 4 (#A50026) and exclusion cloud (#282828) -> class 4 wins (classes precede exclusions).
+    const tiedClasses = paintReducedChangeMap(
+      {
+        kind: 'burned_area',
+        classes: Uint8Array.of(4, 1, 4, 0),
+        excluded: Uint8Array.of(0, 0, 0, 1),
+      },
+      Uint8Array.of(100, 100, 100, 100),
+      src,
+      out,
+    );
+    expect(pixelsOf(tiedClasses)).toEqual([rgbOf('#FEE08B'), rgbOf('#A50026')]);
+
+    // Bin 0 ties snow (#A8EBFF) and water (#56B4E9) -> water wins (earlier in table).
+    // Bin 1 ties snow (#A8EBFF) and unchanged -> snow wins (unchanged last).
+    const tiedExclusions = paintReducedChangeMap(
+      {
+        kind: 'burned_area',
+        classes: Uint8Array.of(0, 0, 0, 0),
+        excluded: Uint8Array.of(6, 5, 6, 0),
+      },
+      Uint8Array.of(100, 100, 100, 180),
+      src,
+      out,
+    );
+    expect(pixelsOf(tiedExclusions)).toEqual([rgbOf('#56B4E9'), rgbOf('#A8EBFF')]);
+  });
+
+  it('combines cloud and no_data into one #282828 vote and averages only unchanged gray pixels', () => {
+    // 5x1 -> 2x1: bin 0 = {0, 1} (centers 0.5, 1.5 -> floor(0.2)=0, floor(0.6)=0);
+    // bin 1 = {2, 3, 4} (centers 2.5, 3.5, 4.5 -> floor(1.0)=1, floor(1.4)=1, floor(1.8)=1).
+    const src = gridAt([0, 0], [5, 1], { eastM: 10, southM: 10 });
+    const out = gridAt([0, 0], [2, 1], { eastM: 25, southM: 25 });
+
+    // Bin 0: 1 cloud + 1 no_data -> 2 votes for #282828.
+    // Bin 1: 1 high burn (gray 200 ignored) + 2 unchanged (grays 80 and 121 -> mean 100.5 -> 101).
+    const rgb = paintReducedChangeMap(
+      {
+        kind: 'burned_area',
+        classes: Uint8Array.of(0, 0, 4, 0, 0),
+        excluded: Uint8Array.of(1, 2, 0, 0, 0),
+      },
+      Uint8Array.of(70, 70, 200, 80, 121),
+      src,
+      out,
+    );
+    expect(pixelsOf(rgb)).toEqual([rgbOf('#282828'), [101, 101, 101]]);
+
+    // Verify 1 cloud + 1 no_data beats 1 class in a 3-pixel bin.
+    const cloudPlusNoData = paintReducedChangeMap(
+      {
+        kind: 'open_water',
+        classes: Uint8Array.of(0, 0, 1, 0, 0),
+        excluded: Uint8Array.of(0, 0, 0, 1, 2),
+      },
+      Uint8Array.of(90, 90, 90, 90, 90),
+      src,
+      out,
+    );
+    expect(pixelsOf(cloudPlusNoData)[1]).toEqual(rgbOf('#282828'));
+  });
+
+  it.each(CHANGE_KINDS)('reduces %s identically when outGrid matches grid', (kind) => {
+    const grid = gridAt([0, 0], [3, 1], { eastM: 10, southM: 10 });
+    const result = {
+      kind,
+      classes: Uint8Array.of(1, 0, 0),
+      excluded: Uint8Array.of(0, 2, 0),
+    };
+    const backdrop = Uint8Array.of(60, 120, 180);
+    expect(paintReducedChangeMap(result, backdrop, grid, grid)).toEqual(
+      paintChangeMap(result, backdrop),
+    );
+  });
+});
+
+describe('reduceLandCover', () => {
+  const src = gridAt([0, 0], [4, 1], { eastM: 10, southM: 10 });
+  const out = gridAt([0, 0], [2, 1], { eastM: 20, southM: 20 });
+
+  it('breaks ties in LAND_COVER order with dark last, and pools outside + unmapped inside as dark', () => {
+    // Bin 0: trees (2) vs water (1) -> water wins (earlier in LAND_COVER).
+    // Bin 1: 1 outside + 1 cloud (10) -> dark wins (2 votes) with BOTH flags set.
+    const reduced = reduceLandCover(
+      Uint8Array.of(2, 1, 5, 10),
+      Uint8Array.of(1, 1, 0, 1),
+      src,
+      out,
+    );
+    expect(Array.from(reduced.codes)).toEqual([1, 0]);
+    expect(reduced.hasOutside).toBe(true);
+    expect(reduced.hasNoDataOrCloud).toBe(true);
+  });
+
+  it('tracks outside and no-data/cloud flags from winning dark pixels alone', () => {
+    // Bin 0: 1 water + 1 cloud -> water wins tie (cloud vanishes!).
+    // Bin 1: 2 outside (with crops underneath) -> dark wins from outside alone.
+    const outsideOnly = reduceLandCover(
+      Uint8Array.of(1, 10, 5, 5),
+      Uint8Array.of(1, 1, 0, 0),
+      src,
+      out,
+    );
+    expect(Array.from(outsideOnly.codes)).toEqual([1, 0]);
+    expect(outsideOnly.hasOutside).toBe(true);
+    expect(outsideOnly.hasNoDataOrCloud).toBe(false);
+
+    // Every bin won by a class -> both dark flags false despite dark source pixels.
+    const noDarkWinner = reduceLandCover(
+      Uint8Array.of(1, 10, 2, 5),
+      Uint8Array.of(1, 1, 1, 0),
+      src,
+      out,
+    );
+    expect(Array.from(noDarkWinner.codes)).toEqual([1, 2]);
+    expect(noDarkWinner.hasOutside).toBe(false);
+    expect(noDarkWinner.hasNoDataOrCloud).toBe(false);
   });
 });

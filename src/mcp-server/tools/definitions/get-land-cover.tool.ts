@@ -9,6 +9,7 @@ import { drawCoverMap } from '@/mcp-server/tools/get-land-cover/cover-map.js';
 import { readYears } from '@/mcp-server/tools/get-land-cover/read-years.js';
 import { yearsInput } from '@/mcp-server/tools/get-land-cover/years-input.js';
 import { areaInput } from '@/mcp-server/tools/shared/area-input.js';
+import { applyCap } from '@/mcp-server/tools/shared/caps.js';
 import {
   fieldLine,
   formatArea,
@@ -69,7 +70,7 @@ const YearSchema = z.object({
 
 /** Measures the annual land cover maps. */
 export const getLandCoverTool = tool('imagery_get_land_cover', {
-  description: `Get how much of an area is water, trees, flooded vegetation, crops, built area, bare ground, snow and ice, or rangeland, in square kilometers and percent, for any years from ${FIRST_YEAR} to ${LAST_YEAR}, and how each class changed. Set include_map for a color-coded map per year.`,
+  description: `Get how much of an area is water, trees, flooded vegetation, crops, built area, bare ground, snow and ice, or rangeland, in square kilometers and percent, for any years from ${FIRST_YEAR} to ${LAST_YEAR}, and how each class changed. Set include_map for a color-coded map per year. For change after ${LAST_YEAR}, use imagery_compare_dates, which measures green cover or open water gained and lost between two dates.`,
   annotations: { readOnlyHint: true, openWorldHint: true },
   auth: ['tool:imagery_get_land_cover:read'],
   input: z.object({
@@ -79,6 +80,11 @@ export const getLandCoverTool = tool('imagery_get_land_cover', {
     ),
     include_map: blank(z.boolean().default(false)).describe(
       'Also return one color-coded map per year as image blocks.',
+    ),
+    size_px: blank(
+      z.number().int().min(LIMITS.minPicturePx).default(LIMITS.defaultPicturePx),
+    ).describe(
+      `Longest side of each map in pixels when include_map is true; maps never go over ${LIMITS.measureGridPx} pixels. Default ${LIMITS.defaultPicturePx}; a larger value than ${LIMITS.maxPicturePx} is lowered to ${LIMITS.maxPicturePx} and says so.`,
     ),
   }),
   output: z.object({
@@ -110,6 +116,7 @@ export const getLandCoverTool = tool('imagery_get_land_cover', {
   enrichmentTrailer: { notice: { render: renderNotice } },
   errors: [
     ...AREA_ERRORS,
+    SHARED_ERRORS.over_limit,
     {
       ...SHARED_ERRORS.source_unavailable,
       recovery:
@@ -125,7 +132,8 @@ export const getLandCoverTool = tool('imagery_get_land_cover', {
   async handler(input, ctx) {
     ctx.enrich({ complete: true });
     using budget = startCallBudget(ctx.signal);
-    const wanted = [...new Set(input.years)].sort((a, b) => a - b);
+    const size = applyCap('size_px', input.size_px, LIMITS.maxPicturePx);
+    const wanted = input.years.toSorted((a, b) => a - b);
 
     const work = await unlessTimeIsUp(budget, async () => {
       const area = await getServices().areas.resolve(input, budget, ctx);
@@ -151,7 +159,7 @@ export const getLandCoverTool = tool('imagery_get_land_cover', {
     const years = maps.map(({ codes, year }) => {
       const cover = coverOf(codes, measured);
       if (!input.include_map || cover.classes.length === 0) return { year, ...cover };
-      const { grid, jpeg, legend } = drawCoverMap(codes, measured);
+      const { grid, jpeg, legend } = drawCoverMap(codes, measured, size.value);
       const nativeM = measured.grid.pixelM;
       const image = add(jpeg, { grid, legend, nativeM, role: 'land_cover', sourceUrls: [] });
       return { year, ...cover, image };
@@ -163,6 +171,7 @@ export const getLandCoverTool = tool('imagery_get_land_cover', {
 
     if (missing.length > 0) ctx.enrich({ complete: false });
     const notes = [
+      size.notice,
       ...areaNotes(area, measured),
       !isMapped &&
         'The land cover maps hold no data here. Use imagery_get_image for a picture of the area.',
@@ -173,7 +182,7 @@ export const getLandCoverTool = tool('imagery_get_land_cover', {
         `${missing.join(', ')} could not be read; call again with years set to them.`,
       change.length > 0 &&
         'The maps are classified by a model each year, so small changes can be classification noise.',
-    ].filter((note) => note !== false);
+    ].filter((note): note is string => typeof note === 'string');
     if (notes.length > 0) ctx.enrich.notice(notes.join(' '));
 
     const credit = landCoverCredit(yearsText(maps.map(({ year }) => year)));

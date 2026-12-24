@@ -24,7 +24,11 @@ import {
   serveMaps,
 } from '../../../helpers/land-cover-maps.js';
 import { PLANETARY_CROPS, renderer } from '../../../helpers/renderer.js';
-import { fillRasterSlots, SHARED_REASONS } from '../../../helpers/shared-reasons.js';
+import {
+  fillRasterSlots,
+  SHARED_REASONS,
+  withStrictLimits,
+} from '../../../helpers/shared-reasons.js';
 import { notInText } from '../../../helpers/shown-in-text.js';
 import { callTool, failingCall } from '../../../helpers/tool-call.js';
 
@@ -159,9 +163,14 @@ describe('a plain call', () => {
 
   it('takes the blank fields of a form as left out', async () => {
     serveMaps(network, { 2017: [[water, 100]], 2023: [[water, 100]] });
-    const { result } = await cover({ place: ' ', bbox: '-0.36, 39.34, -0.3136, 39.342252' });
+    const { pictures, result } = await cover({
+      place: ' ',
+      bbox: '-0.36, 39.34, -0.3136, 39.342252',
+      include_map: '',
+    });
     expect(result.area.bbox).toEqual([...SHORE]);
     expect(result.years.map(({ year }) => year)).toEqual([2017, 2023]);
+    expect(pictures).toEqual([]);
   });
 });
 
@@ -464,6 +473,80 @@ describe('include_map', () => {
       m_per_px: 10,
       enlarged: false,
     });
+  });
+
+  it('limits map size with size_px without changing measurements or adding requests', async () => {
+    serveMaps(network, {
+      2017: [
+        [water, 50],
+        [crops, 30],
+        [cloud, 20],
+      ],
+      2023: [
+        [water, 25],
+        [builtArea, 75],
+      ],
+    });
+    const full = await cover({ include_map: true, size_px: 1024 });
+    const askedBefore = network.sent.length;
+    const small = await cover({ include_map: true, size_px: 128 });
+    expect(
+      small.result.years.map(({ classes, mapped_percent }) => ({ classes, mapped_percent })),
+    ).toEqual(
+      full.result.years.map(({ classes, mapped_percent }) => ({ classes, mapped_percent })),
+    );
+    expect(small.result.change).toEqual(full.result.change);
+    expect(small.result.method.pixel_m).toBe(10);
+    expect(small.result.years[0]?.image).toMatchObject({
+      block: 1,
+      role: 'land_cover',
+      width_px: 128,
+      height_px: 8,
+      m_per_px: 31.3,
+      enlarged: false,
+    });
+    expect(decodeJpeg(small.pictures[0] ?? new Uint8Array())).toMatchObject({
+      width: 128,
+      height: 8,
+    });
+    expect(small.pictures[0]?.byteLength).toBeLessThan(full.pictures[0]?.byteLength ?? 0);
+    expect(notInText({ result: small.result, text: small.text })).toEqual([]);
+    // Zero extra upstream requests beyond the cached STAC search + 2 .npy reads.
+    expect(network.sent.length - askedBefore).toBeLessThanOrEqual(askedBefore);
+
+    // Enlargement caps at min(size_px, 1024): 500 -> 1x (400x25); 2048 -> 2x (800x50, same as 1024).
+    const cappedEnlarge = await cover({ include_map: true, size_px: 500 });
+    expect(cappedEnlarge.result.years[0]?.image).toMatchObject({
+      width_px: 400,
+      height_px: 25,
+      m_per_px: 10,
+      enlarged: false,
+    });
+    const large = await cover({ include_map: true, size_px: 2048 });
+    expect(large.result.years[0]?.image).toEqual(full.result.years[0]?.image);
+    const blankSize = await cover({ include_map: true, size_px: '' });
+    expect(blankSize.result).toEqual(full.result);
+    const clamped = await cover({ include_map: true, size_px: 3000 });
+    expect(clamped.result.years[0]?.image).toEqual(full.result.years[0]?.image);
+    expect(clamped.result.notice).toContain(
+      'size_px was lowered from 3000 to 2048, the largest value accepted.',
+    );
+  });
+
+  it('refuses size_px below 64, and over_limit when IMAGERY_CLAMP_LIMITS is false', async () => {
+    const tooSmall = await failing({ include_map: true, size_px: 63 });
+    expect(tooSmall.code).toBe(JsonRpcErrorCode.InvalidParams);
+    expect(tooSmall.text).toContain('size_px');
+
+    const strict = await withStrictLimits(
+      async () =>
+        (await import('@/mcp-server/tools/definitions/get-land-cover.tool.js')).getLandCoverTool,
+    );
+    const over = await failingCall(strict, { bbox: [...SHORE], include_map: true, size_px: 3000 });
+    expect(over.code).toBe(JsonRpcErrorCode.ValidationError);
+    expect(over.data.reason).toBe('over_limit');
+    expect(over.message).toMatch(/size_px.*2048/);
+    expect(over.text).toContain('Lower the field named in this message to its cap');
   });
 });
 

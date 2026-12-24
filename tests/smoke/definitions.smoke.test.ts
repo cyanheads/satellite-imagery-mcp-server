@@ -33,7 +33,7 @@ const DEFAULTS: Readonly<Record<string, Readonly<Record<string, unknown>>>> = {
     size_px: 1024,
   },
   imagery_measure_area: { every: 'month', min_clear_percent: 80, source: 'auto', max_points: 6 },
-  imagery_get_land_cover: { years: [2017, 2023], include_map: false },
+  imagery_get_land_cover: { years: [2017, 2023], include_map: false, size_px: 1024 },
   imagery_find_scenes: { sort: 'newest', include_files: false, limit: 10 },
   imagery_find_disasters: { limit: 10 },
   imagery_list_reference: {},

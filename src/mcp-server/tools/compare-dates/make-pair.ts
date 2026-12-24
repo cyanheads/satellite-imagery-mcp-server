@@ -64,7 +64,9 @@ export async function makePair(
     const canMeasure = isMade(shownBefore) && isMade(shownAfter);
     const measured =
       change && before && after && canMeasure
-        ? await attempt(budget, () => measureChange(change, before, after, area, budget, ctx))
+        ? await attempt(budget, () =>
+            measureChange(change, before, after, area, budget, ctx, sizePx),
+          )
         : undefined;
     return { change: measured, grid, pictures };
   });

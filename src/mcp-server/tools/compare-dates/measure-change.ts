@@ -16,7 +16,7 @@ import { isClear, PIXEL_STATES, pixelStates } from '@/services/pixels/class-laye
 import { passAsRead } from '@/services/pixels/earth-search-copy.js';
 import { openWater } from '@/services/pixels/open-water.js';
 import { burnedArea, vegetationChange, waterChange } from '@/services/raster/change-detection.js';
-import { grayBackdrop, paintChangeMap } from '@/services/raster/change-map.js';
+import { grayBackdrop, paintReducedChangeMap, reduceGrid } from '@/services/raster/change-map.js';
 import { normalizedDifference, summarizeIndex } from '@/services/raster/indices.js';
 import { encodeJpeg } from '@/services/raster/jpeg-encoder.js';
 import { bytesFrom, floatsFrom } from '@/services/raster/pixel-values.js';
@@ -60,6 +60,8 @@ export interface MeasuredChange {
   /** Every reason the method leaves ground out for, zero included. */
   readonly excluded: readonly { readonly percent: number; readonly reason: ExclusionReason }[];
   readonly grid: Grid;
+  /** Grid of `mapJpeg`, reduced from `grid` when `sizePx` is smaller than its longest side. */
+  readonly mapGrid: Grid;
   readonly mapJpeg: Uint8Array;
   /** Median index over the compared ground on each date, for `vegetation`. */
   readonly medians?: { readonly after: number; readonly before: number } | undefined;
@@ -142,6 +144,7 @@ export async function measureChange(
   area: ResolvedArea,
   budget: CallBudget,
   ctx: Context,
+  sizePx: number = LIMITS.defaultPicturePx,
 ): Promise<MeasuredChange> {
   const { source } = after.pass;
   const input = methodInput(kind, after.pass);
@@ -151,7 +154,7 @@ export async function measureChange(
     kind === 'new_water_radar' || !isOptical
       ? await detectNewWater(before, after, input, reading)
       : await detectOptical(kind, before, after, input, source, reading);
-  return summarize(detected, area, reading.grid);
+  return summarize(detected, area, reading.grid, sizePx);
 }
 
 /** What a source supplies to a method. Throws a plain `Error` when it supplies nothing, which the handler rules out before any pass is read. */
@@ -271,6 +274,7 @@ function summarize(
   { backdrop, indexes, passes, result, slopeKnown, terrain }: Detected,
   area: ResolvedArea,
   grid: Grid,
+  sizePx: number,
 ): MeasuredChange {
   const { classes, excluded, kind } = result;
   const measured = measuredArea(area, grid);
@@ -287,8 +291,10 @@ function summarize(
     summarizeIndex(normalizedDifference(a, b, compared))?.median;
   const medianBefore = indexes && medianOf(indexes.before);
   const medianAfter = indexes && medianOf(indexes.after);
+  const { jpeg: mapJpeg, mapGrid } = drawMap(result, backdrop, inside, grid, sizePx);
   return {
     grid,
+    mapGrid,
     passes,
     comparedKm2,
     comparedPercent: percentOf(comparedKm2),
@@ -297,7 +303,7 @@ function summarize(
       reason,
       percent: percentOf(groundKm2.get(codeOf(reason))),
     })),
-    mapJpeg: drawMap(result, backdrop, inside, grid),
+    mapJpeg,
     ...(medianBefore !== undefined &&
       medianAfter !== undefined && { medians: { before: medianBefore, after: medianAfter } }),
     ...(terrain && { terrain }),
@@ -310,14 +316,20 @@ function drawMap(
   { classes, excluded, kind }: ChangeResult,
   backdrop: Uint8Array,
   inside: Uint8Array | undefined,
-  { height, width }: Grid,
-): Uint8Array {
+  grid: Grid,
+  sizePx: number,
+): { jpeg: Uint8Array; mapGrid: Grid } {
   const shown = {
     kind,
     classes: clippedTo(classes, inside),
     excluded: clippedTo(excluded, inside),
   };
-  return encodeJpeg(paintChangeMap(shown, backdrop), width, height, LIMITS.mapQuality);
+  const mapGrid = reduceGrid(grid, sizePx);
+  const rgb = paintReducedChangeMap(shown, backdrop, grid, mapGrid);
+  return {
+    mapGrid,
+    jpeg: encodeJpeg(rgb, mapGrid.width, mapGrid.height, LIMITS.mapQuality),
+  };
 }
 
 /** The two bands of the index, which come first in every method. */

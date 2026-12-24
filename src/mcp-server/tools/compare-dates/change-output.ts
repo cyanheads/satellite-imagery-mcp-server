@@ -152,7 +152,7 @@ export function measuredOutput(
   add: AddPicture,
 ): ChangeOutput {
   const { kind, source } = facts;
-  const { classesKm2, comparedKm2, comparedPercent, excluded, grid, medians } = measured;
+  const { classesKm2, comparedKm2, comparedPercent, excluded, grid, mapGrid, medians } = measured;
   const shares = {
     compared_percent: roundPercent(comparedPercent),
     excluded: excluded.map(({ percent, reason }) => ({ reason, percent: roundPercent(percent) })),
@@ -193,7 +193,7 @@ export function measuredOutput(
       after_median: roundIndex(medians.after),
     }),
     image: add(measured.mapJpeg, {
-      grid,
+      grid: mapGrid,
       legend: [
         ...classes.map(({ color, label }) => ({ color, label })),
         ...excluded.filter(({ percent }) => percent > 0).map(({ reason }) => EXCLUSIONS[reason]),

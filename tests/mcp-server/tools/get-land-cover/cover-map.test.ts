@@ -128,3 +128,79 @@ describe('the dark color in the legend', () => {
     expect(last(halves(water, cloud), halves(1, 0))?.label).toBe('outside the geometry');
   });
 });
+
+describe('sizePx on drawCoverMap', () => {
+  it('leaves maps unchanged for sizePx >= 1024 and caps small-map enlargement below 1024', () => {
+    const sample = cells((column) => (column < 64 ? water : trees));
+    const atDefault = drawCoverMap(sample, measured());
+    const at2048 = drawCoverMap(sample, measured(), 2048);
+    expect(at2048.grid).toEqual(atDefault.grid);
+    expect(at2048.jpeg).toEqual(atDefault.jpeg);
+
+    // 128 cells -> floor(300 / 128) = 2 -> 256x8.
+    const at300 = drawCoverMap(sample, measured(), 300);
+    expect(at300.grid).toMatchObject({ width: 256, height: 8, pixelM: 5 });
+    expect(decodeJpeg(at300.jpeg)).toMatchObject({ width: 256, height: 8 });
+
+    // 128 cells with sizePx 128 -> 1x (no enlargement, no downsampling).
+    const at128 = drawCoverMap(sample, measured(), 128);
+    expect(at128.grid).toMatchObject({ width: 128, height: 4, pixelM: 10 });
+  });
+
+  it('downsamples when larger than sizePx, updating split parts and rebuilding the legend', () => {
+    const [, south, , north] = grid.bbox;
+    const parts = [
+      { bbox: [179.999, south, 180, north] as const, column: 0, width: 48 },
+      { bbox: [-180, south, -179.998, north] as const, column: 48, width: 80 },
+    ];
+    // 128x4 -> 64x2 (2x2 source pixels per output pixel).
+    // Put a single crops pixel in a water cell (vanishes!) and a single cloud pixel in a trees cell (vanishes!),
+    // while the east quarter is outside the geometry (wins #282828).
+    const codes = cells((column, row) => {
+      if (column === 0 && row === 0) return crops;
+      if (column === 64 && row === 0) return cloud;
+      return column < 64 ? water : trees;
+    });
+    const inside = cells((column) => (column < 96 ? 1 : 0));
+    const reduced = drawCoverMap(codes, { ...measured(inside), grid: { ...grid, parts } }, 64);
+
+    expect(reduced.grid).toEqual({
+      bbox: grid.bbox,
+      width: 64,
+      height: 2,
+      pixelM: 20,
+      parts: [
+        { bbox: parts[0]?.bbox, column: 0, width: 24 },
+        { bbox: parts[1]?.bbox, column: 24, width: 40 },
+      ],
+    });
+    expect(decodeJpeg(reduced.jpeg)).toMatchObject({ width: 64, height: 2 });
+    // crops and cloud vanished; outside the geometry won dark pixels.
+    expect(reduced.legend).toEqual([
+      { color: '#419BDF', label: 'water' },
+      { color: '#397D49', label: 'trees' },
+      { color: '#282828', label: 'outside the geometry' },
+    ]);
+
+    // When a cell of cloud survives beside outside, the combined label appears.
+    const withCloudBlock = cells((column) => {
+      if (column < 64) return water;
+      if (column < 66) return cloud;
+      return trees;
+    });
+    expect(drawCoverMap(withCloudBlock, measured(inside), 64).legend.at(-1)).toEqual({
+      color: '#282828',
+      label: 'outside the geometry, or no data or cloud',
+    });
+
+    // When every output pixel wins a class despite a single outside pixel, #282828 is omitted.
+    const oneOutside = cells((column, row) => (column === 0 && row === 0 ? 0 : 1));
+    expect(
+      drawCoverMap(
+        cells(() => water),
+        measured(oneOutside),
+        64,
+      ).legend,
+    ).toEqual([{ color: '#419BDF', label: 'water' }]);
+  });
+});
