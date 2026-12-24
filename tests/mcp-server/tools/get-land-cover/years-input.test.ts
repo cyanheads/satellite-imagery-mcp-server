@@ -43,7 +43,7 @@ describe('yearsInput', () => {
     else expect(input?.years).toEqual(expected);
   });
 
-  it.each([[2024], [[2017, 2025]], ['2023-2026'], [[2016]]])(
+  it.each([[2024], [[2017, 2025]], ['2023-2026'], ['2016-2023'], ['2017-9999'], [[2016]]])(
     'says for %j which years there are, and where to go for others',
     async (years) => {
       const { refusal } = await readAs(fields, { years });
@@ -51,6 +51,12 @@ describe('yearsInput', () => {
       expect(refusal).toContain('imagery_measure_area');
     },
   );
+
+  it('reads no more years of a range than it takes to refuse it', () => {
+    const { error } = fields.years.safeParse('0000-9999');
+    expect(error?.issues.length).toBeLessThan(20);
+    expect(error?.issues[0]?.message).toContain('The land cover maps cover 2017 to 2023.');
+  });
 
   it.each(['latest', 'all', '17, 23', '2023-2017', '2017,', { from: 2017, to: 2023 }])(
     'shows for %j how a list is written',

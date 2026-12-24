@@ -18,10 +18,12 @@ export function yearsInput(first: number, last: number) {
   const list = z.array(year, {
     error: `Takes years as a list, such as [${first}, ${last}].`,
   });
-  return z.preprocess(yearsOf, list.max(last - first + 1).default([first, last]));
+  const count = last - first + 1;
+  return z.preprocess((value) => yearsOf(value, count), list.max(count).default([first, last]));
 }
 
-function yearsOf(value: unknown): unknown {
+/** @param most Years to read of one range at the most. The last is always its end, so that a range past the maps is refused for the years it names. */
+function yearsOf(value: unknown, most: number): unknown {
   if (typeof value === 'number') return [value];
   if (Array.isArray(value)) {
     const years = filledList(value);
@@ -32,8 +34,10 @@ function yearsOf(value: unknown): unknown {
   if (text === '') return;
   const parts = text.split(/ ?[,;] ?| and /).map((part) => {
     const [, from, to = from] = /^(\d{4})(?: ?(?:-|\/|\.\.|to) ?(\d{4}))?$/.exec(part) ?? [];
-    const count = Number(to) - Number(from) + 1;
-    return count > 0 ? Array.from({ length: count }, (_, index) => Number(from) + index) : [];
+    const count = Math.min(Number(to) - Number(from) + 1, most);
+    if (!(count > 0)) return [];
+    const before = Array.from({ length: count - 1 }, (_, index) => Number(from) + index);
+    return [...before, Number(to)];
   });
   return parts.every((years) => years.length > 0) ? [...new Set(parts.flat())] : value;
 }
