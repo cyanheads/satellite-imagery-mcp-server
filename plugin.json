@@ -1,0 +1,36 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "satellite-imagery-mcp-server",
+  "version": "0.1.0",
+  "description": "Get satellite images of any place by name and date, compare before and after an event, and measure vegetation, water, snow, burned area, and land cover via MCP. STDIO or Streamable HTTP.",
+  "author": {
+    "name": "Casey Hand",
+    "email": "casey@caseyjhand.com",
+    "url": "https://caseyjhand.com"
+  },
+  "homepage": "https://github.com/cyanheads/satellite-imagery-mcp-server#readme",
+  "repository": "https://github.com/cyanheads/satellite-imagery-mcp-server",
+  "license": "Apache-2.0",
+  "keywords": [
+    "ai-agents",
+    "ai-tools",
+    "cyanheads",
+    "mcp",
+    "mcp-server",
+    "model-context-protocol",
+    "typescript",
+    "bun",
+    "stdio",
+    "streamable-http",
+    "satellite-imagery",
+    "remote-sensing",
+    "earth-observation",
+    "sentinel-2",
+    "landsat",
+    "stac",
+    "geospatial",
+    "disaster-response",
+    "land-cover",
+    "ndvi"
+  ]
+}

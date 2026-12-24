@@ -1,0 +1,48 @@
+{
+  "name": "satellite-imagery-mcp-server",
+  "version": "0.1.0",
+  "description": "Get satellite images of any place by name and date, compare before and after an event, and measure vegetation, water, snow, burned area, and land cover via MCP. STDIO or Streamable HTTP.",
+  "author": {
+    "name": "cyanheads",
+    "email": "casey@caseyjhand.com",
+    "url": "https://github.com/cyanheads"
+  },
+  "homepage": "https://github.com/cyanheads/satellite-imagery-mcp-server#readme",
+  "repository": "https://github.com/cyanheads/satellite-imagery-mcp-server",
+  "license": "Apache-2.0",
+  "keywords": [
+    "ai-agents",
+    "ai-tools",
+    "cyanheads",
+    "mcp",
+    "mcp-server",
+    "model-context-protocol",
+    "typescript",
+    "bun",
+    "stdio",
+    "streamable-http",
+    "satellite-imagery",
+    "remote-sensing",
+    "earth-observation",
+    "sentinel-2",
+    "landsat",
+    "stac",
+    "geospatial",
+    "disaster-response",
+    "land-cover",
+    "ndvi"
+  ],
+  "mcpServers": "./.codex-plugin/mcp.json",
+  "interface": {
+    "displayName": "satellite-imagery-mcp-server",
+    "shortDescription": "Get satellite images of any place by name and date, compare before and after an event, and measure vegetation, water, snow, burned area, and land cover via MCP. STDIO or Streamable HTTP.",
+    "longDescription": "Free satellite pictures of any place on land, by place name and rough date, with no API key. Get the clearest recent image, a before-and-after pair around a flood, fire, or earthquake, or a measured area of vegetation, open water, snow, burned ground, or land cover. Sentinel-2, Landsat, and Sentinel-1 radar cover the world, aerial photos cover the United States, and disaster releases show single houses. Cloud is checked over the area asked about, and every image names its satellite, date, licence, and credit line.",
+    "developerName": "cyanheads",
+    "category": "data",
+    "capabilities": [
+      "Read"
+    ],
+    "websiteURL": "https://github.com/cyanheads/satellite-imagery-mcp-server",
+    "defaultPrompt": []
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "satellite-imagery-mcp-server": {
+    "command": "npx",
+    "args": [
+      "-y",
+      "@cyanheads/satellite-imagery-mcp-server"
+    ],
+    "env": {
+      "MCP_TRANSPORT_TYPE": "stdio"
+    }
+  }
+}

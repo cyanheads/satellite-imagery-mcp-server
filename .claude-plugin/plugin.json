@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-plugin-manifest.json",
+  "name": "satellite-imagery-mcp-server",
+  "version": "0.1.0",
+  "description": "Get satellite images of any place by name and date, compare before and after an event, and measure vegetation, water, snow, burned area, and land cover via MCP. STDIO or Streamable HTTP.",
+  "author": {
+    "name": "cyanheads",
+    "email": "casey@caseyjhand.com",
+    "url": "https://github.com/cyanheads"
+  },
+  "homepage": "https://github.com/cyanheads/satellite-imagery-mcp-server#readme",
+  "repository": "https://github.com/cyanheads/satellite-imagery-mcp-server",
+  "license": "Apache-2.0",
+  "keywords": [
+    "ai-agents",
+    "ai-tools",
+    "cyanheads",
+    "mcp",
+    "mcp-server",
+    "model-context-protocol",
+    "typescript",
+    "bun",
+    "stdio",
+    "streamable-http",
+    "satellite-imagery",
+    "remote-sensing",
+    "earth-observation",
+    "sentinel-2",
+    "landsat",
+    "stac",
+    "geospatial",
+    "disaster-response",
+    "land-cover",
+    "ndvi"
+  ],
+  "mcpServers": {
+    "satellite-imagery-mcp-server": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "@cyanheads/satellite-imagery-mcp-server"
+      ],
+      "env": {
+        "MCP_TRANSPORT_TYPE": "stdio"
+      }
+    }
+  }
+}
