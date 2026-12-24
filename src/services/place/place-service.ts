@@ -6,6 +6,7 @@
 import { type Context, z } from '@cyanheads/mcp-ts-core';
 import { getServerConfig } from '@/config/server-config.js';
 import { boxSidesKm } from '@/services/geo/grid.js';
+import { holdsName } from '@/services/place/place-choice.js';
 import { LIMITS } from '@/services/reference/reference-tables.js';
 import { SharedCache } from '@/services/shared/cache.js';
 import type { CallBudget } from '@/services/shared/call-budget.js';
@@ -76,9 +77,17 @@ export class NominatimPlaceService implements PlaceService {
         shared,
         ctx,
       );
-      return distinct(answer.map(toPlace));
+      return distinct(namedAlike(answer.map(toPlace), name));
     });
   }
+}
+
+/** Without the matches of another name. The geocoder ends its answer for Bali with Paris, which is more important. When its first match has another name too, the place has several, as Munich and München, and all stay. */
+function namedAlike(places: PlaceMatch[], name: string): PlaceMatch[] {
+  const [first] = places;
+  return first && holdsName(first.label, name)
+    ? places.filter(({ label }) => holdsName(label, name))
+    : places;
 }
 
 function toPlace(match: z.infer<typeof AnswerSchema>[number]): PlaceMatch {

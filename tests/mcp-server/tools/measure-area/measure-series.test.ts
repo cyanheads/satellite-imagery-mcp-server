@@ -22,7 +22,7 @@ import {
   useMeasuring,
 } from '../../../helpers/measuring.js';
 import type { PaintedFacts, PaintedScene } from '../../../helpers/painted-scenes.js';
-import { STRIP } from '../../../helpers/painted-scenes.js';
+import { paintedCrops, STRIP } from '../../../helpers/painted-scenes.js';
 import { type AskedCrop, cropIn, PLANETARY_CROPS, renderer } from '../../../helpers/renderer.js';
 import { fillRasterSlots } from '../../../helpers/shared-reasons.js';
 import { notInText } from '../../../helpers/shown-in-text.js';
@@ -43,6 +43,17 @@ const firstReadAfter = (startMs: number) => {
   const [first] = network.sentTo(PLANETARY_CROPS).filter((request) => isRead(cropIn(request)));
   return first && first.atMs - startMs;
 };
+/** A Landsat pass over a wide area, as the frames it is cut into from west to east. Each is a file of its own. */
+const inFrames = (pass: PaintedScene, count: number): PaintedScene[] =>
+  Array.from({ length: count }, (_, index) => {
+    const [west, south, east, north] = STRIP;
+    const edge = (number: number) => west + ((east - west) * number) / count;
+    const id = pass.item.id.replace('033', String(33 + index).padStart(3, '0'));
+    return {
+      ...pass,
+      item: { ...pass.item, id, bbox: [edge(index), south, edge(index + 1), north] },
+    };
+  });
 const periodsOf = (items: readonly { period: string }[]) => items.map(({ period }) => period);
 
 /**
@@ -181,6 +192,70 @@ describe('the search for passes', () => {
     const months = checkedDays().map((day) => day.slice(0, 7));
     expect(new Set(months).size).toBe(3);
     expect(months.indexOf('2024-03')).toBeGreaterThan(months.lastIndexOf('2024-01'));
+  });
+});
+
+describe('passes so large that few fit into one call', () => {
+  /** Two passes a month of sixteen files each, of which four are read at once. */
+  const large = (
+    numbers: readonly number[],
+    { bandsMs = 0, checkMs = 0, onCheck = () => {} },
+  ): PaintedScene[] =>
+    numbers.flatMap((number) =>
+      ['10', '20'].flatMap((day) => {
+        const cloud = day === '10' ? 0 : 100;
+        const pass = landsat(8, `${month(number)}-${day}`, { cloud });
+        return inFrames(pass, 16).map((frame): PaintedScene => {
+          const [bands, check] = [bandsMs, checkMs].map((delayMs) =>
+            delayed(delayMs, paintedCrops([frame])),
+          );
+          const crops = (crop: AskedCrop) => {
+            if (isRead(crop)) return bands;
+            onCheck();
+            return check;
+          };
+          return { ...frame, crops };
+        });
+      }),
+    );
+
+  it('are each read before the next is chosen, so the first period is always measured', async () => {
+    // The bands of the first pass take 28 s, and every later choice 16 s.
+    serve([
+      ...large([1], { bandsMs: 7000 }),
+      ...large([2, 3, 4], { bandsMs: 7000, checkMs: 2000 }),
+    ]);
+    const { elapsedMs, result, text } = await measureSlowly({ start: '2024-01', end: '2024-04' });
+    expect(elapsedMs).toBeLessThanOrEqual(50_000);
+    expect(periodsOf(result.rows)).toEqual(['2024-01']);
+    expect(result).toMatchObject({ next_start: '2024-02', complete: false });
+    expect(notInText({ result, text })).toEqual([]);
+  });
+
+  it('keep the rows made before the server got busy', async () => {
+    let isBusy = false;
+    const onCheck = () => {
+      if (!isBusy) fillRasterSlots();
+      isBusy = true;
+    };
+    serve([...large([1], {}), ...large([2], { onCheck }), ...large([3], {})]);
+    const { result } = await measureSlowly({ start: '2024-01', end: '2024-03' });
+    expect(periodsOf(result.rows)).toEqual(['2024-01']);
+    expect(result).toMatchObject({ next_start: '2024-02', complete: false });
+  });
+
+  it('keep the rows made before the source went down', async () => {
+    const scenes = large([1, 2, 3], {}).map((scene): PaintedScene => {
+      const isLater = !scene.item.id.includes('_202401');
+      return isLater ? { ...scene, crops: () => status(503) } : scene;
+    });
+    serve(scenes);
+    const { result } = await measureSlowly({ start: '2024-01', end: '2024-03' });
+    expect(periodsOf(result.rows)).toEqual(['2024-01']);
+    expect(result.gaps).toMatchObject([
+      { period: '2024-02', reason: 'read_failed' },
+      { period: '2024-03', reason: 'read_failed' },
+    ]);
   });
 });
 

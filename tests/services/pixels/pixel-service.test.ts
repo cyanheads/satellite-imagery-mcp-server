@@ -27,10 +27,11 @@ import { type Item, type RecordedItem, recordedItem, recordsFrom } from '../../h
 import { cogFile, openFile } from '../../helpers/cog.js';
 import { EARTH_SEARCH, earthItem, earthSearchOf, FIRST_FILES } from '../../helpers/earth-search.js';
 import { failureOf } from '../../helpers/failure.js';
-import { FakeNetwork, type Reply, status } from '../../helpers/fake-network.js';
+import { body, FakeNetwork, type Reply, status } from '../../helpers/fake-network.js';
 import { runWithFiles } from '../../helpers/file-clock.js';
 import { useFreshClock } from '../../helpers/fresh-clock.js';
 import { decodeJpeg, pixelAt } from '../../helpers/jpeg.js';
+import { npyFile } from '../../helpers/npy.js';
 import {
   cropIn,
   type Ground,
@@ -90,6 +91,19 @@ const isWest = (longitude: number) => longitude < MIDDLE;
 const cuts = (ground: Ground) => network.on(PLANETARY_CROPS, renderer(ground));
 const sentinel2 = () => passOf('sentinel-2', [over('sentinel2Tile30')]);
 
+/** Answers every crop with a file of one type and number of bands, the same value everywhere. */
+const filesOf =
+  (
+    Values: typeof Uint8Array | typeof Uint16Array | typeof Float32Array,
+    bands: number,
+    value: number,
+  ): Reply =>
+  (request) => {
+    const { height, width } = cropIn(request);
+    const values = new Values((bands + 1) * height * width).fill(value);
+    return body(npyFile(values, [bands + 1, height, width]))(request);
+  };
+
 /** One pixel of Planet's mask, by the band that is set. */
 const planetMask = (band: number) => Array.from({ length: 8 }, (_, index) => +(index + 1 === band));
 
@@ -145,6 +159,51 @@ describe('a check', () => {
     );
     const pass = passOf('maxar', [over('maxar')]);
     expect(await check(pass)).toEqual({ covers: 100, suppliers: pass.records });
+  });
+
+  it.each(['vantor', 'drone'] as const)(
+    'leaves the black border of %s out, noise of its compression included',
+    async (name) => {
+      network.on(
+        HOT_CROPS,
+        renderer((_, longitude) => (isWest(longitude) ? [4, 0, 3] : [5, 2, 0])),
+      );
+      const source = name === 'drone' ? 'openaerialmap' : name;
+      expect(await check(passOf(source, [over(name)]))).toMatchObject({
+        covers: 50,
+        coversBbox: [expect.closeTo(MIDDLE, 9), 39.41, -0.4, 39.433],
+      });
+    },
+  );
+
+  it.each([
+    ['maxar', 'maxar'],
+    ['planet', 'planetNorth'],
+  ] as const)(
+    'of %s counts ground in black shade, because its files tell what they cover',
+    async (source, name) => {
+      network.on(
+        HOT_CROPS,
+        renderer((_, longitude) => (isWest(longitude) ? [0, 0, 0] : undefined)),
+      );
+      expect(await check(passOf(source, [over(name)]))).toMatchObject({ covers: 50 });
+    },
+  );
+
+  it('counts a gray picture, which has one band', async () => {
+    network.on(HOT_CROPS, filesOf(Uint8Array, 1, 90));
+    expect(await check(passOf('maxar', [over('maxar')]))).toMatchObject({ covers: 100 });
+  });
+
+  it.each([
+    ['16-bit values', filesOf(Uint16Array, 3, 900)],
+    ['decimal numbers', filesOf(Float32Array, 3, 0.2)],
+    ['five bands', filesOf(Uint8Array, 5, 90)],
+  ])('of an upload with %s says at once that there is no picture', async (_, reply) => {
+    network.on(HOT_CROPS, reply);
+    const error = await failureOf(() => check(passOf('openaerialmap', [over('drone')])));
+    expect(error.data?.reason).toBe('image_not_found');
+    expect(network.sent).toHaveLength(1);
   });
 
   it('takes the cover of Planet from the picture and the cloud from the mask', async () => {
@@ -348,6 +407,28 @@ describe('a picture', () => {
     expect(network.sent.map((request) => cropIn(request).format)).toEqual(['jpg']);
   });
 
+  it('is kept for a quarter of an hour, for the call that goes on from it', async () => {
+    cuts(() => undefined);
+    const first = await render(sentinel2());
+    network.on(PLANETARY_CROPS, status(503));
+    expect(await render(sentinel2())).toEqual(first);
+    expect(network.sent).toHaveLength(1);
+    cuts(() => undefined);
+    await vi.advanceTimersByTimeAsync(16 * 60_000);
+    await render(sentinel2());
+    expect(network.sent).toHaveLength(2);
+  });
+
+  it('of another view, size, or tile is made anew', async () => {
+    cuts(() => 1500);
+    await render(sentinel2());
+    await render(sentinel2(), 'infrared');
+    await render(sentinel2(), 'natural', pictureGrid(AREA, 128, 10));
+    await render(passOf('sentinel-2', [over('sentinel2Tile31')]));
+    expect(network.sent).toHaveLength(4);
+    expect(new Set(network.sent.map(({ url }) => url.href)).size).toBe(4);
+  });
+
   it('of several items from HOT is one file too', async () => {
     network.on(
       HOT_CROPS,
@@ -418,6 +499,24 @@ describe('a picture', () => {
     const picture = decodeJpeg(jpeg);
     expect(pixelAt(picture, 4, 32)[0]).toBeGreaterThan(240);
     expect(pixelAt(picture, picture.width - 4, 32)[0]).toBeLessThan(15);
+  });
+
+  it('of one band is gray where it is merged here', async () => {
+    const box: Bbox = [179.99, -16.82, -179.99, -16.8];
+    const taveuni = areaOf(box, { widthKm: 2.13, heightKm: 2.21 });
+    const upload = recordedItem('drone', {
+      bbox: [179.9, -16.9, 180.1, -16.7],
+      geometry: undefined,
+    });
+    network.on(HOT_CROPS, filesOf(Uint8Array, 1, 120));
+    const { jpeg } = await render(
+      passOf('openaerialmap', [upload], taveuni),
+      'natural',
+      pictureGrid(taveuni, 64, 10),
+    );
+    const [red = 0, green, blue] = pixelAt(decodeJpeg(jpeg), 32, 32);
+    expect(Math.abs(red - 120)).toBeLessThan(3);
+    expect([green, blue]).toEqual([red, red]);
   });
 
   it('of ground without an image is black', async () => {

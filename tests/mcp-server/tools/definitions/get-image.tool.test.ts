@@ -16,9 +16,11 @@ import {
   earthSearchOf,
   FIRST_FILES,
 } from '../../../helpers/earth-search.js';
-import { delayed, FakeNetwork, json, silent, status } from '../../../helpers/fake-network.js';
+import { body, delayed, FakeNetwork, json, silent, status } from '../../../helpers/fake-network.js';
 import { useFreshClock } from '../../../helpers/fresh-clock.js';
+import { GEOCODER, recordedPlace } from '../../../helpers/geocoder.js';
 import { decodeJpeg, pixelAt } from '../../../helpers/jpeg.js';
+import { npyFile } from '../../../helpers/npy.js';
 import { openTiles } from '../../../helpers/open-tiles.js';
 import {
   type PaintedFacts,
@@ -303,6 +305,32 @@ describe('a scene ID', () => {
       expect(text).toContain('imagery_find_scenes');
     }
   });
+
+  it.each<[string, NonNullable<PaintedFacts['crops']>]>([
+    // Five bands and the mask, in 16 bits: what a multispectral camera stores.
+    [
+      'holds measured values',
+      ({ height, width }) =>
+        body(npyFile(new Uint16Array(6 * height * width).fill(900), [6, height, width])),
+    ],
+    ['is gone', () => status(404)],
+  ])('of a listed scene whose file %s asks for another scene', async (_, crops) => {
+    serve(painted('drone', '2024-10-01', { crops }));
+    const scene_id = 'openaerialmap/67556e969da8040001df9950';
+    const { code, data, message, text } = await failing({ scene_id });
+    expect(code).toBe(JsonRpcErrorCode.NotFound);
+    expect(data).toMatchObject({
+      reason: 'unknown_scene',
+      recovery: {
+        hint: 'Use another scene: pass a different scene_id from imagery_find_scenes, or leave scene_id out for the best pass there is.',
+      },
+    });
+    expect(message).toBe(
+      `${scene_id} is listed for this area, but the image service has no picture of it here.`,
+    );
+    expect(text).toContain('Use another scene');
+    expect(text).not.toContain('to get valid scene_id values');
+  });
 });
 
 describe('without a usable pass', () => {
@@ -421,17 +449,46 @@ describe('without any pass', () => {
   });
 
   it('names both regular sources, and today for the latest', async () => {
-    serve();
-    expect((await get()).result.notice).toMatch(
-      /^No sentinel-2 or landsat pass covers this area within 30 days of today\. Raise/,
+    serve(landsat('2024-10-30'));
+    expect((await get()).result.notice).toBe(
+      'No sentinel-2 or landsat pass covers this area within 30 days of today. The newest is from 2024-10-30; pass that day as date to see it.',
     );
     expect((await get({ search_days: 900 })).result.notice).toMatch(
-      /search_days.*900.*400.* No sentinel-2 or landsat pass .* 400 days of today\. Call imagery_find_scenes/,
+      /search_days.*900.*400.* No sentinel-2 or landsat pass .* 400 days of today\. The newest/,
+    );
+    expect((await get({ date: '2024-10-30' })).result.status).toBe('usable');
+  });
+
+  it('gives no other date where no source has one, as at the pole', async () => {
+    serve();
+    const { result, text } = await get({ bbox: undefined, latitude: 90, longitude: 0 });
+    expect(result.notice).toBe(
+      'sentinel-2 and landsat have no image of this area at any date. Their coverage: land and coast, not the poles.',
+    );
+    expect(text).toContain(result.notice);
+    expect((await get({ source: 'naip', date: '2023' })).result.notice).toBe(
+      'naip has no image of this area at any date. Its coverage: United States, every 2 to 3 years.',
+    );
+  });
+
+  it('names the sources that do have images, and one of them has', async () => {
+    serve(landsat('2023-06-10'));
+    expect((await get({ source: 'naip', date: '2023-06' })).result.notice).toBe(
+      'naip has no image of this area at any date. Its coverage: United States, every 2 to 3 years. Set source to landsat, which has images here.',
+    );
+    expect((await get({ source: 'landsat', date: '2023-06' })).result.status).toBe('usable');
+  });
+
+  it('claims nothing about other dates when they could not be looked up', async () => {
+    serve();
+    network.on(HOT, status(503));
+    expect((await get()).result.notice).toMatch(
+      /^No sentinel-2 or landsat pass covers this area within 30 days of today\. Raise search_days/,
     );
   });
 
   it('says when the days lie outside the archive', async () => {
-    serve();
+    serve(sentinel2('2026-12-18'));
     const { result } = await get({ date: '2010-05-01', source: 'sentinel-2' });
     expect(result.notice).toBe(
       'No sentinel-2 pass covers this area within 30 days of 2010-05-01. The days searched lie outside the archive: sentinel-2 images run from 2015-06 on. Call imagery_find_scenes with a wider start and end.',
@@ -439,12 +496,12 @@ describe('without any pass', () => {
   });
 
   it('sends the reader of an occasional source to its other dates', async () => {
-    serve();
+    serve(painted('naipWest', '2025-10-07'));
     expect((await get({ source: 'naip', date: '2018-06' })).result.notice).toBe(
       'naip has no image of this area near 2018-06-01 to 2018-06-30. Call imagery_find_scenes with sources set to naip for every date it has, or set source to auto.',
     );
     expect((await get({ source: 'disaster_release' })).result.notice).toBe(
-      'vantor, maxar, and planet have no image of this area at all. Call imagery_find_scenes with sources set to vantor, maxar, and planet for every date they have, or set source to auto.',
+      'vantor, maxar, and planet have no image of this area at any date. Their coverage: Places hit by disasters the publisher chose. Set source to naip, which has images here.',
     );
   });
 
@@ -517,6 +574,30 @@ describe('the size of the picture', () => {
     });
     expect(near.result.image?.m_per_px).toBeLessThanOrEqual(0.8);
     expect(near.result.notice).not.toContain('full detail');
+  });
+
+  it('coarser than four sensor pixels over a small area asks for more pixels alone', async () => {
+    serve(sentinel2('2026-12-18'));
+    // 2.58 km are 258 pixels of 10 m.
+    const { result, text } = await get({ size_px: 64 });
+    expect(result.notice).toBe(
+      'The source has 10 m pixels and this picture 40.4 m. For full detail, raise size_px to 258.',
+    );
+    expect(text).toContain(result.notice);
+    expect((await get({ size_px: 258 })).result).not.toHaveProperty('notice');
+  });
+
+  it('of a place too large for it is that of its center, and the notice says so', async () => {
+    serve();
+    network.on(GEOCODER, recordedPlace('jamaica'));
+    const { result, text } = await get({ bbox: undefined, place: 'Jamaica' });
+    expect(result.area.adjusted).toBe('cut_to_center');
+    expect(result.notice).toMatch(
+      /^The place is over 110 km on a side, so the result covers a 40 km square around its center alone\. Name a town in it or pass a bbox for another part\./,
+    );
+    expect(text).toContain(result.notice);
+    const sized = await get({ bbox: undefined, place: 'Jamaica', size_km: 110 });
+    expect(sized.result.notice).not.toContain('The place is over');
   });
 
   it('of a few sensor pixels says how few, unless it was asked for so small', async () => {

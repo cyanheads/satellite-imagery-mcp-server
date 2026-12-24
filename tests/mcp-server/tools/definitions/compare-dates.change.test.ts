@@ -349,6 +349,78 @@ describe('open_water', () => {
   });
 });
 
+describe('the passes a change is measured from', () => {
+  /** Haze up to a percent of the area, from the west. */
+  const hazy = (until: number) => ({ paint: { SCL: strips([until, 10], [100, 4]) } });
+
+  it('are judged by all the ground they hide, and pictures by cloud alone', async () => {
+    serve([sentinel2(BEFORE, hazy(80)), sentinel2('2024-10-21'), sentinel2(AFTER)]);
+    const { result, text } = await compare({ ...ON_SQUARE, change: 'vegetation' });
+    expect(result.before).toMatchObject({
+      status: 'usable',
+      scene: { scene_id: s2Id('2024-10-21') },
+      runners_up: [{ scene_id: s2Id(BEFORE), area_cloud_percent: 0, area_clear_percent: 20 }],
+    });
+    expect(result.change?.compared_percent).toBe(100);
+    expect(notInText({ result, text })).toEqual([]);
+    expect((await compare(ON_SQUARE)).result.before.scene?.scene_id).toBe(s2Id(BEFORE));
+  });
+
+  it('are named with what hides the ground when none is clear enough', async () => {
+    serve([sentinel2(BEFORE, hazy(80)), sentinel2(AFTER)]);
+    const { result } = await compare({ ...ON_SQUARE, change: 'vegetation' });
+    expect(result.before.status).toBe('best_available');
+    expect(result.notice).toContain(
+      'The before picture has 80% cloud, haze, or shadow over the area. Raise search_days.',
+    );
+  });
+
+  it('come with the name of a clearer one that would show more ground', async () => {
+    serve([sentinel2(BEFORE), sentinel2(AFTER, hazy(15)), sentinel2('2024-11-15')]);
+    const { result } = await compare({ ...ON_SQUARE, change: 'burned_area' });
+    expect(result.after).toMatchObject({ status: 'usable', scene: { scene_id: s2Id(AFTER) } });
+    expect(result.after.scene?.area_clear_percent).toBeCloseTo(85, 0);
+    expect(result.notice).toBe(
+      `The after pass is clear over ${result.after.scene?.area_clear_percent}% of the area, and ${s2Id('2024-11-15')} of 2024-11-15 over 100%. Pass that as after to judge more of the ground.`,
+    );
+    const next = await compare({
+      ...ON_SQUARE,
+      after: s2Id('2024-11-15'),
+      change: 'burned_area',
+    });
+    expect(next.result.change?.compared_percent).toBe(100);
+    expect(next.result).not.toHaveProperty('notice');
+  });
+});
+
+describe('ground the source could not classify', () => {
+  /** Class 7 up to a percent of the area, from the west. */
+  const unclassified = (until: number) => ({ paint: { SCL: strips([until, 7], [100, 4]) } });
+
+  it('counts as clear, and is named when it fills a tenth of a side', async () => {
+    serve([sentinel2(BEFORE), sentinel2(AFTER, unclassified(20))]);
+    const { result, text } = await compare({ ...ON_SQUARE, change: 'burned_area' });
+    const { area_clear_percent, area_unclassified_percent } = result.after.scene ?? {};
+    expect(area_clear_percent).toBe(100);
+    expect(area_unclassified_percent).toBeCloseTo(20, 0);
+    expect(result.before.scene).not.toHaveProperty('area_unclassified_percent');
+    expect(result.change?.compared_percent).toBe(100);
+    expect(result.notice).toBe(
+      `sentinel-2 could not classify ${area_unclassified_percent}% of the after pass, and that ground was measured as clear. It is often the edge of cloud, burned ground, or coastal water; the after picture shows which.`,
+    );
+    expect(notInText({ result, text })).toEqual([]);
+  });
+
+  it('gets no notice below that, nor without a change', async () => {
+    serve([sentinel2(BEFORE), sentinel2(AFTER, unclassified(5))]);
+    const { result } = await compare({ ...ON_SQUARE, change: 'burned_area' });
+    expect(result.after.scene?.area_unclassified_percent).toBeCloseTo(5, 0);
+    expect(result).not.toHaveProperty('notice');
+    serve([sentinel2(BEFORE), sentinel2(AFTER, unclassified(60))]);
+    expect((await compare(ON_SQUARE)).result).not.toHaveProperty('notice');
+  });
+});
+
 describe('a change without figures', () => {
   it('says what hid the ground, and which passes to try', async () => {
     serve([sentinel2(BEFORE, { cloud: 100 }), sentinel2('2024-10-21'), sentinel2(AFTER)]);

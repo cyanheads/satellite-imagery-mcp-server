@@ -42,8 +42,8 @@ export interface Upstream {
 /** Form a body must have. Any other body is a failed attempt and is asked for again. */
 export type ExpectedBody =
   | { format: 'jpeg' }
-  /** `layers` counts the mask layer that both renderers append. */
-  | { format: 'npy'; height: number; layers: number; width: number };
+  /** `layers` counts the mask layer that both renderers append. Without it an array of any number of layers passes. */
+  | { format: 'npy'; height: number; layers?: number; width: number };
 
 /** One request. */
 export interface UpstreamRequest {
@@ -360,7 +360,8 @@ function hasForm(body: Uint8Array, expect: ExpectedBody | undefined): boolean {
     case 'npy': {
       const header = readNumpyHeader(body);
       return (
-        header?.layers === expect.layers &&
+        header !== undefined &&
+        (expect.layers === undefined || header.layers === expect.layers) &&
         header.height === expect.height &&
         header.width === expect.width
       );

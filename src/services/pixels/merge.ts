@@ -5,6 +5,7 @@
 
 import type { Grid } from '@/services/geo/grid.js';
 import type { GridWindow } from '@/services/pixels/crop-requests.js';
+import { bytesFrom } from '@/services/raster/pixel-values.js';
 import type { BandValues, LayerStack } from '@/services/types.js';
 
 /** Values of one record on the cells of one window. */
@@ -59,7 +60,7 @@ export class Mosaic {
     return {
       grid: this.#grid,
       bands: this.#bands,
-      valid: Uint8Array.from(this.#owners, (owner) => (owner === 0 ? 0 : 1)),
+      valid: bytesFrom(this.#owners, (owner) => (owner === 0 ? 0 : 1)),
     };
   }
 

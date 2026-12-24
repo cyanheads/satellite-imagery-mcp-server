@@ -6,7 +6,8 @@
 import type { Context } from '@cyanheads/mcp-ts-core';
 import { notFound, validationError } from '@cyanheads/mcp-ts-core/errors';
 import { boxAreaKm2, boxSidesKm, ringAreaKm2 } from '@/services/geo/grid.js';
-import { LIMITS, PLACE_CREDIT, THRESHOLDS } from '@/services/reference/reference-tables.js';
+import { choosePlace } from '@/services/place/place-choice.js';
+import { LIMITS, PLACE_CREDIT } from '@/services/reference/reference-tables.js';
 import { getServices } from '@/services/registry.js';
 import type { CallBudget } from '@/services/shared/call-budget.js';
 import type {
@@ -52,8 +53,10 @@ export class AreaInputResolver implements AreaResolver {
   }
 
   /** @throws `invalid_area`, `ambiguous_place`, `place_not_found`, `geocoder_unavailable` */
-  resolveWhole(input: AreaInput, budget: CallBudget, ctx: Context): Promise<ResolvedArea> {
-    return this.#read(input, wholePlace, budget, ctx);
+  async resolveWhole(input: AreaInput, budget: CallBudget, ctx: Context): Promise<ResolvedArea> {
+    const area = await this.#read(input, wholePlace, budget, ctx);
+    if (area.resolvedFrom === 'bbox') refuseSwapped(area.bbox);
+    return area;
   }
 
   /** @param extentOf The ground a match stands for, and the size asked for with it. */
@@ -67,12 +70,14 @@ export class AreaInputResolver implements AreaResolver {
     switch (form.kind) {
       case 'place': {
         const matches = await getServices().places.search(form.place, budget, ctx);
-        const best = bestMatch(form.place, matches);
+        const meant = placeMeant(form, matches, extentOf);
         return toArea({
-          ...extentOf(best, form.sizeKm),
+          ...extentOf(meant, form.sizeKm),
           resolvedFrom: 'place',
-          label: best.label,
-          otherMatches: matches.slice(1).map((match) => ({ ...match, bbox: roundBox(match.bbox) })),
+          label: meant.label,
+          otherMatches: matches
+            .filter((match) => match !== meant)
+            .map((match) => ({ ...match, bbox: roundBox(match.bbox) })),
           attribution: PLACE_CREDIT,
         });
       }
@@ -156,28 +161,62 @@ function explicitArea(facts: AreaFacts): ResolvedArea {
   return toArea({ ...facts, ...padded(facts.bbox, LIMITS.minSideKm) });
 }
 
-function tooLarge({ bbox: [west, , east], heightKm, resolvedFrom, widthKm }: ResolvedArea) {
-  const crossing =
-    resolvedFrom === 'bbox' && west > east
-      ? ` Its west edge, ${west}, is greater than its east edge, ${east}, so it runs across the 180° meridian. The order is [west, south, east, north].`
-      : '';
+function tooLarge({ bbox, heightKm, resolvedFrom, widthKm }: ResolvedArea) {
+  const [west, , east] = bbox;
+  const isCrossing = resolvedFrom === 'bbox' && west > east;
+  const crossing = isCrossing
+    ? ` Its west edge, ${west}, is greater than its east edge, ${east}, so it runs across the 180° meridian. The order is [west, south, east, north].`
+    : '';
   return validationError(
     `The area is ${upToTenths(widthKm)} km from west to east and ${upToTenths(heightKm)} km from south to north. A side can be ${LIMITS.maxSideKm} km at most.${crossing}`,
-    { reason: 'area_too_large' },
+    {
+      reason: 'area_too_large',
+      ...(isCrossing && west - east < 180 && { recovery: { hint: swapHint(bbox) } }),
+    },
   );
 }
 
+/** Turns away a box that takes the long way around the globe. No limit on its size would tell the caller. */
+function refuseSwapped([west, south, east, north]: Bbox): void {
+  if (west <= east || west - east >= 180) return;
+  throw validationError(
+    `The west edge of bbox, ${west}, is greater than its east edge, ${east}, so the box runs over ${roundDegrees(360 - west + east)}° across the 180° meridian. The order is [west, south, east, north].`,
+    {
+      reason: 'invalid_area',
+      recovery: {
+        hint: `Swap west and east: pass bbox as [${[east, south, west, north].join(', ')}]. For a box across the 180° meridian that is wider than half the globe, call once for each side of the meridian.`,
+      },
+    },
+  );
+}
+
+/** What to do with a box that takes the long way around the globe. Its two edges are most often in the wrong order. */
+function swapHint([west, south, east, north]: Bbox): string {
+  const swapped: Bbox = [east, south, west, north];
+  const { heightKm, widthKm } = boxSidesKm(swapped);
+  const swap =
+    isOver(widthKm) || isOver(heightKm)
+      ? `Swap west and east, and pass a part of that box of up to ${LIMITS.maxSideKm} km a side.`
+      : `Swap west and east: pass bbox as [${swapped.join(', ')}].`;
+  return `${swap} Only when a box across the 180° meridian was meant, pass a smaller one.`;
+}
+
 /** The place meant, when the matches leave no doubt about it. */
-function bestMatch(place: string, matches: readonly PlaceMatch[]): PlaceMatch {
-  const [best, next] = matches;
-  if (!best) {
+function placeMeant(
+  { place, sizeKm }: Extract<AreaForm, { kind: 'place' }>,
+  matches: readonly PlaceMatch[],
+  extentOf: typeof placeBox,
+): PlaceMatch {
+  const [first, ...others] = matches;
+  if (!first) {
     throw notFound(`The geocoder has no match for "${place}".`, { reason: 'place_not_found' });
   }
-  // The small allowance keeps a lead of exactly the threshold, which binary fractions miss.
-  if (next && best.importance - next.importance < THRESHOLDS.placeImportanceLead - 1e-9) {
-    throw ambiguousPlace(place, matches);
-  }
-  return best;
+  const meant = choosePlace(place, [first, ...others]);
+  if (meant) return meant;
+  throw ambiguousPlace(
+    place,
+    matches.map((match) => ({ ...match, ...extentOf(match, sizeKm) })),
+  );
 }
 
 /** The square asked for, else the place's own box, cut when it is too large and padded when it is too small. */
@@ -203,15 +242,23 @@ function wholePlace(match: PlaceMatch, sizeKm: number | undefined): BoxFacts {
   return { bbox: boxOfRings(rings), geometry: rings, areaKm2: polygonsAreaKm2(polygons) };
 }
 
-/** Lists the candidates in the message too, because some clients show only that. */
-function ambiguousPlace(place: string, matches: readonly PlaceMatch[]) {
-  const candidates = matches.map(({ bbox, label, type }) => ({
+/**
+ * Lists the candidates in the message too, because some clients show only that.
+ * @param matches Each with the ground that the call takes for it, so that every box works when it is sent back.
+ */
+function ambiguousPlace(place: string, matches: readonly (PlaceMatch & BoxFacts)[]) {
+  const candidates = matches.map(({ adjusted, bbox, label, type }) => ({
     label,
     type,
-    bbox: roundBox(bbox),
+    bbox,
+    ...(adjusted && { adjusted }),
   }));
   const boxes = candidates.map(({ bbox }) => `[${bbox.join(', ')}]`);
-  const lines = candidates.map(({ label, type }, index) => `${label} (${type}) ${boxes[index]}`);
+  const lines = candidates.map(({ adjusted, label, type }, index) => {
+    const cut =
+      adjusted === 'cut_to_center' ? `, cut to ${LIMITS.cutPlaceSideKm} km around its center` : '';
+    return `${label} (${type})${cut} ${boxes[index]}`;
+  });
   return validationError(
     `"${place}" could mean ${candidates.length} places:\n${lines.join('\n')}`,
     { reason: 'ambiguous_place', candidates },

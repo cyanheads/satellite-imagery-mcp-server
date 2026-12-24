@@ -39,7 +39,13 @@ export const SideSchema = z.object({
           scene_id: z.string().describe('Pass it as before or after to use this pass instead.'),
           date: z.string().describe('UTC date of the pass.'),
           area_cloud_percent: z.number().optional().describe('Cloud over the area.'),
-          covers_area_percent: z.number().optional().describe('Share of the area covered.'),
+          area_clear_percent: z
+            .number()
+            .optional()
+            .describe('Ground over the area without cloud, haze, or shadow.'),
+          covers_area_percent: z
+            .number()
+            .describe('Share of the area covered. For radar, by the outline of the pass.'),
           orbit_direction: z
             .enum(['ascending', 'descending'])
             .optional()
@@ -48,7 +54,7 @@ export const SideSchema = z.object({
         .describe('Another pass for this side.'),
     )
     .describe(
-      `Up to ${LIMITS.maxRunnersUp} other passes, nearest the event first. For radar, the passes of other orbits, whose cover was not read.`,
+      `Up to ${LIMITS.maxRunnersUp} other passes, nearest the event first. For radar, the passes of other orbits, which were not read.`,
     ),
 });
 
@@ -75,7 +81,10 @@ export function sideOutput(
     ...(other.check?.cloud !== undefined && {
       area_cloud_percent: roundPercent(other.check.cloud),
     }),
-    ...(other.check && { covers_area_percent: roundPercent(other.check.covers) }),
+    ...(other.check?.clear !== undefined && {
+      area_clear_percent: roundPercent(other.check.clear),
+    }),
+    covers_area_percent: roundPercent(other.covers),
     ...(other.pass.orbitDirection && { orbit_direction: other.pass.orbitDirection }),
   }));
   if (!pass || !check) return { status, runners_up };
@@ -98,8 +107,8 @@ export function sideOutput(
 export function formatSide(name: SideName, side: SideOutput): string {
   const { image, runners_up, scene, status } = side;
   const others = runners_up.map(
-    ({ area_cloud_percent, covers_area_percent, date, orbit_direction, scene_id }) =>
-      `  ${fieldLine({ scene_id, date, area_cloud_percent, covers_area_percent, orbit_direction })}`,
+    ({ scene_id, date, area_cloud_percent, area_clear_percent, ...other }) =>
+      `  ${fieldLine({ scene_id, date, area_cloud_percent, area_clear_percent, covers_area_percent: other.covers_area_percent, orbit_direction: other.orbit_direction })}`,
   );
   const shown = image
     ? [formatPicture(image, scene)]

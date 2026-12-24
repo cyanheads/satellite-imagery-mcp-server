@@ -8,6 +8,7 @@ import {
   adviceOf,
   cloudInWords,
   copyNotice,
+  cutPlaceNotice,
   cutSearchNotice,
   detailNotice,
   listed,
@@ -45,6 +46,52 @@ describe('the way to full detail', () => {
     expect(detailNotice(grid(1024, 1024, pixelM), nativeM)).toBe(
       `The source has ${sizes}. For full detail, pass an area of ${area} or less with size_px 2048.`,
     );
+  });
+});
+
+describe('an area small enough for full detail', () => {
+  it.each([
+    // 64 pixels of 312.5 m are 20 km, which 2000 pixels of 10 m fill.
+    [
+      64,
+      312.5,
+      10,
+      'The source has 10 m pixels and this picture 313 m. For full detail, raise size_px to 2000.',
+    ],
+    // 20.48 km is the most that 2048 pixels of 10 m fill.
+    [
+      64,
+      320,
+      10,
+      'The source has 10 m pixels and this picture 320 m. For full detail, raise size_px to 2048.',
+    ],
+    // 100 m, the smallest area: 2048 pixels of 4.9 cm are the finest there is.
+    [
+      1024,
+      0.0976,
+      0.0213,
+      'The source has 0.0213 m pixels and this picture 0.0976 m. For full detail, raise size_px to 2048.',
+    ],
+  ])('at %s pixels of %s m from %s m asks for more pixels alone', (px, pixelM, nativeM, notice) => {
+    expect(detailNotice(grid(px, px, pixelM), nativeM)).toBe(notice);
+  });
+
+  it('gets the advice of a smaller area from a little over that size on', () => {
+    expect(detailNotice(grid(64, 64, 320.2), 10)).toContain('pass an area of 20 km or less');
+  });
+
+  it('gets none when neither the picture nor the area can change', () => {
+    expect(detailNotice(grid(2048, 2048, 0.0488), 0.01)).toBeUndefined();
+  });
+});
+
+describe('a place too large for one picture', () => {
+  it('is named as cut, with the way to another part', () => {
+    expect(cutPlaceNotice({ adjusted: 'cut_to_center' })).toBe(
+      'The place is over 110 km on a side, so the result covers a 40 km square around its center alone. Name a town in it or pass a bbox for another part.',
+    );
+    expect(cutPlaceNotice({ adjusted: 'padded_to_minimum' })).toBeUndefined();
+    expect(cutPlaceNotice({})).toBeUndefined();
   });
 });
 

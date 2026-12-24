@@ -4,7 +4,7 @@
  */
 
 import type { Candidates, Found, Shown } from '@/mcp-server/tools/get-image/find-picture.js';
-import type { DateSpan } from '@/mcp-server/tools/shared/dates.js';
+import { type DateSpan, utcDay } from '@/mcp-server/tools/shared/dates.js';
 import { roundPercent } from '@/mcp-server/tools/shared/outputs.js';
 import {
   adviceOf,
@@ -13,14 +13,16 @@ import {
   detailNotice,
   type Fragments,
   listed,
+  neverHereNotice,
   outOfRangeNotice,
   radarAdvice,
+  SCATTERED_GAPS,
   smallNotice,
   unknownCloudNotice,
 } from '@/mcp-server/tools/shared/picture-notices.js';
 import { passAsRead } from '@/services/pixels/earth-search-copy.js';
 import { LIMITS, SOURCES, THRESHOLDS } from '@/services/reference/reference-tables.js';
-import type { AreaCheck, Pass, SourceChoice } from '@/services/types.js';
+import type { AreaCheck, Pass, SceneSource, SourceChoice } from '@/services/types.js';
 
 /** What the caller asked for, as far as the notice repeats it. */
 export interface Asked {
@@ -32,13 +34,39 @@ export interface Asked {
   readonly sizePx: number;
 }
 
-/** Says that no pass was found, and where to look instead. */
+/**
+ * Says that no pass was found, and where to look instead.
+ * @param newest Newest pass of every source over the area, whatever the date. `undefined` when it is not known.
+ */
 export function nothingNotices(
   { copies, searched, window }: Candidates,
   { requested, searchDays }: Asked,
+  newest: ReadonlyMap<SceneSource, Pass> | undefined,
 ): Fragments {
   const outOfRange = outOfRangeNotice(searched, window.from, window.to);
   const isLatest = requested?.kind === 'latest';
+  const here = searched.flatMap((source) => newest?.get(source) ?? []);
+  // An occasional source is searched over all its dates for `latest`.
+  const isNeverHere = newest ? here.length === 0 : isLatest && !window.from;
+  if (isNeverHere) {
+    const others = [...(newest?.keys() ?? [])];
+    return [
+      neverHereNotice(searched),
+      ...copiesNotices(copies),
+      others.length > 0
+        ? `Set source to ${listed(others, 'disjunction')}, which ${others.length > 1 ? 'have' : 'has'} images here.`
+        : undefined,
+    ];
+  }
+  const newestDay = here
+    .map(({ takenAt }) => utcDay(takenAt))
+    .sort()
+    .at(-1);
+  if (isLatest && newestDay) {
+    return [
+      `No ${listed(searched, 'disjunction')} pass covers this area within ${searchDays} days of today. The newest is from ${newestDay}; pass that day as date to see it.`,
+    ];
+  }
   const date = requested && daysInWords(requested);
   if (searched.every((source) => SOURCES[source].kind === 'regular')) {
     const canWiden = searchDays < LIMITS.maxSearchDays && !outOfRange;
@@ -120,7 +148,7 @@ function cloudNotice(
 }
 
 function coverNotice(
-  { covers }: AreaCheck,
+  { covers, coversBbox }: AreaCheck,
   rejected: Found['rejected'],
   { requested }: Asked,
 ): string | undefined {
@@ -131,5 +159,8 @@ function coverNotice(
     requested && isRarelyCovered
       ? `No pass covers ${least}% of the area; this one covers ${roundPercent(covers)}%.`
       : `This pass covers ${roundPercent(covers)}% of the area.`;
-  return `${finding} Pass its covers_bbox as bbox to see that part alone.`;
+  const advice = coversBbox
+    ? 'Pass its covers_bbox as bbox to see that part alone.'
+    : SCATTERED_GAPS;
+  return `${finding} ${advice}`;
 }

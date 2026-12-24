@@ -137,6 +137,7 @@ describe('formatScene', () => {
       area_haze_percent: 1.5,
       area_shadow_percent: 2.5,
       area_clear_percent: 96,
+      area_unclassified_percent: 3.1,
       scene_cloud_percent: 20.9,
       title: 'Drone survey',
     } as const satisfies Partial<SceneOutput>;

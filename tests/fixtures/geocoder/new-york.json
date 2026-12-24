@@ -1,0 +1,28 @@
+[
+  {
+    "place_id": 359971500,
+    "osm_type": "relation",
+    "osm_id": 175905,
+    "lat": "40.7127281",
+    "lon": "-74.0060152",
+    "type": "administrative",
+    "importance": 0.8817923363604117,
+    "addresstype": "city",
+    "name": "New York",
+    "display_name": "New York, United States",
+    "boundingbox": ["40.4765780", "40.9176300", "-74.2588430", "-73.7002330"]
+  },
+  {
+    "place_id": 353372039,
+    "osm_type": "relation",
+    "osm_id": 61320,
+    "lat": "43.1561681",
+    "lon": "-75.8449946",
+    "type": "administrative",
+    "importance": 0.8155939693568146,
+    "addresstype": "state",
+    "name": "New York",
+    "display_name": "New York, United States",
+    "boundingbox": ["40.4765780", "45.0158611", "-79.7619758", "-71.7909720"]
+  }
+]

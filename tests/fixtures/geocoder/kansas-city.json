@@ -1,0 +1,41 @@
+[
+  {
+    "place_id": 336241523,
+    "osm_type": "relation",
+    "osm_id": 141008,
+    "lat": "39.1001050",
+    "lon": "-94.5781416",
+    "type": "administrative",
+    "importance": 0.6835108666445797,
+    "addresstype": "city",
+    "name": "Kansas City",
+    "display_name": "Kansas City, Jackson County, Missouri, United States",
+    "boundingbox": ["38.8271760", "39.3566620", "-94.7659170", "-94.3855220"]
+  },
+  {
+    "place_id": 337339410,
+    "osm_type": "relation",
+    "osm_id": 129568,
+    "lat": "39.1134562",
+    "lon": "-94.6264970",
+    "type": "administrative",
+    "importance": 0.6012290701604053,
+    "addresstype": "city",
+    "name": "Kansas City",
+    "display_name": "Kansas City, Wyandotte County, Kansas, United States",
+    "boundingbox": ["39.0435716", "39.2030119", "-94.9084171", "-94.5882049"]
+  },
+  {
+    "place_id": 326090048,
+    "osm_type": "node",
+    "osm_id": 150974616,
+    "lat": "45.5959464",
+    "lon": "-123.1470540",
+    "type": "hamlet",
+    "importance": 0.33029660482760953,
+    "addresstype": "hamlet",
+    "name": "Kansas City",
+    "display_name": "Kansas City, Washington County, Oregon, 97106, United States",
+    "boundingbox": ["45.5759464", "45.6159464", "-123.1670540", "-123.1270540"]
+  }
+]

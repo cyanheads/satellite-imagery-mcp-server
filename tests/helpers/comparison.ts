@@ -94,6 +94,14 @@ export const vantor = (day: string, catalogId: string, facts: PaintedFacts = {})
     properties: { catalog_id: catalogId, ...facts.properties },
   });
 
+/** A Planet image of its own strip, with the size of its pixels in meters. */
+export const planet = (day: string, stripId: string, gsd: number, facts: PaintedFacts = {}) =>
+  painted('planetSouth', day, {
+    ...facts,
+    id: stripId,
+    properties: { 'pl:strip_id': stripId, gsd, ...facts.properties },
+  });
+
 /** IDs of the passes that the functions above make. */
 export const s2Id = (day: string) => `sentinel-2/S2B_${day.replaceAll('-', '')}T105109_R051`;
 export const landsatId = (day: string) => `landsat/LC08_198_${day.replaceAll('-', '')}`;

@@ -1,0 +1,41 @@
+[
+  {
+    "place_id": 9026556,
+    "osm_type": "relation",
+    "osm_id": 298285,
+    "lat": "-23.5506507",
+    "lon": "-46.6333824",
+    "type": "administrative",
+    "importance": 0.7552016442287615,
+    "addresstype": "municipality",
+    "name": "São Paulo",
+    "display_name": "São Paulo, Southeast Region, Brazil",
+    "boundingbox": ["-24.0079003", "-23.3577551", "-46.8262692", "-46.3650898"]
+  },
+  {
+    "place_id": 13408780,
+    "osm_type": "node",
+    "osm_id": 5390979124,
+    "lat": "-1.2043218",
+    "lon": "-47.1583944",
+    "type": "suburb",
+    "importance": 0.7552016442287615,
+    "addresstype": "suburb",
+    "name": "São Paulo",
+    "display_name": "São Paulo, Capanema, Pará, North Region, 68700-540, Brazil",
+    "boundingbox": ["-1.2243218", "-1.1843218", "-47.1783944", "-47.1383944"]
+  },
+  {
+    "place_id": 11803963,
+    "osm_type": "relation",
+    "osm_id": 298204,
+    "lat": "-22.0702705",
+    "lon": "-48.4333875",
+    "type": "administrative",
+    "importance": 0.7245181148387051,
+    "addresstype": "state",
+    "name": "São Paulo",
+    "display_name": "São Paulo, Southeast Region, Brazil",
+    "boundingbox": ["-25.4895759", "-19.7823272", "-53.1090000", "-44.1613652"]
+  }
+]

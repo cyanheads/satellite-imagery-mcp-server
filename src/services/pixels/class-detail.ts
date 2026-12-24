@@ -5,6 +5,7 @@
 
 import type { Grid } from '@/services/geo/grid.js';
 import type { Crop } from '@/services/pixels/npy.js';
+import { bytesFrom } from '@/services/raster/pixel-values.js';
 import { SENTINEL_2_CLASS_FULL_M } from '@/services/reference/reference-tables.js';
 import type { BandValues, LayerName, SceneSource } from '@/services/types.js';
 
@@ -45,6 +46,6 @@ export function middleOfCells(
 export function withClasses(bands: Crop, classes: Crop, place: number): Crop {
   return {
     bands: bands.bands.toSpliced(place, 0, ...classes.bands),
-    mask: Uint8Array.from(bands.mask, (value, pixel) => (value && classes.mask[pixel] ? 1 : 0)),
+    mask: bytesFrom(bands.mask, (value, pixel) => (value && classes.mask[pixel] ? 1 : 0)),
   };
 }

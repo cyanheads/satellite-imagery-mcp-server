@@ -5,6 +5,7 @@
 
 import type { Context } from '@cyanheads/mcp-ts-core';
 import { type Grid, measureGrid } from '@/services/geo/grid.js';
+import { bytesFrom } from '@/services/raster/pixel-values.js';
 import { getServices } from '@/services/registry.js';
 import type { CallBudget } from '@/services/shared/call-budget.js';
 import type { LandCoverService, ResolvedArea } from '@/services/types.js';
@@ -34,7 +35,7 @@ export class AnnualLandCoverService implements LandCoverService {
     );
     const [codes] = bands;
     // Pixels that no map tile supplied count as no data, whatever the array holds there.
-    const classes = Uint8Array.from(valid, (isValid, cell) => (isValid ? (codes?.[cell] ?? 0) : 0));
+    const classes = bytesFrom(valid, (isValid, cell) => (isValid ? (codes?.[cell] ?? 0) : 0));
     return { classes, grid };
   }
 }

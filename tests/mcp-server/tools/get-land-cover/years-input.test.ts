@@ -34,6 +34,9 @@ describe('yearsInput', () => {
     ['a year and a range that overlap', '2020, 2019-2021', [2020, 2019, 2021]],
     ['nothing', undefined, [2017, 2023]],
     ['an empty field of a form', ' ', [2017, 2023]],
+    ['an empty list', [], [2017, 2023]],
+    ['a list with one blank entry', [''], [2017, 2023]],
+    ['a list with a blank entry beside a year', [2020, ''], [2020]],
   ])('reads %s', async (_, years, expected) => {
     const { input } = await readAs(fields, { years });
     if (typeof expected === 'number') expect(input?.years).toHaveLength(expected);
@@ -56,8 +59,4 @@ describe('yearsInput', () => {
       expect(refusal).toMatch(/Takes years as a list, such as \S*2017, 2023/);
     },
   );
-
-  it('refuses an empty list', async () => {
-    expect((await readAs(fields, { years: [] })).refusal).toContain('years');
-  });
 });

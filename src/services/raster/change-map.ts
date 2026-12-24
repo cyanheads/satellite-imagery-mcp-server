@@ -3,6 +3,7 @@
  * @module services/raster/change-map
  */
 
+import { bytesFrom } from '@/services/raster/pixel-values.js';
 import {
   BACKDROP_GRAY,
   CHANGE_CLASSES,
@@ -26,7 +27,7 @@ export function grayBackdrop(
   { hi, lo }: { readonly hi: number; readonly lo: number },
 ): Uint8Array {
   const { darkest, lightest } = BACKDROP_GRAY;
-  return Uint8Array.from(values, (value) => {
+  return bytesFrom(values, (value) => {
     const share = (value - lo) / (hi - lo);
     // A share that is not a number fails the test.
     return share > 0 ? darkest + Math.min(share, 1) * (lightest - darkest) : darkest;

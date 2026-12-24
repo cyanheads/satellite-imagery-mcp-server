@@ -16,13 +16,14 @@ import {
 } from '../../../helpers/comparison.js';
 import { status } from '../../../helpers/fake-network.js';
 import { decodeJpeg, pixelAt } from '../../../helpers/jpeg.js';
-import { SQUARE } from '../../../helpers/painted-scenes.js';
+import { SQUARE, STRIP } from '../../../helpers/painted-scenes.js';
 import { cropIn, PLANETARY_CROPS } from '../../../helpers/renderer.js';
 import { notInText } from '../../../helpers/shown-in-text.js';
 
 useComparison();
 
 const RADAR = { view: 'radar' };
+const [WEST, SOUTH, EAST, NORTH] = STRIP;
 
 describe('two radar pictures', () => {
   it('come from the orbit with the fewest days between its passes', async () => {
@@ -31,7 +32,9 @@ describe('two radar pictures', () => {
       radar('2024-11-09', 8),
       radar('2024-10-26', 110),
       radar('2024-11-01', 110),
-      radar('2024-10-27', 37),
+      radar('2024-10-27', 37, { outline: [WEST, SOUTH, WEST + (EAST - WEST) / 4, NORTH] }),
+      // Touches the area with a sliver, which is no use to anyone.
+      radar('2024-10-25', 103, { outline: [WEST, SOUTH, WEST + (EAST - WEST) / 400, NORTH] }),
     ]);
     const { pictures, result, text } = await compare(RADAR);
     expect(result).toMatchObject({
@@ -47,13 +50,43 @@ describe('two radar pictures', () => {
       after: { status: 'usable', scene: { scene_id: radarId('2024-11-01') } },
       complete: true,
     });
-    // The passes of other orbits come unread.
+    // The passes of other orbits come unread, and their outlines tell how much they cover.
     expect(result.before.runners_up).toEqual([
-      { scene_id: radarId('2024-10-28', 8), date: '2024-10-28', orbit_direction: 'descending' },
-      { scene_id: radarId('2024-10-27', 37), date: '2024-10-27', orbit_direction: 'descending' },
+      {
+        scene_id: radarId('2024-10-28', 8),
+        date: '2024-10-28',
+        covers_area_percent: 100,
+        orbit_direction: 'descending',
+      },
+      {
+        scene_id: radarId('2024-10-27', 37),
+        date: '2024-10-27',
+        covers_area_percent: 25,
+        orbit_direction: 'descending',
+      },
     ]);
     expect(result).not.toHaveProperty('notice');
     expect(pictures).toHaveLength(2);
+    expect(notInText({ result, text })).toEqual([]);
+  });
+
+  it('come from the orbit nearest the days that were named', async () => {
+    // Both orbits come back after 12 days, and the first one flies over before the days named.
+    serve([
+      radar('2024-10-16', 8),
+      radar('2024-10-20', 110),
+      radar('2024-10-28', 8),
+      radar('2024-11-01', 110),
+    ]);
+    const { result, text } = await compareDays('2024-10-20', '2024-11-01', RADAR);
+    expect(result.before.scene).toMatchObject({
+      scene_id: radarId('2024-10-20'),
+      days_from_request: 0,
+    });
+    expect(result.after.scene).toMatchObject({
+      scene_id: radarId('2024-11-01'),
+      days_from_request: 0,
+    });
     expect(notInText({ result, text })).toEqual([]);
   });
 

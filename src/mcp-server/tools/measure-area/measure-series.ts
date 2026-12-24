@@ -75,8 +75,10 @@ const CLOSING_MS = 1000;
 const REQUESTS_AHEAD = 2 * LIMITS.requestsPerHost;
 
 /**
- * Works through the entries of a series. All passes are chosen first, so that the raster slot is held for the reads alone.
- * @throws `source_unavailable` when the source answered for no entry, and `server_busy`
+ * Works through the entries of a series. A raster slot is held for the reads alone, never for the choices.
+ *
+ * All passes are chosen before the first is read, which takes one slot for all reads. Passes that take many requests are read as soon as they are chosen, because the choices for later entries could use up the time for the first row.
+ * @throws `source_unavailable` when the source answered for no entry, and `server_busy` when no slot was free for the first reads
  */
 export async function measureSeries(
   entries: readonly Entry[],
@@ -84,37 +86,53 @@ export async function measureSeries(
   budget: CallBudget,
   ctx: Context,
 ): Promise<MeasuredSeries> {
-  const picks = await choosePasses(entries, request, budget, ctx);
   using clock = startCallBudget(budget.signal, Math.max(0, budget.remainingMs() - CLOSING_MS));
+  const isSinglePass = entries.every(({ passes }) => passes.length <= 1);
+  const choicesAtOnce = periodsAtOnce(entries, isSinglePass ? 1 : LIMITS.periodChecksAtOnce);
+  const readsAtOnce = periodsAtOnce(entries, LIMITS.periodChecksAtOnce);
   const grounds: (Ground | undefined)[] = [];
-  const outcomes: (Gap | Row | undefined)[] = picks.map((pick) =>
-    pick?.kind === 'gap' ? pick : undefined,
-  );
-  const chosen = picks
-    .slice(0, finishedCount(entries, picks))
-    .flatMap((pick, index) => (pick?.kind === 'pass' ? [{ index, pick }] : []));
+  const outcomes: (Gap | Row | undefined)[] = [];
+  let waterRecord: WaterRecord | undefined;
 
-  const readRows = () =>
-    workInTurn(
-      chosen,
-      periodsAtOnce(entries, LIMITS.periodChecksAtOnce),
-      clock,
-      async (item, shared) => {
-        const { index, pick } = item;
+  const turnSize = readsAtOnce === 1 ? choicesAtOnce : entries.length;
+  for (let start = 0; start < entries.length; start += turnSize) {
+    const turn = entries.slice(start, start + turnSize);
+    const hasAnswered = outcomes.some((outcome) => outcome && isAnswer(outcome));
+    const picks = await choosePasses(
+      turn,
+      request,
+      { atOnce: choicesAtOnce, hasAnswered },
+      budget,
+      ctx,
+    );
+    picks.forEach((pick, index) => {
+      if (pick?.kind === 'gap') outcomes[start + index] = pick;
+    });
+    const chosen = picks
+      .slice(0, finishedCount(turn, picks))
+      .flatMap((pick, index) => (pick?.kind === 'pass' ? [{ index: start + index, pick }] : []));
+    const readRows = () =>
+      workInTurn(chosen, readsAtOnce, clock, async ({ index, pick }, shared) => {
         const { ground, outcome } = await readRow(pick, request, shared, ctx);
         grounds[index] = ground;
         outcomes[index] = outcome;
         dropMiddle(grounds, finishedCount(entries, outcomes));
         return true;
-      },
-    );
-  const readAll = () => Promise.all([readWaterRecord(request, clock, ctx), readRows()]);
-  const needsRasters = chosen.length > 0 || request.measure === 'open_water';
-  const read =
-    needsRasters && !budget.expired
-      ? await unlessTimeIsUp(clock, () => withRasterSlot(clock, readAll))
-      : undefined;
-  const waterRecord = read?.[0];
+      });
+    const readsRecord = start === 0 && request.measure === 'open_water';
+    if ((chosen.length > 0 || readsRecord) && !budget.expired) {
+      const readAll = () =>
+        Promise.all([readsRecord ? readWaterRecord(request, clock, ctx) : undefined, readRows()]);
+      try {
+        const read = await unlessTimeIsUp(clock, () => withRasterSlot(clock, readAll));
+        waterRecord ??= read?.[0];
+      } catch (error) {
+        // The rows of earlier turns stand, and the next call goes on from there.
+        if (start === 0 || failureReason(error) !== 'server_busy') throw error;
+      }
+    }
+    if (turn.some((_, index) => !outcomes[start + index])) break;
+  }
 
   const count = finishedCount(entries, outcomes);
   const finished = entries.slice(0, count).flatMap((entry, index): FinishedEntry[] => {
@@ -132,16 +150,18 @@ export async function measureSeries(
   };
 }
 
-/** The pass of every entry, or why it has none. `undefined` from the entry on whose search would run into the time for the reads. */
+/**
+ * The pass of every entry, or why it has none. `undefined` from the entry on whose search would run into the time for the reads.
+ * @param hasAnswered True when the source answered for an entry of an earlier turn.
+ */
 async function choosePasses(
   entries: readonly Entry[],
   rule: PeriodRule,
+  { atOnce, hasAnswered }: { atOnce: number; hasAnswered: boolean },
   budget: CallBudget,
   ctx: Context,
 ): Promise<(ChosenPass | Gap | undefined)[]> {
-  const isSinglePass = entries.every(({ passes }) => passes.length <= 1);
-  const atOnce = periodsAtOnce(entries, isSinglePass ? 1 : LIMITS.periodChecksAtOnce);
-  let answered = false;
+  let answered = hasAnswered;
   let chosen = 0;
   let failed = 0;
   return await workInTurn(entries, atOnce, budget, async ({ passes }, shared) => {

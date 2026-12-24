@@ -5,7 +5,8 @@
 
 import type { FoundPasses } from '@/mcp-server/tools/find-scenes/find-passes.js';
 import type { PageRow, ScenePage } from '@/mcp-server/tools/find-scenes/read-page.js';
-import type { Pass, SceneSource } from '@/services/types.js';
+import { neverHereNotice } from '@/mcp-server/tools/shared/picture-notices.js';
+import type { DateWindow, Pass, SceneSource } from '@/services/types.js';
 
 /** Parts of a notice. The ones that do not apply are `undefined`. */
 type Fragments = (string | undefined)[];
@@ -19,13 +20,31 @@ interface PageFacts {
 
 /**
  * Says that the period holds no pass, and how to reach the ones there are.
+ * @param sources Sources listed that answered.
  * @param newest Newest pass of every source. `undefined` when the lookup did not finish.
  */
-export function emptyNotice(newest: ReadonlyMap<SceneSource, Pass> | undefined): string {
-  if (!newest) return 'No pass in this period. Widen start and end to look further.';
-  return newest.size > 0
-    ? 'No pass in this period. The newest pass of each source here is in latest_by_source; widen start and end to reach it.'
-    : 'No source has an image of this area at any date. They cover land and coast.';
+export function emptyNotice(
+  { from, to }: DateWindow,
+  sources: readonly SceneSource[],
+  newest: ReadonlyMap<SceneSource, Pass> | undefined,
+): string {
+  if (newest?.size === 0) {
+    return 'No source has an image of this area at any date. They cover land and coast, not the poles.';
+  }
+  const days = sources.flatMap((source) => newest?.get(source)?.takenAt.slice(0, 10) ?? []).sort();
+  if (sources.length > 0 && (newest ? days.length === 0 : !from)) {
+    const others = newest ? ' The newest pass of the other sources is in latest_by_source.' : '';
+    return `${neverHereNotice(sources)}${others}`;
+  }
+  const [earliest] = days;
+  if (!newest || !earliest) {
+    return 'No pass in this period. Set an earlier start or a later end to look further.';
+  }
+  const before = days.findLast((day) => from && day < from);
+  const reach = before
+    ? `set start to ${before} or earlier`
+    : `set end to ${days.find((day) => day > to) ?? earliest} or later`;
+  return `No pass in this period. The newest pass of each source here is in latest_by_source; ${reach} to reach it.`;
 }
 
 /**

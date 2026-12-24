@@ -21,6 +21,7 @@ const STATE_OF = new Map<string, number>([
   ['c', PIXEL_STATES.cloud],
   ['h', PIXEL_STATES.haze],
   ['s', PIXEL_STATES.shadow],
+  ['u', PIXEL_STATES.unclassified],
 ]);
 
 /** Counts a scene drawn from north to south, one degree per cell, with its south west corner at 10° E, 50° N. */
@@ -57,6 +58,17 @@ describe('over a box', () => {
     });
   });
 
+  it('counts ground the source could not classify as clear, and names its share', () => {
+    expect(count(['uu..', 'cc..']).withClasses).toEqual({
+      covers: 100,
+      cloud: 25,
+      haze: 0,
+      shadow: 0,
+      clear: 75,
+      unclassified: 25,
+    });
+  });
+
   it('leaves uncovered ground out of the shares, and boxes the covered part', () => {
     // 6 of 16 cells are covered, and 3 of those are cloud.
     expect(count(['----', '-cc-', '-c.-', '-..-']).withClasses).toEqual({
@@ -67,6 +79,14 @@ describe('over a box', () => {
       shadow: 0,
       clear: 50,
     });
+  });
+
+  it('gives no box when the gaps lie inside it, because no smaller box avoids them', () => {
+    expect(count(['.-.-', '-.-.']).cover).toEqual({ covers: 50 });
+    // Of ten rows the pass covers nine, and of twenty nineteen.
+    const rows = (covered: number) => [...Array.from({ length: covered }, () => '..'), '--'];
+    expect(count(rows(8)).cover).toHaveProperty('coversBbox');
+    expect(count(rows(19)).cover).toEqual({ covers: 95 });
   });
 
   it('gives the cover alone for a source without classes', () => {

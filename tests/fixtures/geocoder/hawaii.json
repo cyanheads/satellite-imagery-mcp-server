@@ -1,0 +1,41 @@
+[
+  {
+    "place_id": 376011844,
+    "osm_type": "relation",
+    "osm_id": 166563,
+    "lat": "19.5938015",
+    "lon": "-155.4283701",
+    "type": "administrative",
+    "importance": 0.7664346524993908,
+    "addresstype": "state",
+    "name": "Hawaii",
+    "display_name": "Hawaii, United States",
+    "boundingbox": ["18.8654600", "28.5172690", "-178.4435930", "-154.7557920"]
+  },
+  {
+    "place_id": 377796912,
+    "osm_type": "relation",
+    "osm_id": 3403603,
+    "lat": "19.5895548",
+    "lon": "-155.4486983",
+    "type": "island",
+    "importance": 0.7664346524993908,
+    "addresstype": "island",
+    "name": "Hawaii",
+    "display_name": "Hawaii, United States",
+    "boundingbox": ["18.9106939", "20.2685021", "-156.0618813", "-154.8066980"]
+  },
+  {
+    "place_id": 375820098,
+    "osm_type": "relation",
+    "osm_id": 166562,
+    "lat": "19.6273325",
+    "lon": "-155.5645610",
+    "type": "administrative",
+    "importance": 0.4825978077388109,
+    "addresstype": "county",
+    "name": "Hawaiʻi County",
+    "display_name": "Hawaiʻi County, Hawaii, United States",
+    "boundingbox": ["18.8654600", "20.3214530", "-156.1200010", "-154.7557920"]
+  }
+]

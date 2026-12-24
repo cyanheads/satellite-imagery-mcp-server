@@ -71,7 +71,7 @@ describe('areaNotes', () => {
 
   it('names the square that stands for a place cut to its center', () => {
     expect(notes(area({ adjusted: 'cut_to_center', resolvedFrom: 'place' }))).toEqual([
-      'The place is over 110 km on a side, so the figures cover a 40 km square around its center, not the whole place.',
+      'The place is over 110 km on a side, so the result covers a 40 km square around its center alone. Name a town in it or pass a bbox for another part.',
     ]);
   });
 

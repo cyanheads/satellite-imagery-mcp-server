@@ -16,6 +16,7 @@ import {
   landsatId,
   maxar,
   network,
+  planet,
   refused,
   s2Id,
   sentinel2,
@@ -30,8 +31,10 @@ import {
   FIRST_FILES,
 } from '../../../helpers/earth-search.js';
 import { silent, status } from '../../../helpers/fake-network.js';
+import { GEOCODER, recordedPlace } from '../../../helpers/geocoder.js';
 import { openTiles } from '../../../helpers/open-tiles.js';
 import { painted, pictureOf, SQUARE, STRIP } from '../../../helpers/painted-scenes.js';
+import type { AskedCrop } from '../../../helpers/renderer.js';
 import {
   fillRasterSlots,
   SHARED_REASONS,
@@ -121,6 +124,21 @@ describe('two pictures around an event', () => {
       search_days: 10,
     });
     expect(result.before.scene?.scene_id).toBe(s2Id('2024-09-28'));
+  });
+});
+
+describe('a place too large for one picture', () => {
+  it('is said to be cut to its center, once', async () => {
+    serve([]);
+    network.on(GEOCODER, recordedPlace('jamaica'));
+    const island = { bbox: undefined, place: 'Jamaica', source: 'landsat' };
+    for (const change of ['none', 'vegetation']) {
+      const { result, text } = await compare({ ...island, change });
+      expect(result.area.adjusted).toBe('cut_to_center');
+      expect(result.notice?.split('40 km square around its center')).toHaveLength(2);
+      expect(result.notice).toMatch(/^The place is over 110 km on a side/);
+      expect(notInText({ result, text })).toEqual([]);
+    }
   });
 });
 
@@ -317,6 +335,19 @@ describe('a side without a good pass', () => {
     expect(part.result.after.status).toBe('usable');
   });
 
+  it('has gaps that no smaller box avoids, and gets no box', async () => {
+    const isGap = (east: number) => Math.floor(east / 10) % 2 === 1;
+    const paint = { SCL: (east: number) => (isGap(east) ? 0 : 4) };
+    serve([sentinel2('2024-10-26'), sentinel2('2024-11-10', { paint })]);
+    const { result } = await compare(S2);
+    const covers = result.after.scene?.covers_area_percent;
+    expect(covers).toBeLessThan(90);
+    expect(result.after.scene).not.toHaveProperty('covers_bbox');
+    expect(result.notice).toBe(
+      `The after picture covers ${covers}% of the area. The gaps lie all over the area, so a smaller box does not avoid them.`,
+    );
+  });
+
   it('counts the passes past the twenty-fourth, which a named day reaches', async () => {
     const day = (before: number) =>
       new Date(Date.UTC(2024, 9, 29 - before)).toISOString().slice(0, 10);
@@ -374,6 +405,26 @@ describe('auto', () => {
     expect(result.after.scene?.scene_id).toBe(`vantor/${V2}`);
     expect(result.before.status).toBe('cloud_unknown');
     expect(result.complete).toBe(true);
+  });
+
+  it('prefers releases that show single houses over nearer ones that do not', async () => {
+    const coarse = [planet('2024-10-27', '8893236', 3.9), planet('2024-10-30', '8931587', 3.9)];
+    serve([...AROUND, ...coarse, vantor('2024-10-20', V1), vantor('2024-11-03', V2)]);
+    const oneSource = (await compare()).result;
+    expect(oneSource.before.scene?.scene_id).toBe(`vantor/${V1}`);
+    expect(oneSource.after.scene?.scene_id).toBe(`vantor/${V2}`);
+
+    disposeServices();
+    initServices();
+    serve([...AROUND, ...coarse, maxar('2024-10-20', M1), vantor('2024-11-03', V2)]);
+    const twoSources = (await compare()).result;
+    expect(twoSources.before.scene?.source).toBe('maxar');
+    expect(twoSources.after.scene?.source).toBe('vantor');
+
+    disposeServices();
+    initServices();
+    serve([...AROUND, ...coarse, vantor('2024-10-20', V1)]);
+    expect((await compare()).result.after.scene?.scene_id).toBe('planet/8931587');
   });
 
   it('pairs two publishers when none has both sides', async () => {
@@ -484,6 +535,17 @@ describe('a Planetary Computer that is down', () => {
   };
   const DAYS = ['2024-10-26', '2024-11-10'];
   const EXPECTED = DAYS.map((day) => `sentinel-2/S2A_${day.replaceAll('-', '')}T105131_R051`);
+  const TILE = {
+    epsg: 32_630,
+    origin: [718_000, 4_372_000],
+    pixelM: 40,
+    sizePx: 256,
+    files: { SCL: 4, B04: 2000, B08: 5000, B8A: 5000, TCI: [200, 40, 40] },
+  } as const;
+  const OPEN_FILES = openTiles({
+    S2A_T30SYJ_20241026T105409_L2A: TILE,
+    S2A_T30SYJ_20241110T105409_L2A: TILE,
+  });
 
   it.each([
     ['answers 503', status(503)],
@@ -500,18 +562,7 @@ describe('a Planetary Computer that is down', () => {
     initServices();
     network.on(PLANETARY, reply);
     network.on(EARTH_SEARCH, earthSearchOf(...DAYS.map(onEarthSearch)));
-    const files = { SCL: 4, B04: 2000, B08: 5000, B8A: 5000, TCI: [200, 40, 40] };
-    const tile = {
-      epsg: 32_630,
-      origin: [718_000, 4_372_000],
-      pixelM: 40,
-      sizePx: 256,
-      files,
-    } as const;
-    network.on(
-      FIRST_FILES,
-      openTiles({ S2A_T30SYJ_20241026T105409_L2A: tile, S2A_T30SYJ_20241110T105409_L2A: tile }),
-    );
+    network.on(FIRST_FILES, OPEN_FILES);
     const { result, text } = await compare({ ...S2, change: 'vegetation' });
     expect([result.before.scene?.scene_id, result.after.scene?.scene_id]).toEqual(EXPECTED);
     for (const { image, scene } of [result.before, result.after]) {
@@ -523,6 +574,28 @@ describe('a Planetary Computer that is down', () => {
       'Planetary Computer did not answer, so the same pass was read from the Earth Search copy.',
     );
     expect(notInText({ result, text })).toEqual([]);
+  });
+
+  it('between the check and the bands leaves out what the check says about the other copy', async () => {
+    // Planetary Computer keeps an older version of the class layer, which leaves far more unclassified.
+    const isCheck = ({ assets }: AskedCrop) => assets.join() === 'SCL';
+    const scenes = DAYS.map(onPlanetary).map((scene) => ({
+      ...scene,
+      crops: (crop: AskedCrop) => !isCheck(crop) && crop.format === 'npy' && status(503),
+      paint: { SCL: 7 },
+    }));
+    serve(scenes);
+    network.on(PLANETARY, catalogOf(scenes.map(({ item }) => item)));
+    network.on(EARTH_SEARCH, earthSearchOf(...DAYS.map(onEarthSearch)));
+    network.on(FIRST_FILES, OPEN_FILES);
+    const { result } = await compare({ ...S2, change: 'vegetation' });
+    expect(result.after.scene).toMatchObject({
+      area_unclassified_percent: 100,
+      served_by: 'earth_search',
+    });
+    expect(result.change).toMatchObject({ status: 'measured', compared_percent: 100 });
+    expect(result.notice).toContain('read from the Earth Search copy');
+    expect(result.notice).not.toContain('could not classify');
   });
 });
 
@@ -563,13 +636,13 @@ describe('a refusal', () => {
       'change_not_available',
       { ...EVENT, view: 'radar', change: 'burned_area' },
       'It needs sentinel-2 or landsat. Leave view out.',
-      'Leave source out',
+      'Leave source and view out',
     ],
     [
       'change_not_available',
       { ...EVENT, source: 's2', change: 'new_water_radar' },
       'It needs sentinel-1.',
-      'Leave source out',
+      'Leave source and view out',
     ],
     [
       'unknown_scene',

@@ -1,0 +1,28 @@
+[
+  {
+    "place_id": 54518768,
+    "osm_type": "relation",
+    "osm_id": 452614,
+    "lat": "36.1724049",
+    "lon": "27.9194815",
+    "type": "island",
+    "importance": 0.6570076282009696,
+    "addresstype": "island",
+    "name": "Rhodes",
+    "display_name": "Rhodes, Aegean, Greece",
+    "boundingbox": ["35.8865141", "36.4582829", "27.6835720", "28.2476283"]
+  },
+  {
+    "place_id": 54641658,
+    "osm_type": "node",
+    "osm_id": 126244310,
+    "lat": "36.4437233",
+    "lon": "28.2273690",
+    "type": "city",
+    "importance": 0.5581742793105882,
+    "addresstype": "city",
+    "name": "Rhodes",
+    "display_name": "Rhodes, Municipal Unit of Rhodes, Municipality of Rhodes, Rhodes Regional Unit, South Aegean, Aegean, 851 00, Greece",
+    "boundingbox": ["36.2837233", "36.6037233", "28.0673690", "28.3873690"]
+  }
+]

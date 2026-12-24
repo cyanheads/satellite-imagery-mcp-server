@@ -37,6 +37,7 @@ import {
   sceneOutput,
 } from '@/mcp-server/tools/shared/outputs.js';
 import { CURSOR_MISMATCH, INVALID_CURSOR } from '@/mcp-server/tools/shared/paging.js';
+import { cutPlaceNotice } from '@/mcp-server/tools/shared/picture-notices.js';
 import {
   DATES,
   LIMITS,
@@ -59,7 +60,7 @@ export const findScenesTool = tool('imagery_find_scenes', {
       `First day, month, or year. Default ${LIMITS.defaultListDays} days before end for sentinel-2, landsat, and sentinel-1, and no limit for the other sources, which hold few images.`,
     ),
     end: blank(z.string().optional()).describe('Last day, month, or year. Default today.'),
-    sources: blank(z.array(blank(SceneSourceSchema, SOURCE_ALIASES)).min(1).optional()).describe(
+    sources: blank(z.array(blank(SceneSourceSchema, SOURCE_ALIASES)).optional()).describe(
       'Sources to list: sentinel-2, landsat, sentinel-1, naip, vantor, maxar, planet, openaerialmap. Default all but sentinel-1. For disaster images, name vantor, maxar, and planet.',
     ),
     max_area_cloud: blank(z.number().min(0).max(100).optional()).describe(
@@ -169,7 +170,7 @@ export const findScenesTool = tool('imagery_find_scenes', {
     using budget = startCallBudget(ctx.signal);
     const { areas, catalog } = getServices();
     const { cursor, max_area_cloud: maxAreaCloud } = input;
-    const sceneIds = [...new Set(input.scene_ids?.map((id) => id.trim()).filter(Boolean))];
+    const sceneIds = [...new Set(input.scene_ids?.map((id) => id.trim()))];
     // Named passes replace everything a list is made from.
     const request = sceneIds.length === 0 ? readListRequest(input) : undefined;
     const limit = request
@@ -206,7 +207,14 @@ export const findScenesTool = tool('imagery_find_scenes', {
       const sources = request?.sources ?? SCENE_SOURCES;
       const notices = [
         limit.notice,
-        found.total === 0 ? emptyNotice(latest) : undefined,
+        cutPlaceNotice(area),
+        found.total === 0 && found.period
+          ? emptyNotice(
+              found.period,
+              sources.filter((source) => !found.failed.includes(source)),
+              latest,
+            )
+          : undefined,
         ...foundNotices(found, sources),
         ...pageNotices(page, { hasNextPage: nextCursor !== undefined, maxAreaCloud, sources }),
       ].filter((notice) => notice !== undefined);

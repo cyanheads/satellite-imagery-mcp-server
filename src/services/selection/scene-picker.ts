@@ -1,5 +1,5 @@
 /**
- * @fileoverview Chooses the pass to show or measure: the first usable one in a given order, else the one with the most clear ground, and pairs of radar passes.
+ * @fileoverview Chooses the pass to show or measure: the first usable one in a given order, else the one with the most clear ground.
  * @module services/selection/scene-picker
  */
 
@@ -21,8 +21,6 @@ import type {
   SeenPass,
   SkipReason,
 } from '@/services/types.js';
-
-const DAY_MS = 24 * 60 * 60_000;
 
 /** One pass on its way through a pick. */
 interface Candidate {
@@ -51,21 +49,6 @@ interface Pick {
 
 /** Picks passes by reading them, a few side by side. */
 export class AreaScenePicker implements ScenePicker {
-  /** Of the orbits with a pass on both sides, the one with the fewest days between its two nearest passes, then the one with the earlier pass after the event. */
-  pairRadar(
-    before: readonly Pass[],
-    after: readonly Pass[],
-  ): { after: Pass; before: Pass } | undefined {
-    const pairs = [...new Set(after.map(orbitOf))].flatMap((orbit) => {
-      const first = before.find((pass) => orbitOf(pass) === orbit);
-      const second = after.find((pass) => orbitOf(pass) === orbit);
-      return first && second && orbit !== undefined ? [{ before: first, after: second }] : [];
-    });
-    return pairs.sort(
-      (a, b) => daysApart(a) - daysApart(b) || timeOf(a.after) - timeOf(b.after),
-    )[0];
-  }
-
   /**
    * Checks passes `rule.atOnce` at a time until one is usable. A pass whose read fails is set aside, and Landsat 7 passes with striped gaps are read after all others.
    *
@@ -178,10 +161,14 @@ async function isSound(
 }
 
 /** Why a checked pass is not usable, or `undefined` when it is. */
-function objectionTo({ check, pass }: Checked, { maxAreaCloud }: PickRule): SkipReason | undefined {
+function objectionTo(
+  { check, pass }: Checked,
+  { judgesHaze, maxAreaCloud }: PickRule,
+): SkipReason | undefined {
   if (check.covers === 0) return 'no_data';
   if (check.covers < THRESHOLDS.usableCoverPercent) return 'partial_cover';
-  return cloudOf(check, pass) > maxAreaCloud ? 'area_cloud' : undefined;
+  const hidden = judgesHaze && check.clear !== undefined ? 100 - check.clear : cloudOf(check, pass);
+  return hidden > maxAreaCloud ? 'area_cloud' : undefined;
 }
 
 /** Cloud a pass is judged by, in percent: measured over the area, else the provider's figure, else none. Radar and NAIP need the cover only. */
@@ -254,17 +241,4 @@ function isOver(clock: CallBudget): boolean {
 /** Throws when the caller left. The end of the call's time is no reason to throw. */
 function throwIfCancelled({ expired, signal }: CallBudget): void {
   if (!expired) signal.throwIfAborted();
-}
-
-function orbitOf({ relativeOrbit }: Pass): number | undefined {
-  return relativeOrbit;
-}
-
-/** Whole days between two passes. Passes of one orbit come back within seconds of the same time of day. */
-function daysApart({ after, before }: { after: Pass; before: Pass }): number {
-  return Math.round((timeOf(after) - timeOf(before)) / DAY_MS);
-}
-
-function timeOf({ takenAt }: Pass): number {
-  return Date.parse(takenAt);
 }

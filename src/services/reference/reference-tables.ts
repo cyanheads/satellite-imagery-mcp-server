@@ -252,7 +252,8 @@ export const SOURCES: Readonly<Record<SceneSource, SourceFacts>> = {
   },
   maxar: {
     kind: 'occasional',
-    description: 'Satellite pictures that show single houses, released after disasters.',
+    description:
+      'Satellite pictures that show single houses, released after disasters. Those of WorldView-1 are gray.',
     catalog: 'hot_openaerialmap',
     collection: 'maxar-opendata',
     pixelM: [0.3, 0.8],
@@ -275,7 +276,7 @@ export const SOURCES: Readonly<Record<SceneSource, SourceFacts>> = {
   },
   openaerialmap: {
     kind: 'occasional',
-    description: 'Drone, aerial, and satellite pictures uploaded by the community.',
+    description: 'Drone, aerial, and satellite pictures uploaded by the community. A few are gray.',
     catalog: 'hot_openaerialmap',
     collection: 'openaerialmap',
     pixelM: [0.01, 4],
@@ -391,6 +392,8 @@ export const SENTINEL_2_CLASSES = {
   haze: [10],
   clear: [2, 4, 5, 6, 7, 11],
   snow: 11,
+  /** What the classifier could not tell. It is the edge of cloud in some scenes, and burned ground or coastal water in others. */
+  unclassified: 7,
   water: 6,
 } as const;
 
@@ -422,6 +425,14 @@ export const PLANET_MASK_BANDS = {
 export const THRESHOLDS = {
   /** Least share of the area a usable pass covers, in percent. */
   usableCoverPercent: 90,
+  /** A pixel of a photograph without a mask holds no image when no color is brighter, of 255. */
+  blackBorderMax: 4,
+  /** Largest pixel in meters that still shows single houses. */
+  houseLevelM: 1,
+  /** Points by which another pass has to be clearer to be worth naming, in percent of the area. */
+  clearerByPercent: 10,
+  /** Share of a pass the source could not classify from which a measured change says so, in percent. */
+  unclassifiedPercent: 10,
   /** A period's search for a clearer pass stops at this clear share, in percent. */
   clearEnoughPercent: 95,
   /** A change is not measured when less of the area than this could be judged, in percent. */
@@ -497,7 +508,7 @@ const OPEN_WATER_INPUTS: MethodFacts['inputs'] = {
 const OPEN_WATER_RULE = `MNDWI above ${THRESHOLDS.waterIndex}, on ground with green reflectance under ${THRESHOLDS.waterMaxGreen} or classed as water by the source, and not classed as snow or ice`;
 
 const OPEN_WATER_CAVEAT =
-  'Misses muddy or shallow water and water under trees. In a salt lake it can miss bright shallow water and count wet salt crust, so look at a picture of the same pass.';
+  'Misses muddy or shallow water and water under trees. In a salt lake it can miss bright shallow water and count wet salt crust, and landsat can class a bright shore as cloud, shadow, or snow, which leaves it out. Look at a picture of the same pass there.';
 
 /** Methods of `imagery_measure_area`. */
 export const MEASURE_METHODS: Readonly<Record<Measure, MethodFacts>> = {

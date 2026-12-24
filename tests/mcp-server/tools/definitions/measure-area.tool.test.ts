@@ -33,12 +33,13 @@ useMeasuring();
 const periodsOf = (items: readonly { period: string }[]) => items.map(({ period }) => period);
 /** Every period of an answer, with a row or without. */
 const allPeriods = ({ gaps, rows }: Measured) => periodsOf([...rows, ...gaps]).sort();
-/** First and last day of every search for passes, in the order of their first day. A search reaches 5 minutes past both, for passes that run over midnight. */
+/** First and last day of every search for the passes of the periods, in the order of their first day. A search reaches 5 minutes past both, for passes that run over midnight. The lookup of the newest pass has no first day. */
 const searchedDays = () =>
   network
     .sentTo(PLANETARY)
-    .map((request) => {
-      const [from = '', to = ''] = searchIn(request).datetime.split('/');
+    .map((request) => searchIn(request).datetime.split('/'))
+    .filter(([from]) => from !== '..')
+    .map(([from = '', to = '']) => {
       const dayAt = (time: string, minutes: number) =>
         new Date(Date.parse(time) + minutes * 60_000).toISOString().slice(0, 10);
       return [dayAt(from, 5), dayAt(to, -6)];

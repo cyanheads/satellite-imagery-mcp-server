@@ -163,6 +163,7 @@ describe('pixel rules', () => {
       haze: [10],
       clear: [2, 4, 5, 6, 7, 11],
       snow: 11,
+      unclassified: 7,
       water: 6,
     });
     expect(LANDSAT_QA_BITS).toEqual({

@@ -96,6 +96,24 @@ describe('blank', () => {
     expect(input).toMatchObject({ sources: ['sentinel-1', 'openaerialmap', 'naip'] });
   });
 
+  it.each([[[]], [['']], [[' ', '\t']]])(
+    'reads the blank list %j as left out',
+    async (blankList) => {
+      const list = blank(z.array(blank(SceneSourceSchema, SOURCE_ALIASES)).optional());
+      const { input } = await readAs(
+        { ...fields, sources: list.describe('Several sources.') },
+        { bbox: blankList, sources: blankList },
+      );
+      expect(input).toEqual({ source: 'auto' });
+    },
+  );
+
+  it('drops the blank entries between others', async () => {
+    const list = blank(z.array(blank(SceneSourceSchema, SOURCE_ALIASES)).optional());
+    const { input } = await readAs({ sources: list.describe('x') }, { sources: ['', 'S2', ' '] });
+    expect(input).toEqual({ sources: ['sentinel-2'] });
+  });
+
   it.each([
     ['view', 'false_color'],
     ['source', 'modis'],

@@ -35,6 +35,7 @@ import {
   listed,
   outOfRangeNotice,
   radarAdvice,
+  SCATTERED_GAPS,
   smallNotice,
   unknownCloudNotice,
 } from '@/mcp-server/tools/shared/picture-notices.js';
@@ -43,7 +44,7 @@ import { LIMITS, SOURCES, THRESHOLDS } from '@/services/reference/reference-tabl
 import type { Outcome } from '@/services/selection/beside.js';
 import { reachDays } from '@/services/selection/search-scope.js';
 import { failureReason } from '@/services/shared/http.js';
-import type { ChangeKind, SourceChoice } from '@/services/types.js';
+import type { ChangeKind, Pass, SourceChoice } from '@/services/types.js';
 
 /** What the caller asked for, as far as the notice repeats it. */
 export interface PairAsked {
@@ -94,11 +95,16 @@ export function gridNotices(grid: Grid, pair: PickedPair, { sizePx }: PairAsked)
   return [detailNotice(grid, sharper.nativeM), smallNotice(grid, sharper, sizePx)];
 }
 
-/** Says how far the figures of a change reach. */
+/**
+ * Says how far the figures of a change reach.
+ * @param read Both passes, with the service that supplied the bands.
+ */
 export function changeNotices(
   { compared_percent: compared, excluded, kind, reason, status }: ChangeOutput,
-  { after, before }: PickedPair,
+  pair: PickedPair,
+  read: BothSides<Pass>,
 ): Fragments {
+  const { after, before } = pair;
   if (compared === undefined || !before.pass || !after.pass) return [];
   const leftOut = excluded
     .filter(({ percent }) => percent > 0)
@@ -129,7 +135,35 @@ export function changeNotices(
     compared < MOST_COMPARED_PERCENT
       ? `The method could judge ${compared}% of the area; changed_km2 covers that part alone. Left out: ${leftOut}.`
       : undefined,
+    ...SIDES.flatMap((name) => [
+      clearerPassNotice(name, pair[name]),
+      // The two services can hold different versions of a class layer, and a check says nothing about the other one.
+      pair[name].pass?.servedBy === read[name].servedBy
+        ? unclassifiedNotice(name, pair[name])
+        : undefined,
+    ]),
   ];
+}
+
+/** Says how much of a pass its source could not classify. The change takes that ground as clear. */
+function unclassifiedNotice(name: SideName, { check, pass }: PickedSide): string | undefined {
+  const share = check?.unclassified ?? 0;
+  if (!pass || share < THRESHOLDS.unclassifiedPercent) return;
+  return `${pass.source} could not classify ${roundPercent(share)}% of the ${name} pass, and that ground was measured as clear. It is often the edge of cloud, burned ground, or coastal water; the ${name} picture shows which.`;
+}
+
+/** Names a pass that would show clearly more of the ground, when one was read. */
+function clearerPassNotice(
+  name: SideName,
+  { check, pass, runnersUp }: PickedSide,
+): string | undefined {
+  const clearOf = (one: typeof check) => ((one?.clear ?? 0) * (one?.covers ?? 0)) / 100;
+  const [best] = runnersUp
+    .filter((other) => other.pass.source === pass?.source)
+    .toSorted((a, b) => clearOf(b.check) - clearOf(a.check));
+  if (!best || clearOf(best.check) < clearOf(check) + THRESHOLDS.clearerByPercent) return;
+  const [own, other] = [check, best.check].map((one) => `${roundPercent(clearOf(one))}%`);
+  return `The ${name} pass is clear over ${own} of the area, and ${best.pass.sceneId} of ${utcDay(best.pass.takenAt)} over ${other}. Pass that as ${name} to judge more of the ground.`;
 }
 
 /** Says what was not finished, and which passes to name to go on from there. */
@@ -188,14 +222,20 @@ function sideNotices(name: SideName, pair: PickedPair, asked: PairAsked): Fragme
   if (side.status === 'none') return missingNotices(name, pair, asked);
   if (!side.pass || !side.check || isAccepted(side)) return [];
   const { check, notChecked, pass } = side;
-  const { maxAreaCloud } = asked;
+  const { change, maxAreaCloud } = asked;
   const isRadar = pass.source === 'sentinel-1' || pass.source === 'naip';
-  const isCloudy = !isRadar && (check.cloud ?? pass.sceneCloudPercent ?? 0) > maxAreaCloud;
+  const hidden = change && check.clear !== undefined ? 100 - check.clear : undefined;
+  const cloud = hidden ?? check.cloud ?? pass.sceneCloudPercent ?? 0;
+  const isCloudy = !isRadar && cloud > maxAreaCloud;
+  const inWords =
+    hidden === undefined
+      ? cloudInWords(check, pass)
+      : `${roundPercent(hidden)}% cloud, haze, or shadow over the area`;
   return [
-    isCloudy ? `The ${name} picture has ${cloudInWords(check, pass)}.` : undefined,
+    isCloudy ? `The ${name} picture has ${inWords}.` : undefined,
     isCloudy ? clearerAdvice(name, side, asked) : undefined,
     check.covers < THRESHOLDS.usableCoverPercent
-      ? `The ${name} picture covers ${roundPercent(check.covers)}% of the area. Pass its covers_bbox as bbox to compare that part alone.`
+      ? `The ${name} picture covers ${roundPercent(check.covers)}% of the area. ${check.coversBbox ? 'Pass its covers_bbox as bbox to compare that part alone.' : SCATTERED_GAPS}`
       : undefined,
     notChecked > 0 ? unreadNotice(name, notChecked) : undefined,
   ];

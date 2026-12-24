@@ -3,6 +3,7 @@
  * @module services/raster/reflectance
  */
 
+import { floatsFrom } from '@/services/raster/pixel-values.js';
 import { REFLECTANCE_ENCODING, THRESHOLDS } from '@/services/reference/reference-tables.js';
 import type { BandValues, Reflectance } from '@/services/types.js';
 
@@ -15,7 +16,5 @@ export function toReflectance(
   source: keyof typeof REFLECTANCE_ENCODING,
 ): Reflectance {
   const { add, scale } = REFLECTANCE_ENCODING[source];
-  return Float32Array.from(values, (value) =>
-    Math.max(THRESHOLDS.minReflectance, value * scale - add),
-  );
+  return floatsFrom(values, (value) => Math.max(THRESHOLDS.minReflectance, value * scale - add));
 }

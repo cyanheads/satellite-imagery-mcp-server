@@ -35,7 +35,7 @@ describe('pixelStates', () => {
       'clear', // vegetation
       'clear', // bare ground
       'water',
-      'clear', // unclassified
+      'unclassified',
       'cloud', // medium probability
       'cloud', // high probability
       'haze', // thin cirrus
@@ -93,9 +93,9 @@ describe('pixelStates', () => {
 });
 
 describe('isClear', () => {
-  it('counts water and snow as clear ground, and nothing else besides clear', () => {
+  it('counts water, snow, and what the source could not classify as clear ground', () => {
     const clear = Object.entries(PIXEL_STATES).filter(([, state]) => isClear(state));
-    expect(clear.map(([name]) => name).sort()).toEqual(['clear', 'snow', 'water']);
+    expect(clear.map(([name]) => name).sort()).toEqual(['clear', 'snow', 'unclassified', 'water']);
     expect(isClear(undefined)).toBe(false);
   });
 });

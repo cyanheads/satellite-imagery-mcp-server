@@ -12,7 +12,7 @@ import { DATES, LIMITS, THRESHOLDS } from '@/services/reference/reference-tables
 import { getServices } from '@/services/registry.js';
 import type { CallBudget } from '@/services/shared/call-budget.js';
 import { failureReason } from '@/services/shared/http.js';
-import type { AreaCheck, Pass, ResolvedArea } from '@/services/types.js';
+import type { AreaCheck, Bbox, Pass, ResolvedArea } from '@/services/types.js';
 
 /** Why a period has no row. */
 export const GAP_REASONS = [
@@ -35,6 +35,8 @@ export interface ChosenPass {
 export interface Gap {
   /** Clear share of the area in the best pass read, in percent. */
   bestClear?: number;
+  /** Box around the part that pass covers, with `partial_cover`. Absent when its gaps lie all over the area. */
+  coversBbox?: Bbox;
   /** What the source threw, with `read_failed`. */
   failure?: McpError;
   kind: 'gap';
@@ -155,10 +157,13 @@ function gapAfter(read: readonly Candidate[], [failure]: readonly McpError[]): G
   const best = read.toSorted(clearestFirst)[0];
   if (!best) return { kind: 'gap', reason: 'read_failed', ...(failure && { failure }) };
   const isPartial = best.check.covers < THRESHOLDS.usableCoverPercent;
+  const reason = best.rejected ?? (isPartial ? 'partial_cover' : 'too_cloudy');
+  const { coversBbox } = best.check;
   return {
     kind: 'gap',
-    reason: best.rejected ?? (isPartial ? 'partial_cover' : 'too_cloudy'),
+    reason,
     bestClear: best.clear,
+    ...(reason === 'partial_cover' && coversBbox && { coversBbox }),
     ...(best.failure && { failure: best.failure }),
   };
 }

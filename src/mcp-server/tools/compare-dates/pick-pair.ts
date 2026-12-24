@@ -10,19 +10,33 @@ import {
   searchSides,
   sidesFilled,
 } from '@/mcp-server/tools/compare-dates/search-sides.js';
-import type { BothSides, SideName } from '@/mcp-server/tools/compare-dates/sides.js';
+import { sharedOrbits } from '@/mcp-server/tools/compare-dates/shared-orbits.js';
+import {
+  type BothSides,
+  namedDays,
+  type SideName,
+} from '@/mcp-server/tools/compare-dates/sides.js';
 import { timeToPick } from '@/mcp-server/tools/get-image/find-picture.js';
 import { LIMITS, PUBLISHERS, THRESHOLDS } from '@/services/reference/reference-tables.js';
 import { getServices } from '@/services/registry.js';
 import { startBeside } from '@/services/selection/beside.js';
-import { isLikelyToCover } from '@/services/selection/pass-order.js';
+import { coverByOutline, isLikelyToCover } from '@/services/selection/pass-order.js';
 import { reachDays, type SourceGroup } from '@/services/selection/search-scope.js';
 import type { CallBudget } from '@/services/shared/call-budget.js';
 import { failureReason } from '@/services/shared/http.js';
-import type { Pass, PickResult, SceneSource, SeenPass } from '@/services/types.js';
+import type {
+  AreaCheck,
+  ChangeKind,
+  Pass,
+  PickResult,
+  SceneSource,
+  SeenPass,
+} from '@/services/types.js';
 
 /** What to choose a pair for. */
 export interface PairRequest extends SideSearch {
+  /** What is measured between the passes. */
+  readonly change?: ChangeKind | undefined;
   /** Sources to search, the next group only when the one before lacks passes on a side. */
   readonly groups: readonly SourceGroup[];
   readonly maxAreaCloud: number;
@@ -31,10 +45,18 @@ export interface PairRequest extends SideSearch {
   readonly searchDays: number;
 }
 
+/** A pass that could take the place of the chosen one. */
+export interface RunnerUp extends Pick<SeenPass, 'pass'> {
+  /** Absent for a pass of another radar orbit, which was not read. */
+  readonly check?: AreaCheck;
+  /** Percent of the area: read from pixels, or by the outline of a pass that was not read. */
+  readonly covers: number;
+}
+
 /** The pass of one side, and the others that could take its place. */
 export interface PickedSide extends Pick<PickResult, 'check' | 'notChecked' | 'pass' | 'status'> {
-  /** Nearest first. Passes of other radar orbits come without a check, because they were not read. */
-  readonly runnersUp: readonly SeenPass[];
+  /** Nearest first. */
+  readonly runnersUp: readonly RunnerUp[];
 }
 
 /** Why disaster releases that exist on both sides were not used. `no_answer`: it is unknown whether there are any. */
@@ -129,9 +151,27 @@ async function lookForReleases(
   }
 }
 
-/** Two passes of one publisher when both meet the limits, the publisher with the nearest pass after first. Else the best of all publishers for each side. */
+/** Two passes that show single houses when both meet the limits, else any two. */
 async function pickReleases(
   lists: Lists,
+  request: PairRequest,
+  budget: CallBudget,
+  ctx: Context,
+): Promise<BothSides<PickedSide>> {
+  const sharp = onBoth((name) =>
+    lists[name].filter(({ nativeM }) => nativeM <= THRESHOLDS.houseLevelM),
+  );
+  if (sidesFilled(sharp) === 2) {
+    const pair = await pickByPublisher(sharp, request, budget, ctx);
+    if (isAccepted(pair.before) && isAccepted(pair.after)) return pair;
+  }
+  // Checks are kept, so passes read above are not read again.
+  return await pickByPublisher(lists, request, budget, ctx);
+}
+
+/** Two passes of one publisher when both meet the limits, the publisher with the nearest pass after first. Else the best of all publishers for each side. */
+async function pickByPublisher(
+  lists: BothSides<readonly Pass[]>,
   request: PairRequest,
   budget: CallBudget,
   ctx: Context,
@@ -143,14 +183,13 @@ async function pickReleases(
     const pair = await pickEach(own, request, budget, ctx);
     if (isAccepted(pair.before) && isAccepted(pair.after)) return pair;
   }
-  // Checks are kept, so passes read above are not read again.
   return await pickEach(lists, request, budget, ctx);
 }
 
 /** The best pass of each side, whatever the other side has. */
 async function pickEach(
   lists: BothSides<readonly Pass[]>,
-  { area, maxAreaCloud, sides }: PairRequest,
+  { area, change, maxAreaCloud, sides }: PairRequest,
   budget: CallBudget,
   ctx: Context,
   atOnce: number = LIMITS.checksAtOnce,
@@ -158,6 +197,7 @@ async function pickEach(
   const pickSide = async (name: SideName): Promise<PickedSide> => {
     const rule = {
       atOnce,
+      judgesHaze: change !== undefined,
       maxAreaCloud,
       maxChecks: LIMITS.compareChecksPerSide,
       stopAfterMs: timeToPick(budget, LIMITS.comparePickMs),
@@ -172,9 +212,9 @@ async function pickEach(
       ctx,
     );
     const runnersUp = seen
-      .filter(({ check, pass, rejected }) => {
-        const holdsPixels = check !== undefined && check.covers > 0 && rejected !== 'damaged';
-        return holdsPixels && pass.sceneId !== picked.pass?.sceneId;
+      .flatMap(({ check, pass, rejected }): RunnerUp[] => {
+        const isOther = pass.sceneId !== picked.pass?.sceneId && rejected !== 'damaged';
+        return isOther && check && check.covers > 0 ? [{ check, covers: check.covers, pass }] : [];
       })
       .slice(0, LIMITS.maxRunnersUp);
     return { ...picked, runnersUp };
@@ -184,7 +224,7 @@ async function pickEach(
 }
 
 /**
- * Two radar passes of one orbit, because each orbit sees the ground from its own side. The orbits are tried in the order of `pairRadar` until both passes cover the area. Without a shared orbit one side stays empty.
+ * Two radar passes of one orbit, because each orbit sees the ground from its own side. The orbits are tried in the order of `sharedOrbits` until both passes cover the area. Without a shared orbit one side stays empty.
  */
 async function pickOnOrbit(
   lists: Lists,
@@ -196,24 +236,24 @@ async function pickOnOrbit(
   const pickNearest = (from: BothSides<readonly Pass[]>) => pickEach(from, request, budget, ctx, 1);
   const withOthers = (pair: BothSides<PickedSide>) =>
     onBoth((name): PickedSide => ({ ...pair[name], runnersUp: otherOrbits(name, pair[name]) }));
-  const otherOrbits = (name: SideName, { pass }: PickedSide): SeenPass[] =>
+  const otherOrbits = (name: SideName, { pass }: PickedSide): RunnerUp[] =>
     lists[name]
       .filter(({ relativeOrbit }) => relativeOrbit !== pass?.relativeOrbit)
-      .slice(0, LIMITS.maxRunnersUp)
-      .map((other) => ({ pass: other }));
+      .map((other) => ({ covers: coverByOutline(other, request.area), pass: other }))
+      .filter(({ covers }) => covers > 0)
+      .slice(0, LIMITS.maxRunnersUp);
 
-  const { picker } = getServices();
-  let left: BothSides<readonly Pass[]> = lists;
+  const wantedOn = (name: SideName) => ({
+    days: namedDays(name, request.sides[name], request.event),
+    passes: lists[name],
+  });
   let best: BothSides<PickedSide> | undefined;
-  for (;;) {
-    const orbit = picker.pairRadar(left.before, left.after)?.after.relativeOrbit;
-    if (orbit === undefined) break;
-    const isOnOrbit = ({ relativeOrbit }: Pass) => relativeOrbit === orbit;
-    const from = left;
-    const pair = await pickNearest(onBoth((name) => from[name].filter(isOnOrbit)));
+  for (const orbit of sharedOrbits(onBoth(wantedOn))) {
+    const pair = await pickNearest(
+      onBoth((name) => lists[name].filter(({ relativeOrbit }) => relativeOrbit === orbit)),
+    );
     if (isAccepted(pair.before) && isAccepted(pair.after)) return withOthers(pair);
     if (!best || leastCover(pair) > leastCover(best)) best = pair;
-    left = onBoth((name) => from[name].filter((pass) => !isOnOrbit(pass)));
   }
   if (best) return withOthers(best);
 

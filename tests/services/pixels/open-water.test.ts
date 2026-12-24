@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { PIXEL_STATES } from '@/services/pixels/class-layers.js';
 import { openWater } from '@/services/pixels/open-water.js';
 
-const { clear, cloud, haze, leftOut, shadow, snow, water } = PIXEL_STATES;
+const { clear, cloud, haze, leftOut, shadow, snow, unclassified, water } = PIXEL_STATES;
 
 /** Whether one pixel counts, from its reflectance in green and shortwave infrared and its state. */
 function counts(green: number, shortwave: number, state: number): boolean {
@@ -24,6 +24,8 @@ describe('openWater', () => {
     ['a dry salt crust', 0.39, 0.11, clear, false],
     ['a snowfield', 0.8, 0.1, snow, false],
     ['a dark field', 0.08, 0.25, clear, false],
+    ['a muddy estuary the source could not classify', 0.16, 0.05, unclassified, true],
+    ['bright ground the source could not classify', 0.39, 0.11, unclassified, false],
     ['a wet field the source calls water', 0.08, 0.25, water, false],
   ])('reads %s', (_, green, shortwave, state, expected) => {
     expect(counts(green, shortwave, state)).toBe(expected);

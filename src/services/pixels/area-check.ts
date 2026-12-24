@@ -39,7 +39,8 @@ export function countArea(
   const isMeasured = known > 0 && 100 * known >= THRESHOLDS.usableCoverPercent * covered;
   const share = (count = 0) => (100 * count) / known;
   const clear = counts.reduce((sum, count, state) => (isClear(state) ? sum + count : sum), 0);
-  const coversBbox = covered < cells ? boxAround(coveredCells, grid) : undefined;
+  const unclassified = counts[PIXEL_STATES.unclassified] ?? 0;
+  const coversBbox = covered < cells ? smallerBoxAround(coveredCells, grid) : undefined;
   return {
     covers: (100 * covered) / cells,
     ...(coversBbox && { coversBbox }),
@@ -48,6 +49,7 @@ export function countArea(
       haze: share(counts[PIXEL_STATES.haze]),
       shadow: share(counts[PIXEL_STATES.shadow]),
       clear: share(clear),
+      ...(unclassified > 0 && { unclassified: share(unclassified) }),
     }),
   };
 }
@@ -58,8 +60,11 @@ export function insideOf(grid: Grid, area: ResolvedArea): Uint8Array | undefined
   return inside?.includes(1) ? inside : undefined;
 }
 
-/** Box around the marked cells. `undefined` when none is marked. */
-function boxAround(marked: Uint8Array, { bbox, height, parts, width }: Grid): Bbox | undefined {
+/** Box around the marked cells. `undefined` when none is marked, and when it is nearly the whole grid: the gaps then lie inside it. */
+function smallerBoxAround(
+  marked: Uint8Array,
+  { bbox, height, parts, width }: Grid,
+): Bbox | undefined {
   let [west, south, east, north] = [width, -1, -1, height];
   for (let pixel = marked.indexOf(1); pixel >= 0; pixel = marked.indexOf(1, pixel + 1)) {
     const row = Math.floor(pixel / width);
@@ -70,6 +75,8 @@ function boxAround(marked: Uint8Array, { bbox, height, parts, width }: Grid): Bb
     south = Math.max(south, row);
   }
   if (east < 0) return;
+  const cells = (east - west + 1) * (south - north + 1);
+  if (100 * cells > THRESHOLDS.usableCoverPercent * width * height) return;
   const rowStep = (bbox[3] - bbox[1]) / height;
   /** Longitude of the west or east edge of a column, in the part that holds it. */
   const edgeOf = (column: number, side: 0 | 1): number => {

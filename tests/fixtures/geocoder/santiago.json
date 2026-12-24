@@ -1,0 +1,67 @@
+[
+  {
+    "place_id": 309790594,
+    "osm_type": "relation",
+    "osm_id": 6282288,
+    "lat": "9.8694792",
+    "lon": "-83.7980749",
+    "type": "administrative",
+    "importance": 0.7288545181047453,
+    "addresstype": "village",
+    "name": "Santiago",
+    "display_name": "Santiago, Paraíso, Cartago Province, 30202, Costa Rica",
+    "boundingbox": ["9.8313543", "9.9078768", "-83.8462579", "-83.7664152"]
+  },
+  {
+    "place_id": 1626880,
+    "osm_type": "node",
+    "osm_id": 50016356,
+    "lat": "-33.4376995",
+    "lon": "-70.6510671",
+    "type": "city",
+    "importance": 0.7288545181047453,
+    "addresstype": "city",
+    "name": "Santiago",
+    "display_name": "Santiago, Provincia de Santiago, Santiago Metropolitan Region, 8320000, Chile",
+    "boundingbox": ["-33.5976995", "-33.2776995", "-70.8110671", "-70.4910671"]
+  },
+  {
+    "place_id": 306098666,
+    "osm_type": "relation",
+    "osm_id": 5919053,
+    "lat": "20.0214263",
+    "lon": "-75.8294928",
+    "type": "administrative",
+    "importance": 0.5830622033485028,
+    "addresstype": "municipality",
+    "name": "Santiago de Cuba",
+    "display_name": "Santiago de Cuba, Distrito Antonio Maceo, Santiago de Cuba, Cuba",
+    "boundingbox": ["19.8829899", "20.1375980", "-76.0700919", "-75.3778404"]
+  },
+  {
+    "place_id": 317829807,
+    "osm_type": "relation",
+    "osm_id": 7380638,
+    "lat": "19.4508468",
+    "lon": "-70.6947386",
+    "type": "administrative",
+    "importance": 0.5358252428318324,
+    "addresstype": "city",
+    "name": "Santiago de los Caballeros",
+    "display_name": "Santiago de los Caballeros, Santiago, Dominican Republic",
+    "boundingbox": ["19.3825118", "19.6509249", "-70.9085232", "-70.6159764"]
+  },
+  {
+    "place_id": 8151997,
+    "osm_type": "relation",
+    "osm_id": 242308,
+    "lat": "-29.1896750",
+    "lon": "-54.8666240",
+    "type": "administrative",
+    "importance": 0.5296840054907104,
+    "addresstype": "town",
+    "name": "Santiago",
+    "display_name": "Santiago, Rio Grande do Sul, South Region, Brazil",
+    "boundingbox": ["-29.3959801", "-28.8078949", "-55.1323989", "-54.3666311"]
+  }
+]

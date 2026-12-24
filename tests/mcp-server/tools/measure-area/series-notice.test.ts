@@ -4,7 +4,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { type Item, PLANETARY } from '../../../helpers/catalog.js';
+import { HOT, type Item, PLANETARY } from '../../../helpers/catalog.js';
 import {
   EARTH_SEARCH,
   earthItem,
@@ -118,19 +118,57 @@ describe('a series without a row', () => {
 
   it('because every pass covers too little asks for a smaller area', async () => {
     serve([landsat(8, '2024-02-10', { covers: 50 })]);
-    const { result } = await measure({ start: '2024-01', end: '2024-02' });
-    expect(result.notice).toBe('No pass read covers 90% of the area. Use a smaller area.');
-    // The west part is the one covered.
+    const { result, text } = await measure({ start: '2024-01', end: '2024-02' });
+    const [, part = ''] = /pass bbox as \[(.+)\], the part/.exec(result.notice ?? '') ?? [];
+    expect(result.notice).toBe(
+      `No pass read covers 90% of the area. Use a smaller area: pass bbox as [${part}], the part that the pass of 2024-02 covers.`,
+    );
+    expect(notInText({ result, text })).toEqual([]);
     const smaller = await measure({
-      bbox: [-0.43, 39.41, -0.42, 39.411],
+      bbox: part.split(', ').map(Number),
       start: '2024-01',
       end: '2024-02',
     });
     expect(smaller.result.status).toBe('ok');
   });
 
-  it('for want of any pass names the tool that lists them, and the other satellite', async () => {
+  it('because every pass has gaps all over the area does not ask for a smaller one', async () => {
+    // Stripes without data, a tenth of the area apart.
+    const striped = (east: number) => (east % 10 < 5 ? 21_824 : undefined);
+    serve([landsat(8, '2024-02-10', { paint: { qa_pixel: striped } })]);
+    const { result } = await measure({ start: '2024-02', end: '2024-02' });
+    expect(result.gaps).toMatchObject([{ reason: 'partial_cover' }]);
+    expect(result.notice).toBe(
+      'No pass read covers 90% of the area. The gaps lie all over the area, so a smaller box does not avoid them. Choose other periods.',
+    );
+  });
+
+  it('says when the source has no image here at any date, and which one has', async () => {
     serve([landsat(8, '2024-02-10')]);
+    const { result, text } = await measure({ ...S2, start: '2024-02', end: '2024-02' });
+    expect(result.notice).toBe(
+      'sentinel-2 has no image of this area at any date. Its coverage: land and coast, not the poles. Set source to landsat, which has images here.',
+    );
+    expect(notInText({ result, text })).toEqual([]);
+  });
+
+  it('says when no satellite has an image here, as at the pole', async () => {
+    serve([]);
+    expect((await measure({ start: '2024-03', end: '2024-03' })).result.notice).toBe(
+      'landsat has no image of this area at any date. Its coverage: land and coast, not the poles.',
+    );
+  });
+
+  it('makes no claim about other dates when they could not be looked up', async () => {
+    serve([]);
+    network.on(HOT, status(503));
+    expect((await measure({ start: '2024-03', end: '2024-03' })).result.notice).toBe(
+      'No landsat pass covers this area in the periods searched. Call imagery_find_scenes with a wider start and end to see which passes exist.',
+    );
+  });
+
+  it('for want of any pass names the tool that lists them, and the other satellite', async () => {
+    serve([landsat(8, '2024-02-10'), sentinel2('2024-06-10')]);
     const args = { start: '2024-02', end: '2024-02' };
     const { result } = await measure({ ...args, ...S2 });
     expect(result.gaps).toEqual([{ period: '2024-02', reason: 'no_pass' }]);
@@ -138,7 +176,6 @@ describe('a series without a row', () => {
       'No sentinel-2 pass covers this area in the periods searched. Call imagery_find_scenes with a wider start and end to see which passes exist, or set source to landsat.',
     );
     expect((await measure({ ...args, source: 'landsat' })).result.status).toBe('ok');
-    serve([]);
     const { result: ofLandsat } = await measure({ start: '2024-03', end: '2024-03' });
     expect(ofLandsat.notice).toBe(
       'No landsat pass covers this area in the periods searched. Call imagery_find_scenes with a wider start and end to see which passes exist.',
@@ -162,9 +199,12 @@ describe('a series without a row', () => {
       status: 'no_usable_dates',
       rows: [],
       gaps: [],
-      credit: 'Landsat image courtesy of the U.S. Geological Survey, 2024-2025',
+      method: { credits: [] },
     });
-    expect(result.notice).toContain('No landsat pass covers this area');
+    expect(result).not.toHaveProperty('credit');
+    expect(result).not.toHaveProperty('license');
+    expect(text).toContain('- license: not available; credit: not available');
+    expect(result.notice).toContain('landsat has no image of this area at any date');
     expect(notInText({ result, text })).toEqual([]);
   });
 });
@@ -189,8 +229,11 @@ describe('periods that are left out', () => {
       rows: [],
       gaps: [],
       notice: 'sentinel-2 has no images before 2015-06. Set source to landsat for earlier dates.',
-      credit: 'Contains modified Copernicus Sentinel data 2010-2013',
+      method: { credits: [] },
     });
+    // Sentinel-2 took no image in these years, so there is nothing to credit.
+    expect(result).not.toHaveProperty('credit');
+    expect(text).not.toContain('Contains modified Copernicus Sentinel data');
     expect(notInText({ result, text })).toEqual([]);
   });
 
@@ -343,7 +386,7 @@ describe('an area that differs from the one described', () => {
     });
     expect(result.area).toMatchObject({ adjusted: 'cut_to_center', resolved_from: 'place' });
     expect(result.notice).toMatch(
-      /^The place is over 110 km on a side, so the figures cover a 40 km square around its center, not the whole place\. No landsat pass/,
+      /^The place is over 110 km on a side, so the result covers a 40 km square around its center alone\. Name a town in it or pass a bbox for another part\. landsat has no image/,
     );
     expect(notInText({ result, text })).toEqual([]);
   });

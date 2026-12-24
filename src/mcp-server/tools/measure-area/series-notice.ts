@@ -15,8 +15,10 @@ import type {
 } from '@/mcp-server/tools/measure-area/series.js';
 import { daysBetween } from '@/mcp-server/tools/shared/dates.js';
 import { roundPercent } from '@/mcp-server/tools/shared/outputs.js';
+import { neverHereNotice, SCATTERED_GAPS } from '@/mcp-server/tools/shared/picture-notices.js';
+import { roundBox } from '@/services/geo/area-resolver.js';
 import { DATES, THRESHOLDS } from '@/services/reference/reference-tables.js';
-import type { Measure } from '@/services/types.js';
+import type { Measure, Pass, SceneSource } from '@/services/types.js';
 
 /** What the notice is written from. */
 export interface NoticeFacts extends Pick<SeriesRequest, 'every' | 'season' | 'source' | 'window'> {
@@ -24,11 +26,15 @@ export interface NoticeFacts extends Pick<SeriesRequest, 'every' | 'season' | 's
   isAutoSource: boolean;
   measure: Measure;
   minClear: number;
+  /** Newest pass of every source over the area, whatever the date. `undefined` when it was not looked up or is not known. */
+  newest: ReadonlyMap<SceneSource, Pass> | undefined;
   /** Where the next call starts. */
   nextStart: string | undefined;
   result: MeasuredSeries;
   series: Series;
 }
+
+const SERIES_SOURCES = ['sentinel-2', 'landsat'] as const satisfies readonly SeriesSource[];
 
 /** Days of the longest year. A longer series holds the same months more than once. */
 const YEAR_DAYS = 366;
@@ -89,6 +95,7 @@ function nextFragment({
 function noRowsFragment({
   every,
   minClear,
+  newest,
   result: { finished },
   season,
   series: { sourceFrom },
@@ -100,11 +107,23 @@ function noRowsFragment({
   );
   if (reasons.length === 0 && (finished.length > 0 || sourceFrom)) return;
   if (reasons.every((reason) => reason === 'no_pass')) {
+    if (newest && !newest.has(source)) {
+      const [other] = SERIES_SOURCES.filter((one) => newest.has(one));
+      return `${neverHereNotice([source])}${other ? ` Set source to ${other}, which has images here.` : ''}`;
+    }
     const other = source === 'sentinel-2' ? ', or set source to landsat' : '';
     return `No ${source} pass covers this area in the periods searched. Call imagery_find_scenes with a wider start and end to see which passes exist${other}.`;
   }
   if (reasons.every((reason) => reason === 'no_pass' || reason === 'partial_cover')) {
-    return `No pass read covers ${THRESHOLDS.usableCoverPercent}% of the area. Use a smaller area.`;
+    const finding = `No pass read covers ${THRESHOLDS.usableCoverPercent}% of the area.`;
+    const [part] = finished.flatMap(({ entry, outcome }) =>
+      outcome.kind === 'gap' && outcome.coversBbox
+        ? [{ box: roundBox(outcome.coversBbox), label: entry.label }]
+        : [],
+    );
+    return part
+      ? `${finding} Use a smaller area: pass bbox as [${part.box.join(', ')}], the part that the pass of ${part.label} covers.`
+      : `${finding} ${SCATTERED_GAPS} Choose other periods.`;
   }
   if (!reasons.includes('too_cloudy')) {
     const other = source === 'sentinel-2' ? ', or set source to landsat' : '';

@@ -1,0 +1,28 @@
+[
+  {
+    "place_id": 429076157,
+    "osm_type": "relation",
+    "osm_id": 9051063,
+    "lat": "56.0026997",
+    "lon": "2.8144673",
+    "type": "sea",
+    "importance": 0.7256301873266088,
+    "addresstype": "sea",
+    "name": "North Sea",
+    "display_name": "North Sea",
+    "boundingbox": ["50.9864395", "61.0341496", "-4.0388503", "8.5893022"]
+  },
+  {
+    "place_id": 158727373,
+    "osm_type": "node",
+    "osm_id": 7096172021,
+    "lat": "56.0027600",
+    "lon": "3.0001290",
+    "type": "sea",
+    "importance": 0.7256301873266088,
+    "addresstype": "sea",
+    "name": "North Sea",
+    "display_name": "North Sea",
+    "boundingbox": ["56.0027100", "56.0028100", "3.0000790", "3.0001790"]
+  }
+]

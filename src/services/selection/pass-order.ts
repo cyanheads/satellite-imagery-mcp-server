@@ -35,12 +35,14 @@ export function coveringFirst(passes: readonly Pass[], area: ResolvedArea): Pass
 }
 
 /** Whether the outlines of a pass hold as much of the area as a usable pass covers. The pixels decide in the end: an outline can run around ground the image leaves empty. */
-export function isLikelyToCover({ records }: Pass, area: ResolvedArea): boolean {
-  const shares = suppliedShares(
-    records.map(({ footprint }) => footprint),
-    area,
-  );
-  return 100 * shares.reduce((sum, share) => sum + share, 0) >= THRESHOLDS.usableCoverPercent;
+export function isLikelyToCover(pass: Pass, area: ResolvedArea): boolean {
+  return coverByOutline(pass, area) >= THRESHOLDS.usableCoverPercent;
+}
+
+/** Percent of an area that lies inside the outlines of a pass. */
+export function coverByOutline({ records }: Pass, area: ResolvedArea): number {
+  const outlines = records.map(({ footprint }) => footprint);
+  return 100 * suppliedShares(outlines, area).reduce((sum, share) => sum + share, 0);
 }
 
 function distanceMs({ takenAt }: Pass, { from, to }: Days): number {

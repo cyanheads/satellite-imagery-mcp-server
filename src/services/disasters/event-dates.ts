@@ -45,7 +45,7 @@ export function dateNames(event: EventDates): string {
 /**
  * First and last day an event can stand for, as YYYY-MM-DD. The images alone don't tell: publishers add older ones that show the ground before.
  *
- * It begins on the published day. Without one it begins a month before the month in the ID, because some releases carry the month they came out in, or with the year in the ID, or with the first image. It ends with the event or the last image, whichever is later.
+ * It begins on the published day. Without one it begins a month before the month in the ID, because some releases carry the time they came out, or with the year in the ID, or with the first image. It ends with the event or the last image, whichever is later; the event is over on the day in the ID, or at the end of the month when the ID names no day.
  */
 export function eventSpan(event: EventDates): { from?: string; to?: string } {
   const { eventDate, firstImageDate, lastImageDate } = event;
@@ -55,7 +55,12 @@ export function eventSpan(event: EventDates): { from?: string; to?: string } {
     eventDate ??
     (named && dayText(named.year, named.month - 1, 1)) ??
     (year ? dayText(year, 1, 1) : firstImageDate);
-  const over = eventDate ?? (named && dayText(named.year, named.month + 1, 0));
+  // Day 0 of the next month is the last one of this month.
+  const over =
+    named &&
+    (named.day
+      ? dayText(named.year, named.month, named.day)
+      : dayText(named.year, named.month + 1, 0));
   const to = over && lastImageDate ? laterOf(over, lastImageDate) : (over ?? lastImageDate);
   return { ...(from && { from }), ...(to && { to }) };
 }
@@ -67,25 +72,35 @@ function namedMonth({ eventDate, eventId, lastImageDate }: EventDates): NamedMon
     return { year, month, day };
   }
 
-  const iso = /(?<!\d)(\d{4})-(0[1-9]|1[0-2])(?!\d)/.exec(eventId);
-  if (iso) return { year: Number(iso[1]), month: Number(iso[2]) };
+  const iso = /(?<!\d)(\d{4})-(0[1-9]|1[0-2])(?:-(\d\d))?(?!\d)/.exec(eventId);
+  if (iso) return onDay({ year: Number(iso[1]), month: Number(iso[2]) }, iso[3]);
 
   const [lastYear, lastMonth] = lastImageDate?.split('-').map(Number) ?? [];
-  for (const [, word = '', digits = ''] of eventId.matchAll(/(\p{L}{3,})-?(\d{4}|\d\d)(?!\d)/gu)) {
+  // The day can stand in front, as in shovi-georgia-landslide-8Aug23.
+  const written = eventId.matchAll(/(?:(?<!\d)(\d{1,2}))?(\p{L}{3,})-?(\d{4}|\d\d)(?!\d)/gu);
+  for (const [, day, word = '', digits = ''] of written) {
     const month = MONTHS.findIndex((name) => name.startsWith(word.toLowerCase())) + 1;
     if (month === 0) continue;
     const year = digits.length === 4 ? Number(digits) : 2000 + Number(digits);
     if (digits.length === 4 || !lastYear || !lastMonth || Math.abs(year - lastYear) <= 1) {
-      return { year, month };
+      return onDay({ year, month }, day);
     }
     // Two digits can be a day: the images of Vanuatu-Earthquake-Dec17 are from 2024.
-    return { year: month > lastMonth ? lastYear - 1 : lastYear, month };
+    return onDay({ year: month > lastMonth ? lastYear - 1 : lastYear, month }, digits);
   }
 
   // Maxar writes the month first, as in Hurricane-Ian-9-26-2022.
-  const numbers = /(?<!\d)(\d{1,2})-\d{1,2}-(\d{4}|\d\d)(?!\d)/.exec(eventId);
-  if (numbers) return { year: 2000 + (Number(numbers[2]) % 100), month: Number(numbers[1]) };
-  return;
+  const numbers = /(?<!\d)(\d{1,2})-(\d{1,2})-(\d{4}|\d\d)(?!\d)/.exec(eventId);
+  if (!numbers) return;
+  return onDay({ year: 2000 + (Number(numbers[3]) % 100), month: Number(numbers[1]) }, numbers[2]);
+}
+
+/** The month with a day written in an ID, when the month has that day. */
+function onDay({ month, year }: NamedMonth, digits: string | undefined): NamedMonth {
+  const day = Number(digits);
+  return day >= 1 && dayText(year, month, day) <= dayText(year, month + 1, 0)
+    ? { year, month, day }
+    : { year, month };
 }
 
 /** The year in an ID without a month, such as tonga-volcano21. Two digits count when the images are from that year or the next to it. */

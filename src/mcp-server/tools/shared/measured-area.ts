@@ -3,10 +3,10 @@
  * @module mcp-server/tools/shared/measured-area
  */
 
+import { cutPlaceNotice } from '@/mcp-server/tools/shared/picture-notices.js';
 import { type Grid, insideMask, rowCellAreasM2 } from '@/services/geo/grid.js';
 import { insideOf } from '@/services/pixels/area-check.js';
 import { classAreasKm2 } from '@/services/raster/indices.js';
-import { LIMITS } from '@/services/reference/reference-tables.js';
 import type { ResolvedArea } from '@/services/types.js';
 
 /** An area on the grid it is measured on. */
@@ -41,12 +41,9 @@ export function areasByCode(
 /** What a reader has to know when the figures cover other ground than the input described. */
 export function areaNotes(area: ResolvedArea, { grid }: Pick<MeasuredArea, 'grid'>): string[] {
   const isTooThin = area.geometry && !insideMask(grid, area)?.includes(1);
+  const cut = cutPlaceNotice(area);
   return [
-    ...(area.adjusted === 'cut_to_center'
-      ? [
-          `The place is over ${LIMITS.maxSideKm} km on a side, so the figures cover a ${LIMITS.cutPlaceSideKm} km square around its center, not the whole place.`,
-        ]
-      : []),
+    ...(cut ? [cut] : []),
     ...(isTooThin
       ? [
           'The geometry is narrower than one measured pixel, so the figures cover the box around it.',

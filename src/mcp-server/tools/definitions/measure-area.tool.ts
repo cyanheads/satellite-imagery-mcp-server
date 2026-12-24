@@ -13,11 +13,7 @@ import {
 } from '@/mcp-server/tools/measure-area/measure-series.js';
 import { GAP_REASONS } from '@/mcp-server/tools/measure-area/period-pick.js';
 import { parseSeason, type Window } from '@/mcp-server/tools/measure-area/periods.js';
-import {
-  type Entry,
-  findSeries,
-  type SeriesSource,
-} from '@/mcp-server/tools/measure-area/series.js';
+import { findSeries, type SeriesSource } from '@/mcp-server/tools/measure-area/series.js';
 import {
   autoSource,
   landsatNumber,
@@ -61,6 +57,7 @@ import {
   WATER_TRANSITIONS,
 } from '@/services/reference/reference-tables.js';
 import { getServices } from '@/services/registry.js';
+import { startBeside } from '@/services/selection/beside.js';
 import { startCallBudget } from '@/services/shared/call-budget.js';
 import type { WaterRecord } from '@/services/types.js';
 
@@ -208,8 +205,14 @@ export const measureAreaTool = tool('imagery_measure_area', {
       'What the JRC Global Surface Water record says about the same area. Present with open_water when the record covers the area and could be read.',
     ),
     method: MethodSchema.describe('How the values were made.'),
-    license: z.string().describe('License of the images measured.'),
-    credit: z.string().describe('Credit line to show with the numbers.'),
+    license: z
+      .string()
+      .optional()
+      .describe('License of the images measured. Absent without a row.'),
+    credit: z
+      .string()
+      .optional()
+      .describe('Credit line to show with the numbers in rows. Absent without a row.'),
     next_start: z
       .string()
       .optional()
@@ -270,7 +273,20 @@ export const measureAreaTool = tool('imagery_measure_area', {
       const minClear = input.min_clear_percent;
       const request = { area, measure, measured, minClear, source };
       const result = await measureSeries(series.entries, request, budget, ctx);
-      return { area, measured, result, series };
+      // Without any pass, the advice depends on whether the area has one at another date.
+      const isEmpty = series.entries.every(({ passes }) => passes.length === 0);
+      using lookup = isEmpty
+        ? startBeside(budget, (own) => getServices().catalog.latestBySource(area, own, ctx))
+        : undefined;
+      const newest = await lookup?.end();
+      ctx.signal.throwIfAborted();
+      return {
+        area,
+        measured,
+        newest: newest && 'value' in newest ? newest.value : undefined,
+        result,
+        series,
+      };
     });
     if (!work || (work.result.unfinished && work.result.finished.length === 0)) {
       throw ctx.fail(
@@ -279,7 +295,7 @@ export const measureAreaTool = tool('imagery_measure_area', {
       );
     }
 
-    const { area, measured, result, series } = work;
+    const { area, measured, newest, result, series } = work;
     const { change, finished, waterRecord } = result;
     const rows = rowsOf(finished);
     const nextStart = result.unfinished ?? series.next;
@@ -300,6 +316,7 @@ export const measureAreaTool = tool('imagery_measure_area', {
         isAutoSource,
         measure,
         minClear,
+        newest,
         nextStart,
         result,
         season,
@@ -311,7 +328,7 @@ export const measureAreaTool = tool('imagery_measure_area', {
     if (notes.length > 0) ctx.enrich.notice(notes.join(' '));
 
     const method = MEASURE_METHODS[measure];
-    const credit = seriesCredit(source, window, series.entries, rows);
+    const credit = rows.length > 0 ? seriesCredit(source, rows) : undefined;
     return {
       status: rows.length > 0 ? ('ok' as const) : ('no_usable_dates' as const),
       area: areaOutput(area),
@@ -327,10 +344,9 @@ export const measureAreaTool = tool('imagery_measure_area', {
         pixel_m: roundPixelM(measured.grid.pixelM),
         scene_ids: rows.map(({ pass }) => pass.sceneId),
         caveat: method.caveat,
-        credits: [credit, ...(recordHolds ? [waterRecord.credit] : [])],
+        credits: [...(credit ? [credit] : []), ...(recordHolds ? [waterRecord.credit] : [])],
       },
-      license: SOURCE_LICENSES[source],
-      credit,
+      ...(credit && { license: SOURCE_LICENSES[source], credit }),
       ...(nextStart && { next_start: nextStart }),
     };
   },
@@ -421,22 +437,11 @@ function recordOutput(record: WaterRecord): WaterRecordOutput {
   };
 }
 
-/** One credit line for all rows. Without a row it names the years of the periods worked through, or of the whole window. */
-function seriesCredit(
-  source: SeriesSource,
-  { from, to }: Window,
-  entries: readonly Entry[],
-  rows: readonly Row[],
-): string {
-  const used = rows.length > 0 ? rows.map(({ date }) => date) : entries.map(({ label }) => label);
-  const yearOf = (day: string) => Number(day.slice(0, 4));
-  const years =
-    used.length > 0
-      ? used.map(yearOf)
-      : Array.from({ length: yearOf(to) - yearOf(from) + 1 }, (_, index) => yearOf(from) + index);
+/** One credit line for all rows. */
+function seriesCredit(source: SeriesSource, rows: readonly Row[]): string {
   const satellites = rows.flatMap(({ pass }) => landsatNumber(pass) ?? []);
   return sceneCredit(source, {
-    year: yearsText(years),
+    year: yearsText(rows.map(({ date }) => Number(date.slice(0, 4)))),
     ...(satellites.length > 0 && { satelliteNumber: [...new Set(satellites)].sort().join(', ') }),
   });
 }

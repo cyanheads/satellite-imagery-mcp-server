@@ -3,6 +3,7 @@
  * @module services/pixels/view-painting
  */
 
+import { floatsFrom } from '@/services/raster/pixel-values.js';
 import { stretchBand } from '@/services/raster/stretch.js';
 import {
   LAYER_ASSETS,
@@ -64,5 +65,5 @@ export function paintView(
 
 /** Linear power in decibels. Power of 0 gives minus infinity, which is drawn black. */
 function decibels(power: BandValues): Float32Array {
-  return Float32Array.from(power, (value) => 10 * Math.log10(value));
+  return floatsFrom(power, (value) => 10 * Math.log10(value));
 }

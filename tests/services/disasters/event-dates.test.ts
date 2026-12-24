@@ -56,6 +56,26 @@ describe('the span of an event', () => {
     expect(eventSpan(dates(id, ['2015-01-01', last])).from).toBe(from);
   });
 
+  // Every form in the live catalogs that names a day. The last image is older each time.
+  it.each([
+    ['an ISO day', 'planet/usa-siloam-springs-tornado-2026-12-06', '2026-12-01', '2026-12-06'],
+    ['the day in front', 'maxar/shovi-georgia-landslide-8Aug23', '2023-08-01', '2023-08-08'],
+    ['the month first', 'maxar/Hurricane-Ian-9-26-2022', '2022-09-20', '2022-09-26'],
+    ['a short year', 'maxar/Kalehe-DRC-Flooding-5-8-23', '2023-05-01', '2023-05-08'],
+    ['no year', 'maxar/Cyclone-Chido-Dec15', '2025-12-02', '2025-12-15'],
+    // A day that the month does not have says nothing.
+    ['an impossible day', 'planet/floods-2026-11-31', '2026-11-02', '2026-11-30'],
+  ])('is over on a day in the ID written as %s', (_, id, last, to) => {
+    expect(eventSpan(dates(id, ['2015-01-01', last])).to).toBe(to);
+  });
+
+  it('is over with the last image when that is later than the day in the ID', () => {
+    expect(eventSpan(dates('planet/tornado-2026-12-06', ['2026-12-01', '2026-12-09']))).toEqual({
+      from: '2026-11-01',
+      to: '2026-12-09',
+    });
+  });
+
   it('goes back into the year before for an event of January', () => {
     expect(
       eventSpan(dates('maxar/Japan-Earthquake-Jan-2024', ['2023-08-29', '2024-01-02'])),
@@ -65,7 +85,7 @@ describe('the span of an event', () => {
   it('takes two digits far from the years of the images for a day', () => {
     expect(
       eventSpan(dates('maxar/Vanuatu-Earthquake-Dec17', ['2024-09-21', '2024-12-02'])),
-    ).toEqual({ from: '2024-11-01', to: '2024-12-31' });
+    ).toEqual({ from: '2024-11-01', to: '2024-12-17' });
     // The last image is from January, so that December was the one before.
     expect(eventSpan(dates('maxar/Cyclone-Chido-Dec15', ['2024-05-23', '2025-01-01']))).toEqual({
       from: '2024-11-01',

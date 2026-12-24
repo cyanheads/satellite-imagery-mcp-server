@@ -327,7 +327,7 @@ export interface AreaCheck {
   cloud?: number;
   /** Share of the area the pass covers. */
   covers: number;
-  /** Box around the covered part, clipped to the area. Present when `covers` is under 100. */
+  /** Box around the covered part, clipped to the area. Absent when `covers` is 100, and when the box is nearly the area's own. */
   coversBbox?: Bbox;
   /** Thin cirrus over the covered part. */
   haze?: number;
@@ -335,6 +335,8 @@ export interface AreaCheck {
   shadow?: number;
   /** Records that supply covered pixels, in tile order. Later reads use these alone. */
   suppliers: readonly CatalogRecord[];
+  /** Part of `clear` that the source could not classify. Absent when there is none. */
+  unclassified?: number;
 }
 
 /** Layer of a collection that carries no pass. `landCoverYear` is a map year. */
@@ -423,6 +425,8 @@ export interface SentinelFallback {
 export interface PickRule {
   /** Checks that run side by side. */
   atOnce: number;
+  /** Whether haze and shadow count as cloud, for a measurement that leaves out all three. */
+  judgesHaze?: boolean;
   /** Most cloud accepted over the area, in percent. */
   maxAreaCloud: number;
   maxChecks: number;
@@ -454,11 +458,6 @@ export interface PickResult {
 
 /** Chooses passes. */
 export interface ScenePicker {
-  /** Radar passes of one orbit, one from each side. `undefined` when no orbit has a pass on both. Each side is ordered nearest the event first. */
-  pairRadar(
-    before: readonly Pass[],
-    after: readonly Pass[],
-  ): { after: Pass; before: Pass } | undefined;
   /** The first pass in the given order that meets the rule, else the one with the most clear ground. */
   pick(
     ordered: readonly Pass[],

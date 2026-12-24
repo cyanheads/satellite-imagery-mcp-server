@@ -3,6 +3,7 @@
  * @module services/pixels/class-layers
  */
 
+import { bytesFrom } from '@/services/raster/pixel-values.js';
 import {
   LANDSAT_QA_BITS,
   LAYER_ASSETS,
@@ -11,7 +12,7 @@ import {
 } from '@/services/reference/reference-tables.js';
 import type { BandValues, Pass } from '@/services/types.js';
 
-/** States of a pixel. `water` and `snow` are clear ground too: test for clear ground with `isClear`. */
+/** States of a pixel. `water`, `snow`, and `unclassified` are clear ground too: test for clear ground with `isClear`. */
 export const PIXEL_STATES = {
   /** No data, a defective pixel, or a code the source does not define. */
   leftOut: 0,
@@ -22,6 +23,8 @@ export const PIXEL_STATES = {
   cloud: 4,
   haze: 5,
   shadow: 6,
+  /** Ground that Sentinel-2's classifier could not tell. */
+  unclassified: 7,
 } as const;
 
 /** One value of `PIXEL_STATES`. */
@@ -68,16 +71,21 @@ export function pixelStates(
   valid: Uint8Array,
 ): Uint8Array {
   const table = stateTable(source);
-  return Uint8Array.from(classes, (code, pixel) =>
+  return bytesFrom(classes, (code, pixel) =>
     valid[pixel] === 1 ? (table[code] ?? PIXEL_STATES.leftOut) : PIXEL_STATES.leftOut,
   );
 }
 
-/** True for clear ground, water and snow included: the pixels a measurement uses. */
+const CLEAR_STATES: ReadonlySet<number | undefined> = new Set([
+  PIXEL_STATES.clear,
+  PIXEL_STATES.water,
+  PIXEL_STATES.snow,
+  PIXEL_STATES.unclassified,
+]);
+
+/** True for clear ground, with water, snow, and unclassified ground: the pixels a measurement uses. */
 export function isClear(state: number | undefined): boolean {
-  return (
-    state === PIXEL_STATES.clear || state === PIXEL_STATES.water || state === PIXEL_STATES.snow
-  );
+  return CLEAR_STATES.has(state);
 }
 
 /**
@@ -113,10 +121,11 @@ function stateTable(source: ClassSource): Uint8Array {
 }
 
 function sentinel2State(code: number): PixelState {
-  const { clear, cloud, haze, shadow, snow, water } = SENTINEL_2_CLASSES;
+  const { clear, cloud, haze, shadow, snow, unclassified, water } = SENTINEL_2_CLASSES;
   const isIn = (codes: readonly number[]) => codes.includes(code);
   if (code === water) return PIXEL_STATES.water;
   if (code === snow) return PIXEL_STATES.snow;
+  if (code === unclassified) return PIXEL_STATES.unclassified;
   if (isIn(clear)) return PIXEL_STATES.clear;
   if (isIn(cloud)) return PIXEL_STATES.cloud;
   if (isIn(haze)) return PIXEL_STATES.haze;

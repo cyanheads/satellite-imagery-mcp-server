@@ -56,7 +56,9 @@ export const AreaSchema = z.object({
         })
         .describe('Another place the name could mean.'),
     )
-    .describe('Other places with this name. Empty unless place was used.'),
+    .describe(
+      'Other places with this name, such as the state around a city. Empty unless place was used.',
+    ),
   attribution: z
     .string()
     .optional()
@@ -100,7 +102,7 @@ export const SceneSchema = z.object({
     .length(4)
     .optional()
     .describe(
-      'Box around the covered part, as [west, south, east, north]. Present when the pass covers less than the whole area; pass it as bbox to look at that part alone.',
+      'Box around the covered part, as [west, south, east, north]; pass it as bbox to look at that part alone. Absent when the pass covers the whole area, or when its gaps lie all over it.',
     ),
   area_cloud_percent: z
     .number()
@@ -115,6 +117,12 @@ export const SceneSchema = z.object({
     .number()
     .optional()
     .describe('Clear ground, water, or snow over the covered part.'),
+  area_unclassified_percent: z
+    .number()
+    .optional()
+    .describe(
+      'Part of area_clear_percent that sentinel-2 could not classify: often the edge of cloud, burned ground, or coastal water. Absent when there is none.',
+    ),
   scene_cloud_percent: z
     .number()
     .optional()
@@ -239,9 +247,9 @@ export const SHARED_ERRORS = {
   ambiguous_place: {
     reason: 'ambiguous_place',
     code: JsonRpcErrorCode.ValidationError,
-    when: 'Several places share the name and none is clearly the best known. The message lists the label, type, and box of each, and data.candidates holds the same.',
+    when: 'Places in different parts of the world share the name and none is clearly the best known. The message lists the label, type, and box of each, and data.candidates holds the same.',
     recovery:
-      'Call again with the bbox of the intended candidate from this message, or add a state or country to place.',
+      'Call again with the bbox of the intended candidate from this message in place of place and size_km, or add its state or country to place, as in "Springfield, Illinois".',
     thrownBy: 'service',
   },
   place_not_found: {
@@ -446,7 +454,7 @@ export function imageOutput(facts: ImageFacts): ImageOutput {
 }
 
 function checkOutput(check: AreaCheck): Partial<SceneOutput> {
-  const { clear, cloud, covers, coversBbox, haze, shadow } = check;
+  const { clear, cloud, covers, coversBbox, haze, shadow, unclassified } = check;
   return {
     covers_area_percent: roundPercent(covers),
     ...(coversBbox && { covers_bbox: [...roundBox(coversBbox)] }),
@@ -454,6 +462,9 @@ function checkOutput(check: AreaCheck): Partial<SceneOutput> {
     ...(haze !== undefined && { area_haze_percent: roundPercent(haze) }),
     ...(shadow !== undefined && { area_shadow_percent: roundPercent(shadow) }),
     ...(clear !== undefined && { area_clear_percent: roundPercent(clear) }),
+    ...(unclassified !== undefined && {
+      area_unclassified_percent: roundPercent(unclassified),
+    }),
   };
 }
 

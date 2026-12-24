@@ -78,6 +78,7 @@ export function formatScene(scene: SceneOutput): string {
       area_haze_percent: scene.area_haze_percent,
       area_shadow_percent: scene.area_shadow_percent,
       area_clear_percent: scene.area_clear_percent,
+      area_unclassified_percent: scene.area_unclassified_percent,
       scene_cloud_percent: scene.scene_cloud_percent,
     }),
     fieldLine({ title: scene.title }),

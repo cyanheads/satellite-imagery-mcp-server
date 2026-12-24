@@ -4,6 +4,7 @@
  */
 
 import { z } from '@cyanheads/mcp-ts-core';
+import { filledList } from '@/mcp-server/tools/shared/inputs.js';
 import { normalizeText } from '@/services/shared/text.js';
 
 /**
@@ -17,18 +18,15 @@ export function yearsInput(first: number, last: number) {
   const list = z.array(year, {
     error: `Takes years as a list, such as [${first}, ${last}].`,
   });
-  return z.preprocess(
-    yearsOf,
-    list
-      .min(1)
-      .max(last - first + 1)
-      .default([first, last]),
-  );
+  return z.preprocess(yearsOf, list.max(last - first + 1).default([first, last]));
 }
 
 function yearsOf(value: unknown): unknown {
   if (typeof value === 'number') return [value];
-  if (Array.isArray(value)) return [...new Set(value)];
+  if (Array.isArray(value)) {
+    const years = filledList(value);
+    return years && [...new Set(years)];
+  }
   if (typeof value !== 'string') return value;
   const text = normalizeText(value).replace(/^\[ ?| ?\]$/g, '');
   if (text === '') return;

@@ -6,7 +6,14 @@
 import { roundPercent, roundPixelM } from '@/mcp-server/tools/shared/outputs.js';
 import type { Grid } from '@/services/geo/grid.js';
 import { LIMITS, SOURCES } from '@/services/reference/reference-tables.js';
-import type { AreaCheck, Pass, SceneSource, ServedBy, SourceChoice } from '@/services/types.js';
+import type {
+  AreaCheck,
+  Pass,
+  ResolvedArea,
+  SceneSource,
+  ServedBy,
+  SourceChoice,
+} from '@/services/types.js';
 
 /** Parts of a notice. The ones that do not apply are `undefined`. */
 export type Fragments = (string | undefined)[];
@@ -17,14 +24,37 @@ const COARSE_TIMES = 4;
 /** A picture smaller than this on its longest side shows little. */
 const SMALL_PICTURE_PX = 100;
 
+/** Takes the place of the advice to look at the covered part alone, for a check without `coversBbox`. */
+export const SCATTERED_GAPS =
+  'The gaps lie all over the area, so a smaller box does not avoid them.';
+
 /** Says how to reach full detail when the picture is much coarser than the sensor. */
-export function detailNotice({ pixelM }: Grid, nativeM: number): string | undefined {
+export function detailNotice({ height, pixelM, width }: Grid, nativeM: number): string | undefined {
   if (pixelM <= COARSE_TIMES * nativeM) return;
-  const sideKm = Math.max(LIMITS.minSideKm, (LIMITS.maxPicturePx * nativeM) / 1000);
+  const { maxPicturePx, minSideKm } = LIMITS;
+  const sizes = `The source has ${roundPixelM(nativeM)} m pixels and this picture ${roundPixelM(pixelM)} m.`;
+  const longestPx = Math.max(height, width);
+  const longestM = longestPx * pixelM;
+  const neededPx = Math.round(longestM / nativeM);
+  // A box of the smallest side is up to 1 m larger once its edges are rounded.
+  const isSmallest = longestM <= minSideKm * 1000 + 1;
+  if (neededPx <= maxPicturePx || isSmallest) {
+    return longestPx < maxPicturePx
+      ? `${sizes} For full detail, raise size_px to ${Math.min(neededPx, maxPicturePx)}.`
+      : undefined;
+  }
+  const sideKm = Math.max(minSideKm, (maxPicturePx * nativeM) / 1000);
   // Rounded down, so that the size named does reach full detail.
   const digits = 10 ** (1 - Math.floor(Math.log10(sideKm)));
   const fullKm = Math.floor(sideKm * digits + 1e-9) / digits;
-  return `The source has ${roundPixelM(nativeM)} m pixels and this picture ${roundPixelM(pixelM)} m. For full detail, pass an area of ${fullKm} km or less with size_px ${LIMITS.maxPicturePx}.`;
+  return `${sizes} For full detail, pass an area of ${fullKm} km or less with size_px ${maxPicturePx}.`;
+}
+
+/** Says that a square stands for a place too large for one picture, and how to see another part. */
+export function cutPlaceNotice({ adjusted }: Pick<ResolvedArea, 'adjusted'>): string | undefined {
+  return adjusted === 'cut_to_center'
+    ? `The place is over ${LIMITS.maxSideKm} km on a side, so the result covers a ${LIMITS.cutPlaceSideKm} km square around its center alone. Name a town in it or pass a bbox for another part.`
+    : undefined;
 }
 
 /** Says that the sensor has few pixels over the area. A picture that is small because `size_px` asked for it gets no such line. */
@@ -97,6 +127,18 @@ export function adviceOf(ways: readonly (string | false | undefined)[]): string 
 /** Names in a sentence, such as `vantor, maxar, and planet`. */
 export function listed(names: readonly string[], type: 'conjunction' | 'disjunction'): string {
   return new Intl.ListFormat('en', { type }).format(names);
+}
+
+/** Says that sources have no image of an area whatever the date, and where they do have some. No other date can help then. */
+export function neverHereNotice(sources: readonly SceneSource[]): string {
+  const [have, their] = sources.length === 1 ? ['has', 'Its'] : ['have', 'Their'];
+  const coverages = Map.groupBy(sources, (source) =>
+    SOURCES[source].kind === 'regular' ? 'land and coast, not the poles' : SOURCES[source].coverage,
+  );
+  const covered = Array.from(coverages, ([coverage, names]) =>
+    coverages.size === 1 ? coverage : `${coverage} (${names.join(', ')})`,
+  );
+  return `${listed(sources, 'conjunction')} ${have} no image of this area at any date. ${their} coverage: ${covered.join('; ')}.`;
 }
 
 /** Says that the days searched lie outside the time a source has images of. */

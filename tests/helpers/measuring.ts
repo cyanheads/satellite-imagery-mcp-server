@@ -7,9 +7,9 @@ import type { z } from '@cyanheads/mcp-ts-core';
 import { afterEach, beforeEach, vi } from 'vitest';
 import { measureAreaTool } from '@/mcp-server/tools/definitions/measure-area.tool.js';
 import { disposeServices, initServices } from '@/services/init-services.js';
-import { catalogOf, type Item, PLANETARY } from './catalog.js';
+import { catalogOf, HOT, HOT_LICENSE, type Item, PLANETARY } from './catalog.js';
 import { runToEnd } from './clock.js';
-import { FakeNetwork, type Reply } from './fake-network.js';
+import { FakeNetwork, json, type Reply } from './fake-network.js';
 import { useFreshClock } from './fresh-clock.js';
 import {
   type Paint,
@@ -107,13 +107,15 @@ const RECORD_TILE: Item = {
 };
 
 /**
- * Serves passes, with the surface water record below them.
+ * Serves passes, with the surface water record below them and no release or upload beside them.
  * @param record `none` for ground without a tile of the record.
  */
 export function serve(scenes: readonly PaintedScene[], record: PaintedRecord | 'none' = {}): void {
   const { crops, occurrence = 0, transitions = 0 } = record === 'none' ? {} : record;
   const items = scenes.map(({ item }) => item);
   network.on(PLANETARY, catalogOf(record === 'none' ? items : [...items, RECORD_TILE]));
+  network.on(HOT, catalogOf([]));
+  network.on(HOT_LICENSE, json({ id: 'openaerialmap', license: 'CC-BY-4.0' }));
   const [west, south, east, north] = SQUARE;
   const ofRecord =
     crops ??

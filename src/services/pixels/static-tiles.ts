@@ -14,6 +14,7 @@ import {
   windowsOver,
 } from '@/services/pixels/crop-requests.js';
 import { Mosaic } from '@/services/pixels/merge.js';
+import { bytesFrom } from '@/services/raster/pixel-values.js';
 import { LIMITS, STATIC_COLLECTIONS } from '@/services/reference/reference-tables.js';
 import { SharedCache } from '@/services/shared/cache.js';
 import type { CallBudget } from '@/services/shared/call-budget.js';
@@ -96,7 +97,7 @@ export class StaticTiles {
       bands: files.flatMap((file) =>
         read.flatMap(({ group, stack }) => stack.bands[group.indexOf(file)] ?? []),
       ),
-      valid: Uint8Array.from({ length: grid.width * grid.height }, (_, pixel) =>
+      valid: new Uint8Array(grid.width * grid.height).map((_, pixel) =>
         read.every(({ stack }) => stack.valid[pixel] === 1) ? 1 : 0,
       ),
     };
@@ -129,7 +130,7 @@ export class StaticTiles {
       if (!crop) return;
       const valid = file.fillsBox
         ? cellsInside(window, tile.bbox)
-        : Uint8Array.from(crop.mask, (value) => (value === 0 ? 0 : 1));
+        : bytesFrom(crop.mask, (value) => (value === 0 ? 0 : 1));
       mosaic.add({ bands: crop.bands, rank, valid, window });
     });
     return mosaic.stack();

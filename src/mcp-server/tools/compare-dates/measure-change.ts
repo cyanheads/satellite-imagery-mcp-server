@@ -14,6 +14,7 @@ import { burnedArea, vegetationChange, waterChange } from '@/services/raster/cha
 import { grayBackdrop, paintChangeMap } from '@/services/raster/change-map.js';
 import { classAreasKm2, normalizedDifference, summarizeIndex } from '@/services/raster/indices.js';
 import { encodeJpeg } from '@/services/raster/jpeg-encoder.js';
+import { bytesFrom, floatsFrom } from '@/services/raster/pixel-values.js';
 import { newWaterByRadar } from '@/services/raster/radar-change.js';
 import { toReflectance } from '@/services/raster/reflectance.js';
 import {
@@ -195,7 +196,7 @@ function excludedGround(kind: OpticalKind, before: Uint8Array, after: Uint8Array
   const [water, snow] = [codeOf('water'), codeOf('snow')];
   const isHidden = (state: number) => !isClear(state) && state !== PIXEL_STATES.leftOut;
   const leavesOutWater = LEAVES_OUT_WATER[kind];
-  return Uint8Array.from(before, (first, pixel) => {
+  return bytesFrom(before, (first, pixel) => {
     const second = after[pixel] ?? PIXEL_STATES.leftOut;
     if (isHidden(first) || isHidden(second)) return cloud;
     if (!isClear(first) || !isClear(second)) return noData;
@@ -223,12 +224,15 @@ async function detectNewWater(
   const result = newWaterByRadar({
     before: first,
     after: second,
-    elevation: Float32Array.from(elevation.bands[0] ?? []),
+    elevation: new Float32Array(elevation.bands[0] ?? []),
     elevationValid: elevation.valid,
     grid,
-    seasonality: Uint8Array.from(seasonality.bands[0] ?? []),
+    seasonality: new Uint8Array(seasonality.bands[0] ?? []),
   });
-  const decibels = Float32Array.from(second.bands[0] ?? [], (power) => 10 * Math.log10(power));
+  const decibels = floatsFrom(
+    second.bands[0] ?? new Float32Array(),
+    (power) => 10 * Math.log10(power),
+  );
   return {
     passes: { before: before.pass, after: after.pass },
     result,

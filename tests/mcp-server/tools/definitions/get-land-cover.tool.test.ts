@@ -267,7 +267,6 @@ describe('years', () => {
     ['before the first map', [2016]],
     ['after the last map', [2017, 2024]],
     ['between two years', [2019.5]],
-    ['in no number', []],
     ['in words that name none', 'the last two'],
   ])('%s are refused, and the message names the field', async (_, years) => {
     const { code, text } = await failing({ years });
@@ -595,9 +594,9 @@ describe('a place', () => {
     });
     expect(result.method.pixel_m).toBe(39.1);
     expect(result.notice).toBe(
-      'The place is over 110 km on a side, so the figures cover a 40 km square around its center, not the whole place.',
+      'The place is over 110 km on a side, so the result covers a 40 km square around its center alone. Name a town in it or pass a bbox for another part.',
     );
-    expect(text).toContain('not the whole place');
+    expect(text).toContain('Name a town in it or pass a bbox');
     // At 18.15 degrees the map is 2.12 km wide and 2.21 km high: 4.68 of 1600 square kilometers.
     const [year] = result.years;
     expect(year).toMatchObject({ mapped_percent: 0.3 });

@@ -3,6 +3,7 @@
  * @module services/pixels/layer-values
  */
 
+import { notFound } from '@cyanheads/mcp-ts-core/errors';
 import {
   type ClassSource,
   PIXEL_STATES,
@@ -11,7 +12,8 @@ import {
 } from '@/services/pixels/class-layers.js';
 import { assetOf } from '@/services/pixels/crop-requests.js';
 import type { Crop } from '@/services/pixels/npy.js';
-import { PLANET_MASK_BANDS } from '@/services/reference/reference-tables.js';
+import { bytesFrom } from '@/services/raster/pixel-values.js';
+import { PLANET_MASK_BANDS, THRESHOLDS } from '@/services/reference/reference-tables.js';
 import type { BandValues, LayerName, SceneSource } from '@/services/types.js';
 
 /** Layers of one source. */
@@ -27,6 +29,9 @@ interface FileBands {
   readonly layer: LayerName;
   readonly start: number;
 }
+
+/** Sources with files that are black outside the image and don't mark it. The files of `maxar` and `planet` do, and there black is ground in deep shade. */
+const BLACK_BORDERED: ReadonlySet<SceneSource> = new Set(['vantor', 'openaerialmap']);
 
 /** Arrays without values for a whole grid, one per band that `unpackCrop` returns. */
 export function emptyBands({ layers, source }: LayerChoice, pixels: number): BandValues[] {
@@ -44,6 +49,22 @@ export function bandsInCrop(choice: LayerChoice): number {
 }
 
 /**
+ * A crop of a release or upload as red, green, and blue. The files of cameras without color have one band, which stands for all three.
+ * @throws `image_not_found` for a file of measured values, which is no picture
+ */
+export function asPhotograph(crop: Crop): Crop {
+  const { bands, mask } = crop;
+  const [gray] = bands;
+  if (mask instanceof Uint8Array && bands.length === 3) return crop;
+  if (mask instanceof Uint8Array && bands.length === 1 && gray) {
+    return { bands: [gray, gray, gray], mask };
+  }
+  throw notFound('The file of this image holds measured values, not a picture.', {
+    reason: 'image_not_found',
+  });
+}
+
+/**
  * The bands of `emptyBands` with values, and 1 for every pixel that is data. Ground that the class layer leaves out is no data.
  * @param crop Its arrays are changed when an offset is subtracted.
  * @param offset Subtracted from the reflectance bands. A result under 0 is held at 0.
@@ -58,7 +79,10 @@ export function unpackCrop(
     const isReflectance = layer !== 'visual' && layer !== 'class';
     if (isReflectance && offset > 0) subtract(crop.bands[start], offset);
   }
-  const valid = Uint8Array.from(crop.mask, (value) => (value === 0 ? 0 : 1));
+  const valid = bytesFrom(crop.mask, (value) => (value === 0 ? 0 : 1));
+  if (choice.layers[0] === 'visual' && BLACK_BORDERED.has(choice.source)) {
+    leaveOutBlack(valid, crop.bands);
+  }
   const bands = files.flatMap(({ count, layer, start }) => {
     const own = crop.bands.slice(start, start + count);
     if (layer !== 'class') return own;
@@ -94,6 +118,14 @@ function bandCount(source: SceneSource, layer: LayerName): number {
 function leaveOut(valid: Uint8Array, states: Uint8Array): void {
   for (let pixel = 0; pixel < states.length; pixel++) {
     if (states[pixel] === PIXEL_STATES.leftOut) valid[pixel] = 0;
+  }
+}
+
+/** Compression leaves the border not quite black. Water and shade are brighter in these files, but for single pixels. */
+function leaveOutBlack(valid: Uint8Array, [red, green, blue]: readonly BandValues[]): void {
+  for (let pixel = 0; pixel < valid.length; pixel++) {
+    const brightest = Math.max(red?.[pixel] ?? 0, green?.[pixel] ?? 0, blue?.[pixel] ?? 0);
+    if (brightest <= THRESHOLDS.blackBorderMax) valid[pixel] = 0;
   }
 }
 

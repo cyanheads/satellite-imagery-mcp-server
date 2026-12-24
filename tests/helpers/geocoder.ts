@@ -10,7 +10,25 @@ import { json, type Reply } from './fake-network.js';
 export const GEOCODER = 'nominatim.openstreetmap.org/search';
 
 /** Names of the recorded answers. */
-export type RecordedPlace = 'jamaica' | 'paris' | 'springfield' | 'taveuni' | 'tokyo' | 'zurich';
+export type RecordedPlace =
+  | 'amazon'
+  | 'bali'
+  | 'georgia'
+  | 'hawaii'
+  | 'jamaica'
+  | 'kansas-city'
+  | 'mississippi'
+  | 'new-york'
+  | 'north-sea'
+  | 'paris'
+  | 'rhodes-greece'
+  | 'santiago'
+  | 'sao-paulo-brazil'
+  | 'springfield'
+  | 'taveuni'
+  | 'tokyo'
+  | 'valencia-spain'
+  | 'zurich';
 
 /** One match in the words of the geocoder. */
 export interface GeocoderMatch {

@@ -43,7 +43,11 @@ import {
   sceneOutput,
 } from '@/mcp-server/tools/shared/outputs.js';
 import { pictureBlocks } from '@/mcp-server/tools/shared/picture.js';
-import { cutSearchNotice, listed } from '@/mcp-server/tools/shared/picture-notices.js';
+import {
+  cutPlaceNotice,
+  cutSearchNotice,
+  listed,
+} from '@/mcp-server/tools/shared/picture-notices.js';
 import { passAsRead } from '@/services/pixels/earth-search-copy.js';
 import {
   LIMITS,
@@ -191,11 +195,30 @@ export const getImageTool = tool('imagery_get_image', {
         );
       }
       if (named && !shown) {
+        // The service lists scenes whose file is gone, or holds measured values in place of a picture.
+        if (rejected.some(({ rejected: reason }) => reason === 'read_failed')) {
+          throw ctx.fail(
+            'unknown_scene',
+            `${named.sceneId} is listed for this area, but the image service has no picture of it here.`,
+            {
+              recovery: {
+                hint: 'Use another scene: pass a different scene_id from imagery_find_scenes, or leave scene_id out for the best pass there is.',
+              },
+            },
+          );
+        }
         throw ctx.fail('unknown_scene', `${named.sceneId} holds no image of this area.`);
       }
 
       // The lookup never holds a picture back. Without a picture it is the best answer left.
       const sharper = finishedLookup(shown ? sharperLookup.ended : await sharperLookup.end(), ctx);
+      // Without any pass, the advice depends on whether the area has one at another date.
+      const isEmpty = candidates.passes.length === 0;
+      using lookup = isEmpty
+        ? startBeside(budget, (own) => catalog.latestBySource(area, own, ctx))
+        : undefined;
+      const newest = await lookup?.end();
+      ctx.signal.throwIfAborted();
       const asked = {
         choice,
         maxAreaCloud,
@@ -208,9 +231,14 @@ export const getImageTool = tool('imagery_get_image', {
       const notices = [
         size.notice,
         requested && days.notice,
+        cutPlaceNotice(area),
         ...(shown
           ? shownNotices(shown, candidates, rejected, asked)
-          : nothingNotices(candidates, asked)),
+          : nothingNotices(
+              candidates,
+              asked,
+              newest && 'value' in newest ? newest.value : undefined,
+            )),
         isUnread ? unreadNotice(picked.notChecked) : undefined,
         cutSearchNotice(candidates.completeBackTo),
         missingSharperNotice(sharper),

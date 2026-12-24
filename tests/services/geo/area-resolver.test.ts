@@ -17,7 +17,7 @@ import type { AreaInput, Position, ResolvedArea } from '@/services/types.js';
 import { runToEnd } from '../../helpers/clock.js';
 import { failureOf } from '../../helpers/failure.js';
 import { FakeNetwork, json, silent, status } from '../../helpers/fake-network.js';
-import { GEOCODER, match, recordedPlace } from '../../helpers/geocoder.js';
+import { GEOCODER, match, type RecordedPlace, recordedPlace } from '../../helpers/geocoder.js';
 
 const never = new AbortController().signal;
 const ctx = createMockContext();
@@ -191,6 +191,30 @@ describe('a box', () => {
     expect(error.message).toContain(
       'Its west edge, -0.402, is greater than its east edge, -0.426, so it runs across the 180° meridian. The order is [west, south, east, north].',
     );
+  });
+
+  it('with west and east swapped says to swap them, in values that work', async () => {
+    const error = await failureOf(() => resolve({ bbox: [-0.4, 39.41, -0.42, 39.43] }));
+    expect(error.data).toMatchObject({
+      reason: 'area_too_large',
+      recovery: {
+        hint: 'Swap west and east: pass bbox as [-0.42, 39.41, -0.4, 39.43]. Only when a box across the 180° meridian was meant, pass a smaller one.',
+      },
+    });
+    await expect(resolve({ bbox: [-0.42, 39.41, -0.4, 39.43] })).resolves.toBeDefined();
+  });
+
+  it('that is swapped and too large as well is to be swapped and made smaller', async () => {
+    const error = await failureOf(() => resolve({ bbox: [10, 0, -10, 5] }));
+    expect(error.data?.recovery).toEqual({
+      hint: 'Swap west and east, and pass a part of that box of up to 110 km a side. Only when a box across the 180° meridian was meant, pass a smaller one.',
+    });
+  });
+
+  it('that crosses the meridian on purpose is to be made smaller', async () => {
+    // 4 degrees at Fiji, and 356 when swapped.
+    const error = await failureOf(() => resolve({ bbox: [178, -18, -178, -17] }));
+    expect(error.data).toEqual({ reason: 'area_too_large' });
   });
 
   it('never reads as allowed when a side is a little over the limit', async () => {
@@ -543,6 +567,58 @@ describe('a place', () => {
     expect(error.literals).toEqual(boxes);
   });
 
+  // The geocoder's answers of 2026-12-24.
+  it.each<[RecordedPlace, string, string, string]>([
+    ['valencia-spain', 'Valencia, Spain', 'its city, province, and state', 'Valencia, Comarca'],
+    ['new-york', 'New York', 'a city and the state around it', 'New York, United States'],
+    ['rhodes-greece', 'Rhodes, Greece', 'a city on the island', 'Rhodes, Municipal Unit'],
+    ['hawaii', 'Hawaii', 'a state, its island, and its county', 'Hawaii, United States'],
+    ['north-sea', 'North Sea', 'a sea mapped twice', 'North Sea'],
+    ['sao-paulo-brazil', 'São Paulo, Brazil', 'a city, not the suburb', 'São Paulo, Southeast'],
+    ['sao-paulo-brazil', 'Sa\u0303o Paulo, Brazil', 'the same decomposed', 'São Paulo, Southeast'],
+    ['sao-paulo-brazil', 'sao paulo , Brazil', 'the same without accent', 'São Paulo, Southeast'],
+    ['santiago', 'Santiago', 'the capital, not the village', 'Santiago, Provincia de Santiago'],
+    ['mississippi', 'Mississippi', 'the state, not the river', 'Mississippi, United States'],
+    ['bali', 'Bali', 'the island, not Paris', 'Bali, Indonesia'],
+  ])('%s: %s is %s: %s', async (recorded, place, _, label) => {
+    network.on(GEOCODER, recordedPlace(recorded));
+    const area = await resolve({ place, size_km: 5 });
+    expect(area.label.startsWith(label)).toBe(true);
+    expect(area.otherMatches.map((other) => other.label)).not.toContain('Paris, France');
+  });
+
+  it('that is a city takes its box and lists the areas around it as other matches', async () => {
+    network.on(GEOCODER, recordedPlace('new-york'));
+    const area = await resolve({ place: 'New York' });
+    expect(area.bbox).toEqual([-74.258843, 40.476578, -73.700233, 40.91763]);
+    expect(area.otherMatches).toMatchObject([{ label: 'New York, United States', type: 'state' }]);
+  });
+
+  it.each<[RecordedPlace, string, string]>([
+    // The box of the city in Missouri holds the point of the one in Kansas.
+    ['kansas-city', 'Kansas City', 'two cities side by side'],
+    ['georgia', 'Georgia', 'a country and a state elsewhere'],
+    ['amazon', 'Amazon', 'five warehouses of one company'],
+  ])('%s: %s stays in doubt between %s', async (recorded, place) => {
+    network.on(GEOCODER, recordedPlace(recorded));
+    await expect(resolve({ place })).rejects.toMatchObject({ data: { reason: 'ambiguous_place' } });
+  });
+
+  it('names for every candidate a box that the same call takes', async () => {
+    network.on(GEOCODER, recordedPlace('georgia'));
+    const error = await failureOf(() => resolve({ place: 'Georgia' }));
+    const { candidates } = error.data as { candidates: { bbox: number[]; label: string }[] };
+    expect(candidates.map(({ label }) => label)).toEqual(['Georgia', 'Georgia, United States']);
+    for (const { bbox } of candidates) {
+      const area = await resolve({ bbox });
+      expect(area.widthKm).toBeCloseTo(40, 2);
+    }
+    expect(error.message).toContain('(state), cut to 40 km around its center [');
+    // A search over whole places takes the whole box.
+    const whole = await failureOf(() => resolveWhole({ place: 'Georgia' }));
+    expect(whole.message).toMatch(/\(state\) \[-85\.6\d+, 30\.3\d+, -80\.7\d+, 35\.0\d+\]/);
+  });
+
   it.each([
     [0.6, 0.5, true],
     [0.7, 0.6, true],
@@ -693,6 +769,22 @@ describe('resolveWhole', () => {
     network.on(GEOCODER, json([match('large', [8, 49, 12, 51], { geojson: polygon(ring) })]));
     const area = await resolveWhole({ place: 'large' });
     expect(area.geometry?.[0]).toHaveLength(6001);
+  });
+
+  it('refuses a box whose west and east are swapped, which would run around the globe', async () => {
+    const error = await failureOf(() => resolveWhole({ bbox: [-76, 17, -78, 19] }));
+    expect(error.data).toEqual({
+      reason: 'invalid_area',
+      recovery: {
+        hint: 'Swap west and east: pass bbox as [-78, 17, -76, 19]. For a box across the 180° meridian that is wider than half the globe, call once for each side of the meridian.',
+      },
+    });
+    expect(error.message).toBe(
+      'The west edge of bbox, -76, is greater than its east edge, -78, so the box runs over 358° across the 180° meridian. The order is [west, south, east, north].',
+    );
+    await expect(resolveWhole({ bbox: [165, -25, -165, 0] })).resolves.toMatchObject({
+      bbox: [165, -25, -165, 0],
+    });
   });
 
   it('has no limit on the size of a box or a geometry', async () => {

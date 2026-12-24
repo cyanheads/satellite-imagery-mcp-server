@@ -185,6 +185,16 @@ describe('a plain call', () => {
     const blanks = { place: '', start: '', end: ' ', sort: '', near_date: '', cursor: '' };
     const { result } = await list({ ...blanks, scene_ids: ['', ' '] });
     expect(idsOf(result)).toEqual([landsat('2026-12-15')]);
+    for (const sources of [[], [''], ['', ' ']]) {
+      expect(idsOf((await list({ sources })).result)).toEqual([landsat('2026-12-15')]);
+    }
+  });
+
+  it('of a place too large for one call lists its center, and the notice says so', async () => {
+    serveScenes(network, []);
+    network.on(GEOCODER, recordedPlace('jamaica'));
+    const { result } = await list({ bbox: undefined, place: 'Jamaica' });
+    expect(result.notice).toMatch(/^The place is over 110 km on a side, so the result covers a 40/);
   });
 });
 
@@ -540,18 +550,31 @@ describe('an empty list', () => {
       complete: true,
       latest_by_source: [{ source: 'landsat', scene_id: landsat('2024-10-30') }],
       notice:
-        'No pass in this period. The newest pass of each source here is in latest_by_source; widen start and end to reach it.',
+        'No pass in this period. The newest pass of each source here is in latest_by_source; set start to 2024-10-30 or earlier to reach it.',
     });
     expect(text).toContain('The newest pass of each source here is in latest_by_source');
-    const wider = await list({ sources: ['landsat'], start: '2024' });
+    const wider = await list({ sources: ['landsat'], start: '2024-10-30' });
     expect(idsOf(wider.result)).toEqual([landsat('2024-10-30')]);
+    const earlier = { sources: ['landsat'], start: '2020', end: '2021' };
+    const before = await list(earlier);
+    expect(before.result.notice).toContain('; set end to 2024-10-30 or later to reach it.');
+    expect(idsOf((await list({ ...earlier, end: '2024-10-30' })).result)).toHaveLength(1);
+  });
+
+  it('of a source without any image here names its coverage and no other dates', async () => {
+    serveScenes(network, [landsatOn('2026-12-15')]);
+    const { result, text } = await list({ sources: ['naip'] });
+    expect(result.notice).toBe(
+      'naip has no image of this area at any date. Its coverage: United States, every 2 to 3 years. The newest pass of the other sources is in latest_by_source.',
+    );
+    expect(text).toContain(result.notice);
   });
 
   it('says when no source has any image here', async () => {
     serveScenes(network, []);
     const { result, text } = await list();
     expect(result.notice).toBe(
-      'No source has an image of this area at any date. They cover land and coast.',
+      'No source has an image of this area at any date. They cover land and coast, not the poles.',
     );
     expect(result.latest_by_source).toEqual([]);
     expect(text).toContain('latest_by_source: none');
@@ -561,7 +584,9 @@ describe('an empty list', () => {
     serveScenes(network, []);
     network.on(HOT, status(503));
     const { result, text } = await list({ sources: ['landsat'] });
-    expect(result.notice).toBe('No pass in this period. Widen start and end to look further.');
+    expect(result.notice).toBe(
+      'No pass in this period. Set an earlier start or a later end to look further.',
+    );
     expect(result).not.toHaveProperty('latest_by_source');
     expect(text).toContain('latest_by_source: not available');
   });

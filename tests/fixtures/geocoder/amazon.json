@@ -1,0 +1,67 @@
+[
+  {
+    "place_id": 427129953,
+    "osm_type": "way",
+    "osm_id": 1030461029,
+    "lat": "44.6338813",
+    "lon": "-93.2641214",
+    "type": "warehouse",
+    "importance": 0.6769027383495194,
+    "addresstype": "building",
+    "name": "Amazon Fulfillment Center MSP6",
+    "display_name": "Amazon Fulfillment Center MSP6, 9800, 217th Street West, Lakeville, Dakota County, Minnesota, 55044, United States",
+    "boundingbox": ["44.6326246", "44.6351381", "-93.2670742", "-93.2611686"]
+  },
+  {
+    "place_id": 426976849,
+    "osm_type": "way",
+    "osm_id": 886858730,
+    "lat": "32.8422544",
+    "lon": "-97.3276080",
+    "type": "warehouse",
+    "importance": 0.6769027383495194,
+    "addresstype": "building",
+    "name": "Amazon Fulfillment Center AFW1",
+    "display_name": "Amazon Fulfillment Center AFW1, 1851, Northeast Loop 820, Fort Worth, Tarrant County, Texas, 76131, United States",
+    "boundingbox": ["32.8414611", "32.8430477", "-97.3305538", "-97.3246622"]
+  },
+  {
+    "place_id": 427253913,
+    "osm_type": "way",
+    "osm_id": 388338069,
+    "lat": "45.1197207",
+    "lon": "-93.3851281",
+    "type": "warehouse",
+    "importance": 0.6769027383495194,
+    "addresstype": "building",
+    "name": "Amazon Sortation Center MSP9",
+    "display_name": "Amazon Sortation Center MSP9, 9001, Wyoming Avenue North, Wyoming Business Complex, Minneapolis, Hennepin County, Minnesota, 55445, United States",
+    "boundingbox": ["45.1188571", "45.1211023", "-93.3859789", "-93.3842758"]
+  },
+  {
+    "place_id": 427205046,
+    "osm_type": "way",
+    "osm_id": 1025706232,
+    "lat": "44.8436917",
+    "lon": "-93.1454039",
+    "type": "warehouse",
+    "importance": 0.6769027383495194,
+    "addresstype": "building",
+    "name": "Amazon Delivery Station DMS2",
+    "display_name": "Amazon Delivery Station DMS2, 3130, Lexington Avenue South, Eagan, Dakota County, Minnesota, 55121, United States",
+    "boundingbox": ["44.8424774", "44.8445352", "-93.1460023", "-93.1448275"]
+  },
+  {
+    "place_id": 427127770,
+    "osm_type": "way",
+    "osm_id": 38342335,
+    "lat": "37.3629582",
+    "lon": "-121.8667497",
+    "type": "warehouse",
+    "importance": 0.6769027383495194,
+    "addresstype": "building",
+    "name": "Amazon Delivery Station DSJ7",
+    "display_name": "Amazon Delivery Station DSJ7, 615, North King Road, Little Portugal, San Jose, Santa Clara County, California, 95133, United States",
+    "boundingbox": ["37.3624512", "37.3635201", "-121.8675145", "-121.8660516"]
+  }
+]

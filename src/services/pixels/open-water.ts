@@ -3,7 +3,7 @@
  * @module services/pixels/open-water
  */
 
-import { PIXEL_STATES } from '@/services/pixels/class-layers.js';
+import { isClear, PIXEL_STATES } from '@/services/pixels/class-layers.js';
 import { indexAt } from '@/services/raster/indices.js';
 import { THRESHOLDS } from '@/services/reference/reference-tables.js';
 import type { Reflectance } from '@/services/types.js';
@@ -24,7 +24,8 @@ export function openWater(
   const bands = { a: green, b: shortwave };
   return states.map((state, pixel) => {
     const isBright = (green[pixel] ?? 0) >= THRESHOLDS.waterMaxGreen;
-    const canBeWater = state === PIXEL_STATES.water || (state === PIXEL_STATES.clear && !isBright);
+    const isGround = isClear(state) && state !== PIXEL_STATES.snow;
+    const canBeWater = state === PIXEL_STATES.water || (isGround && !isBright);
     // No slack here: two equal bands give an index of exactly 0.
     return canBeWater && indexAt(bands, pixel) > THRESHOLDS.waterIndex ? 1 : 0;
   });

@@ -1,0 +1,41 @@
+[
+  {
+    "place_id": 294718178,
+    "osm_type": "relation",
+    "osm_id": 344953,
+    "lat": "39.4697065",
+    "lon": "-0.3763353",
+    "type": "administrative",
+    "importance": 0.7306288056783602,
+    "addresstype": "city",
+    "name": "Valencia",
+    "display_name": "Valencia, Comarca de València, Valencia, Valencian Community, Spain",
+    "boundingbox": ["39.2784496", "39.5666090", "-0.4325512", "-0.2725205"]
+  },
+  {
+    "place_id": 291448737,
+    "osm_type": "relation",
+    "osm_id": 349043,
+    "lat": "39.6819591",
+    "lon": "-0.7654406",
+    "type": "administrative",
+    "importance": 0.6906579481640391,
+    "addresstype": "state",
+    "name": "Valencian Community",
+    "display_name": "Valencian Community, Spain",
+    "boundingbox": ["37.8437887", "40.7886312", "-1.5289448", "0.6903174"]
+  },
+  {
+    "place_id": 295002524,
+    "osm_type": "relation",
+    "osm_id": 349000,
+    "lat": "39.3342058",
+    "lon": "-0.7973474",
+    "type": "administrative",
+    "importance": 0.6197091957583227,
+    "addresstype": "province",
+    "name": "Valencia",
+    "display_name": "Valencia, Valencian Community, Spain",
+    "boundingbox": ["38.6865536", "40.2116832", "-1.5289448", "-0.0247220"]
+  }
+]

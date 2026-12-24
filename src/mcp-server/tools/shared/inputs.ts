@@ -17,18 +17,25 @@ export const SceneSourceSchema = z.enum(SCENE_SOURCES);
 export const ViewSchema = z.enum(VIEWS);
 
 /**
- * Trims a string, reads an empty one as left out, and replaces an accepted spelling by its value. Around a field of another type it reads the empty string of a form as left out.
+ * Trims a string, reads an empty one as left out, and replaces an accepted spelling by its value. Around a field of another type it reads the empty string of a form as left out, and around a list it also drops the empty entries: a list without any other counts as left out.
  *
  * `.optional()` and `.default()` go on the schema inside and `.describe()` on the result. `tools/list` loses the default of a wrapper that sits inside another one.
  * @param aliases Every accepted spelling in lowercase, the values themselves included.
  */
 export function blank<T extends z.ZodType>(schema: T, aliases?: ReadonlyMap<string, string>) {
   return z.preprocess((value) => {
+    if (Array.isArray(value)) return filledList(value);
     if (typeof value !== 'string') return value;
     const text = value.trim();
     if (text === '') return;
     return aliases?.get(text.toLowerCase()) ?? text;
   }, schema);
+}
+
+/** The entries of a list that hold something. `undefined` when none does, as in a form whose list was left blank. */
+export function filledList(entries: readonly unknown[]): unknown[] | undefined {
+  const filled = entries.filter((entry) => typeof entry !== 'string' || entry.trim() !== '');
+  return filled.length > 0 ? filled : undefined;
 }
 
 /** The four edges of a box in the order of `bbox`. */
@@ -45,7 +52,9 @@ export function boxInput() {
 }
 
 function boxOf(value: unknown): unknown {
-  if (typeof value === 'object' && value !== null && !Array.isArray(value)) {
+  // A gap between numbers stays, to be refused.
+  if (Array.isArray(value)) return filledList(value) && value;
+  if (typeof value === 'object' && value !== null) {
     const edges = new Map(Object.entries(value));
     return EDGES.every((edge) => edges.has(edge)) ? EDGES.map((edge) => edges.get(edge)) : value;
   }

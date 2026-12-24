@@ -125,7 +125,7 @@ describe('a change that was not measured', () => {
     expect(next.result.change?.status).toBe('measured');
   });
 
-  it('in time leaves both pictures', async () => {
+  it('in time leaves both pictures, and the next call spends its time on the change', async () => {
     // Search 7 s, a check of 8.5 s and more, pictures of 19 s, and bands that never come: 25 s of tries end after 50 s.
     const slow = (day: string) => {
       let checks = 0;
@@ -147,6 +147,21 @@ describe('a change that was not measured', () => {
       notice: `The change was not measured in time. Call again with before set to ${landsatId(BEFORE)} and after set to ${landsatId(AFTER)} to go on from there.`,
     });
     expect(elapsedMs).toBeLessThanOrEqual(50_100);
+
+    // The pictures are as slow as before, and nobody asks for them again.
+    const slowPictures = when(isPicture, delayed(19_000, body(PICTURE)));
+    serve([landsat(BEFORE, slowPictures), landsat(AFTER, slowPictures)]);
+    const pictureRequests = () =>
+      network.sentTo(PLANETARY_CROPS).filter((request) => isPicture(cropIn(request))).length;
+    const asked = pictureRequests();
+    const next = await compareSlowly({
+      ...L8,
+      change: 'vegetation',
+      ...nextCall(result.notice),
+    });
+    expect(next.result).toMatchObject({ change: { status: 'measured' }, complete: true });
+    expect(next.pictures).toHaveLength(3);
+    expect(pictureRequests()).toBe(asked);
   });
 });
 

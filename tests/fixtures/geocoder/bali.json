@@ -1,0 +1,67 @@
+[
+  {
+    "place_id": 30401134,
+    "osm_type": "relation",
+    "osm_id": 1615621,
+    "lat": "-8.2271303",
+    "lon": "115.1919203",
+    "type": "administrative",
+    "importance": 0.6459385175276573,
+    "addresstype": "state",
+    "name": "Bali",
+    "display_name": "Bali, Indonesia",
+    "boundingbox": ["-9.0502287", "-7.4627963", "114.4126778", "115.8324222"]
+  },
+  {
+    "place_id": 30750399,
+    "osm_type": "relation",
+    "osm_id": 2130352,
+    "lat": "-8.4557209",
+    "lon": "115.2704299",
+    "type": "island",
+    "importance": 0.6145713978807561,
+    "addresstype": "island",
+    "name": "Bali Island",
+    "display_name": "Bali Island, Bali, Indonesia",
+    "boundingbox": ["-8.8500253", "-8.0615889", "114.4315643", "115.7114992"]
+  },
+  {
+    "place_id": 231505472,
+    "osm_type": "relation",
+    "osm_id": 2878926,
+    "lat": "25.1456917",
+    "lon": "121.4035113",
+    "type": "administrative",
+    "importance": 0.4619996762105012,
+    "addresstype": "suburb",
+    "name": "Bali District",
+    "display_name": "Bali District, Gongtian, New Taipei, Taiwan",
+    "boundingbox": ["25.0798458", "25.1754982", "121.3660919", "121.4609270"]
+  },
+  {
+    "place_id": 135485299,
+    "osm_type": "relation",
+    "osm_id": 1328907,
+    "lat": "51.5158115",
+    "lon": "13.3927200",
+    "type": "administrative",
+    "importance": 0.46731997584895757,
+    "addresstype": "town",
+    "name": "Bad Liebenwerda",
+    "display_name": "Bad Liebenwerda, Liebenwerda, Elbe-Elster, Brandenburg, Germany",
+    "boundingbox": ["51.4248839", "51.5584523", "13.2478082", "13.5551715"]
+  },
+  {
+    "place_id": 98228179,
+    "osm_type": "relation",
+    "osm_id": 71525,
+    "lat": "48.8534951",
+    "lon": "2.3483915",
+    "type": "administrative",
+    "importance": 0.897098092136026,
+    "addresstype": "city",
+    "name": "Paris",
+    "display_name": "Paris, Ile-de-France, Metropolitan France, France",
+    "boundingbox": ["48.8155755", "48.9021560", "2.2241220", "2.4697602"]
+  }
+]

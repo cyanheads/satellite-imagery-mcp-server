@@ -13,10 +13,15 @@ import {
   type PlannedCrop,
   planCrops,
 } from '@/services/pixels/crop-requests.js';
-import { bandsInCrop, emptyBands, unpackCrop } from '@/services/pixels/layer-values.js';
+import {
+  asPhotograph,
+  bandsInCrop,
+  emptyBands,
+  unpackCrop,
+} from '@/services/pixels/layer-values.js';
 import { Mosaic } from '@/services/pixels/merge.js';
 import { type Crop, readCrop } from '@/services/pixels/npy.js';
-import { LIMITS } from '@/services/reference/reference-tables.js';
+import { LIMITS, SOURCES } from '@/services/reference/reference-tables.js';
 import { type CallBudget, untilOneFails } from '@/services/shared/call-budget.js';
 import { getBytes, type ReadKind, upstreamFor } from '@/services/shared/http.js';
 import type { CatalogRecord, LayerName, LayerStack } from '@/services/types.js';
@@ -77,11 +82,16 @@ async function fetchPlanned(
   ctx: Context,
 ): Promise<Crop | undefined> {
   const { kind, layers, source } = reading;
-  const fetchLayers = (part: readonly LayerName[], times: number) => {
+  const fetchLayers = async (part: readonly LayerName[], times: number) => {
     const size = { ...window, height: window.height * times, width: window.width * times };
     const content = { ...reading, format: 'npy', layers: part } as const;
     const url = cropUrl({ records, window: size }, grid, content);
-    return fetchCrop(url, size, bandsInCrop({ layers: part, source }), kind, budget, ctx);
+    // The files of releases and uploads differ in their bands, and the catalog does not say how.
+    const isPhotograph =
+      SOURCES[source].catalog === 'hot_openaerialmap' && part.every((layer) => layer === 'visual');
+    const bands = isPhotograph ? undefined : bandsInCrop({ layers: part, source });
+    const crop = await fetchCrop(url, size, bands, kind, budget, ctx);
+    return crop && isPhotograph ? asPhotograph(crop) : crop;
   };
   if (detail === 1) return await fetchLayers(layers, 1);
 
@@ -98,18 +108,19 @@ async function fetchPlanned(
 
 /**
  * One crop as values. `undefined` when no image touches it.
- * @param bands Bands expected, without the mask.
+ * @param bands Bands expected, without the mask. `undefined` takes a file of any number.
  * @throws what `getBytes` throws
  */
 export async function fetchCrop(
   url: string,
   { height, width }: { readonly height: number; readonly width: number },
-  bands: number,
+  bands: number | undefined,
   kind: CropReading['kind'],
   budget: CallBudget,
   ctx: Context,
 ): Promise<Crop | undefined> {
-  const expect = { format: 'npy', height, layers: bands + 1, width } as const;
+  const layers = bands === undefined ? {} : { layers: bands + 1 };
+  const expect = { format: 'npy', height, width, ...layers } as const;
   const body = await getBytes(upstreamFor(url), { expect, kind, url }, budget, ctx);
   return body && readCrop(body);
 }

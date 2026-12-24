@@ -1,0 +1,67 @@
+[
+  {
+    "place_id": 334953372,
+    "osm_type": "relation",
+    "osm_id": 161943,
+    "lat": "32.9715285",
+    "lon": "-89.7348497",
+    "type": "administrative",
+    "importance": 0.7478370847187118,
+    "addresstype": "state",
+    "name": "Mississippi",
+    "display_name": "Mississippi, United States",
+    "boundingbox": ["30.1436769", "34.9960168", "-91.6550090", "-88.0977945"]
+  },
+  {
+    "place_id": 339496506,
+    "osm_type": "relation",
+    "osm_id": 1756854,
+    "lat": "39.6335863",
+    "lon": "-91.2469770",
+    "type": "river",
+    "importance": 0.6776065694245125,
+    "addresstype": "river",
+    "name": "Mississippi River",
+    "display_name": "Mississippi River, United States",
+    "boundingbox": ["29.1579220", "47.4974898", "-95.2469414", "-89.0988430"]
+  },
+  {
+    "place_id": 429026765,
+    "osm_type": "way",
+    "osm_id": 1028791912,
+    "lat": "30.5504940",
+    "lon": "-91.2389873",
+    "type": "administrative",
+    "importance": 0.6776065694245125,
+    "addresstype": "county",
+    "name": "Mississippi River",
+    "display_name": "Mississippi River, Louisiana, 70807, United States",
+    "boundingbox": ["30.5042895", "30.6474856", "-91.3163654", "-91.1973241"]
+  },
+  {
+    "place_id": 426208658,
+    "osm_type": "way",
+    "osm_id": 1028818470,
+    "lat": "30.8524171",
+    "lon": "-91.5183403",
+    "type": "administrative",
+    "importance": 0.6776065694245125,
+    "addresstype": "county",
+    "name": "Mississippi River",
+    "display_name": "Mississippi River, Louisiana, 70760, United States",
+    "boundingbox": ["30.7507036", "30.9173637", "-91.6147445", "-91.5155054"]
+  },
+  {
+    "place_id": 429026764,
+    "osm_type": "way",
+    "osm_id": 1028778795,
+    "lat": "30.3409130",
+    "lon": "-91.2112326",
+    "type": "administrative",
+    "importance": 0.6776065694245125,
+    "addresstype": "county",
+    "name": "Mississippi River",
+    "display_name": "Mississippi River, Louisiana, 70820, United States",
+    "boundingbox": ["30.3232594", "30.3897357", "-91.2414137", "-91.1421342"]
+  }
+]

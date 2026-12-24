@@ -35,9 +35,13 @@ import type {
 
 const DAY_MS = 24 * 60 * 60_000;
 
+/** Pictures are kept for the call that goes on from an unfinished one. The largest have about 2 MB. */
+const PICTURES = { maxAgeMs: 15 * 60_000, maxEntries: 16 } as const;
+
 /** Reads crops from the two services that cut them, and Sentinel-2 from Earth Search while Planetary Computer does not answer. */
 export class CropPixelService implements PixelService {
   readonly #checks = new SharedCache<AreaCheck>({ maxAgeMs: DAY_MS, maxEntries: 2000 });
+  readonly #pictures = new SharedCache<RenderedImage>(PICTURES);
   readonly #staticTiles = new StaticTiles();
 
   /**
@@ -171,53 +175,69 @@ export class CropPixelService implements PixelService {
   }
 
   /**
-   * The picture of a pass. Pixels without data are black. One file, or a crop its service merged, comes as the service renders it. Several files are read as values, merged, and encoded here, between the same limits of brightness.
+   * The picture of a pass, kept for a while. Pixels without data are black. One file, or a crop its service merged, comes as the service renders it. Several files are read as values, merged, and encoded here, between the same limits of brightness.
    * @throws `source_unavailable`, `image_not_found`
    */
-  async render(
+  render(
     pass: Pass,
-    { suppliers: records }: AreaCheck,
+    { suppliers }: AreaCheck,
     grid: Grid,
     view: View,
     budget: CallBudget,
     ctx: Context,
   ): Promise<RenderedImage> {
-    const { source } = pass;
-    const layers = layersOfView(source, view);
-    const encode = (stack: LayerStack) =>
-      encodeJpeg(paintView(source, view, stack), grid.width, grid.height);
-    return await onEitherService(
-      { grid, pass, records },
-      {
-        crops: async () => {
-          const reading = { kind: 'read', layers, source, view } as const;
-          const crops = planCrops(inTileOrder(records), grid, reading);
-          const windows = wholeWindows(grid);
-          const [crop] = crops;
-          const [window] = windows;
-          if (crop && window && crops.length === 1 && windows.length === 1) {
-            const { records: shown } = crop;
-            const content = { ...reading, format: 'jpg' } as const;
-            const url = cropUrl({ records: shown, window }, grid, content);
-            const request = { expect: { format: 'jpeg' }, kind: 'read', url } as const;
-            const jpeg = await getBytes(upstreamFor(url), request, budget, ctx);
-            if (jpeg) return { jpeg, sourceUrls: [url] };
-          }
-          const { stack } = await readCrops(reading, records, grid, budget, ctx);
-          return {
-            jpeg: encode(stack),
-            sourceUrls: crops.map((part) => cropUrl(part, grid, { ...reading, format: 'jpg' })),
-          };
-        },
-        copies: async (copies) => ({
-          jpeg: encode(await getServices().fallback.readLayers(copies, grid, layers, budget, ctx)),
-          sourceUrls: filesRead(copies, layers),
-        }),
-      },
-      budget,
-      ctx,
+    const { bbox, height, width } = grid;
+    const key = readKey(pass, suppliers, [bbox, width, height, view]);
+    return this.#pictures.getOrLoad(key, budget, (shared) =>
+      makePicture(pass, suppliers, grid, view, shared, ctx),
     );
   }
+}
+
+/** Makes the picture of a pass from the records that supply it. */
+async function makePicture(
+  pass: Pass,
+  records: readonly CatalogRecord[],
+  grid: Grid,
+  view: View,
+  budget: CallBudget,
+  ctx: Context,
+): Promise<RenderedImage> {
+  const { source } = pass;
+  const layers = layersOfView(source, view);
+  const encode = (stack: LayerStack) =>
+    encodeJpeg(paintView(source, view, stack), grid.width, grid.height);
+  return await onEitherService(
+    { grid, pass, records },
+    {
+      crops: async () => {
+        const reading = { kind: 'read', layers, source, view } as const;
+        const crops = planCrops(inTileOrder(records), grid, reading);
+        const windows = wholeWindows(grid);
+        const [crop] = crops;
+        const [window] = windows;
+        if (crop && window && crops.length === 1 && windows.length === 1) {
+          const { records: shown } = crop;
+          const content = { ...reading, format: 'jpg' } as const;
+          const url = cropUrl({ records: shown, window }, grid, content);
+          const request = { expect: { format: 'jpeg' }, kind: 'read', url } as const;
+          const jpeg = await getBytes(upstreamFor(url), request, budget, ctx);
+          if (jpeg) return { jpeg, sourceUrls: [url] };
+        }
+        const { stack } = await readCrops(reading, records, grid, budget, ctx);
+        return {
+          jpeg: encode(stack),
+          sourceUrls: crops.map((part) => cropUrl(part, grid, { ...reading, format: 'jpg' })),
+        };
+      },
+      copies: async (copies) => ({
+        jpeg: encode(await getServices().fallback.readLayers(copies, grid, layers, budget, ctx)),
+        sourceUrls: filesRead(copies, layers),
+      }),
+    },
+    budget,
+    ctx,
+  );
 }
 
 /** The check of a pass from crops of the service that lists it. */
@@ -257,14 +277,23 @@ function checkOfClasses(
   return { ...countArea(stack, area, states), suppliers };
 }
 
-/** Names a check by its scene and area. The records are part of it, because the newest passes gain tiles while they are published. */
+/** Names a check by its scene and area. */
 function checkKey(
-  { sceneId }: Pass,
+  pass: Pass,
   records: readonly CatalogRecord[],
   { bbox, geometry }: ResolvedArea,
 ): string {
+  return readKey(pass, records, [bbox, geometry]);
+}
+
+/** Names what was read of a scene. The records are part of it, because the newest passes gain tiles while they are published. */
+function readKey(
+  { sceneId }: Pass,
+  records: readonly CatalogRecord[],
+  what: readonly unknown[],
+): string {
   const ids = records.map(({ id }) => id).sort();
   return createHash('sha256')
-    .update(JSON.stringify([sceneId, ids, bbox, geometry]))
+    .update(JSON.stringify([sceneId, ids, ...what]))
     .digest('hex');
 }

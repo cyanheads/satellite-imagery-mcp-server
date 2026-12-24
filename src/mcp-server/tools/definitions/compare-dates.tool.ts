@@ -53,7 +53,7 @@ import {
   SHARED_ERRORS,
 } from '@/mcp-server/tools/shared/outputs.js';
 import { pictureBlocks } from '@/mcp-server/tools/shared/picture.js';
-import { copyNotice, listed } from '@/mcp-server/tools/shared/picture-notices.js';
+import { copyNotice, cutPlaceNotice, listed } from '@/mcp-server/tools/shared/picture-notices.js';
 import {
   CHANGE_KINDS,
   CHANGE_METHODS,
@@ -96,7 +96,9 @@ export const compareDatesTool = tool('imagery_compare_dates', {
     ),
     max_area_cloud: blank(
       z.number().min(0).max(100).default(LIMITS.defaultMaxAreaCloudPercent),
-    ).describe('Most cloud accepted over the area on each side, in percent.'),
+    ).describe(
+      'Most cloud accepted over the area on each side, in percent. When a change is measured, haze and shadow count as cloud, because the ground below them is left out.',
+    ),
     change: blank(z.enum(['none', ...CHANGE_KINDS]).default('none')).describe(
       'What to measure. none (default): pictures alone. burned_area: drop in burn ratio. vegetation: loss and gain of green cover. open_water: water gained and lost. These three need sentinel-2 or landsat. new_water_radar: ground newly dark to radar, which works through cloud and needs sentinel-1. Leave source out to have the right one picked.',
     ),
@@ -152,7 +154,7 @@ export const compareDatesTool = tool('imagery_compare_dates', {
       code: JsonRpcErrorCode.ValidationError,
       when: 'The source cannot give the change asked for. The message names the sources that can.',
       recovery:
-        'Leave source out and give dates in place of scene IDs, or call imagery_list_reference with topic change_methods to see which source each method needs.',
+        'Leave source and view out to have the right source picked, and give a scene_id only from a source the message names. imagery_list_reference with topic change_methods lists the sources of each method.',
     },
   ],
 
@@ -287,21 +289,22 @@ export const compareDatesTool = tool('imagery_compare_dates', {
         source: found[0]?.source ?? sources[0] ?? 'sentinel-2',
       };
       const isSideMissing = both.some(({ status }) => status === 'none');
+      const figures = isMade(made?.change) ? made.change.value : undefined;
       const measured =
         facts &&
-        (isMade(made?.change)
-          ? measuredOutput(facts, made.change.value, add)
+        (figures
+          ? measuredOutput(facts, figures, add)
           : unmeasuredOutput(facts, isSideMissing ? 'side_missing' : 'not_finished'));
 
       const unfinished = made ? unfinishedNotices(pair, made) : [];
       const notices = [
         size.notice,
         days.notice,
+        ...(figures ? areaNotes(area, figures) : [cutPlaceNotice(area)]),
         ...pickNotices(pair, asked),
         copyNotice([shown.before.scene?.served_by, shown.after.scene?.served_by]),
         ...(made ? gridNotices(made.grid, pair, asked) : []),
-        ...(isMade(made?.change) ? areaNotes(area, made.change.value) : []),
-        ...(measured ? changeNotices(measured, pair) : []),
+        ...(measured && figures ? changeNotices(measured, pair, figures.passes) : []),
         ...unfinished,
       ].filter((fragment) => fragment !== undefined);
       const isUnread = both.some((side) => side.notChecked > 0 && !isAccepted(side));
