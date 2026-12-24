@@ -6,9 +6,15 @@
 import type { Context } from '@cyanheads/mcp-ts-core';
 import { McpError } from '@cyanheads/mcp-ts-core/errors';
 import { passAsRead } from '@/services/pixels/earth-search-copy.js';
-import { DATES, THRESHOLDS } from '@/services/reference/reference-tables.js';
+import { THRESHOLDS } from '@/services/reference/reference-tables.js';
 import { getServices } from '@/services/registry.js';
-import { type CallBudget, startCallBudget } from '@/services/shared/call-budget.js';
+import { hasStripedGaps } from '@/services/selection/pass-order.js';
+import {
+  type CallBudget,
+  isOver,
+  startCallBudget,
+  throwIfCancelled,
+} from '@/services/shared/call-budget.js';
 import { failureReason } from '@/services/shared/http.js';
 import type {
   AreaCheck,
@@ -221,24 +227,10 @@ function inReadingOrder(ordered: readonly Pass[]): Candidate[] {
   ];
 }
 
-function hasStripedGaps({ satellite, takenAt }: Pass): boolean {
-  return satellite === 'Landsat 7' && takenAt.slice(0, 10) > DATES.landsat7StripesAfter;
-}
-
 function isChecked(candidate: Candidate): candidate is Checked {
   return candidate.check !== undefined;
 }
 
 function isSourceDown(failure: McpError | undefined): boolean {
   return failureReason(failure) === 'source_unavailable';
-}
-
-/** True once the time of a pick is up, or the time of the call around it. */
-function isOver(clock: CallBudget): boolean {
-  return clock.remainingMs() === 0 || clock.signal.aborted;
-}
-
-/** Throws when the caller left. The end of the call's time is no reason to throw. */
-function throwIfCancelled({ expired, signal }: CallBudget): void {
-  if (!expired) signal.throwIfAborted();
 }

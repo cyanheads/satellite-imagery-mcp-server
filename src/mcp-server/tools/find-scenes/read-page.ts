@@ -9,7 +9,12 @@ import { eachSideBySide } from '@/mcp-server/tools/find-scenes/side-by-side.js';
 import { passAsRead } from '@/services/pixels/earth-search-copy.js';
 import { LIMITS } from '@/services/reference/reference-tables.js';
 import { getServices } from '@/services/registry.js';
-import { type CallBudget, startCallBudget } from '@/services/shared/call-budget.js';
+import {
+  type CallBudget,
+  isOver,
+  startCallBudget,
+  throwIfCancelled,
+} from '@/services/shared/call-budget.js';
 import { failureReason } from '@/services/shared/http.js';
 import type { AreaCheck, Pass, ResolvedArea, SceneSource } from '@/services/types.js';
 
@@ -122,14 +127,4 @@ async function readRow(pass: Pass, reading: Reading): Promise<PageRow> {
     ctx.log.warning('A pass was not read over the area', { sceneId, error });
     return { pass, unread: reason === 'image_not_found' ? 'missing' : 'failed' };
   }
-}
-
-/** True once the time is up or the caller left. */
-function isOver({ remainingMs, signal }: CallBudget): boolean {
-  return remainingMs() === 0 || signal.aborted;
-}
-
-/** Throws when the caller left. The end of the call's time is no reason to throw. */
-function throwIfCancelled({ expired, signal }: CallBudget): void {
-  if (!expired) signal.throwIfAborted();
 }

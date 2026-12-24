@@ -3,7 +3,7 @@
  * @module services/geo/footprint
  */
 
-import { boxesMeet, roundBox, unwrapBox } from '@/services/geo/box.js';
+import { boxesMeet, roundBox, toBox, unwrapBox } from '@/services/geo/box.js';
 import { EdgeIndex, isInBox, isInside } from '@/services/geo/ring-edges.js';
 import type { Bbox, MultiPolygonRings, Position, ResolvedArea } from '@/services/types.js';
 
@@ -116,6 +116,44 @@ export function suppliedShares(
     if (supplier >= 0) counts[supplier] = (counts[supplier] ?? 0) + 1;
   }
   return counts.map((count) => (points.length === 0 ? 0 : count / points.length));
+}
+
+/** Box around the ground in the box of an area that some outlines reach. `undefined` when they no more than touch its edge. */
+export function boxReached(
+  footprints: readonly MultiPolygonRings[],
+  { bbox }: Pick<ResolvedArea, 'bbox'>,
+): Bbox | undefined {
+  const box = unwrapBox(bbox);
+  const middle = (box[0] + box[2]) / 2;
+  const reached = footprints
+    .flatMap((rings) => alignTo(middle, rings))
+    .map((ring) => cutToBox(ring, box));
+  const [left, bottom, right, top] = roundBox(extentOf(reached));
+  return left < right && bottom < top ? toBox(left, bottom, right, top) : undefined;
+}
+
+/** The corners of what a box with west below east holds of a ring, by cutting along one side after the other. The edge of a scene runs aslant, so the box around the whole ring says little about where it meets another. */
+function cutToBox(ring: readonly Position[], [west, south, east, north]: Bbox) {
+  const sides = [
+    { axis: 0, limit: west, inward: 1 },
+    { axis: 0, limit: east, inward: -1 },
+    { axis: 1, limit: south, inward: 1 },
+    { axis: 1, limit: north, inward: -1 },
+  ] as const;
+  return sides.reduce((corners, { axis, inward, limit }) => {
+    const isKept = (corner: Position) => inward * (corner[axis] - limit) >= 0;
+    return corners.flatMap((to, index): Position[] => {
+      const from = corners.at(index - 1) ?? to;
+      const own = isKept(to) ? [to] : [];
+      if (isKept(from) === isKept(to)) return own;
+      const share = (limit - from[axis]) / (to[axis] - from[axis]);
+      const crossing: Position = [
+        from[0] + share * (to[0] - from[0]),
+        from[1] + share * (to[1] - from[1]),
+      ];
+      return [crossing, ...own];
+    });
+  }, ring);
 }
 
 /** Points of the lattice inside each area. They are the same for every pass over it. */

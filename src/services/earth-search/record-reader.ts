@@ -127,7 +127,7 @@ async function readBand(
   return bands;
 }
 
-/** The coarsest level whose pixels are no larger than a cell, or the full image when the cells are finer than that. */
+/** The coarsest level whose pixels are no larger than a cell, or the full image when the cells are finer than that. The class layer's reduced copies hold true codes here, unlike Planetary Computer's. */
 function levelFor({ levels }: Cog, cellM: number): CogLevel | undefined {
   return levels.findLast(({ pixelM }) => pixelM <= cellM * PIXEL_TOLERANCE) ?? levels[0];
 }

@@ -3,6 +3,7 @@
  * @module services/disasters/event-dates
  */
 
+import { MONTHS, monthNamed } from '@/services/shared/time.js';
 import type { DisasterEvent } from '@/services/types.js';
 
 /** The dates a publisher gives for an event. */
@@ -14,21 +15,6 @@ interface NamedMonth {
   month: number;
   year: number;
 }
-
-const MONTHS = [
-  'january',
-  'february',
-  'march',
-  'april',
-  'may',
-  'june',
-  'july',
-  'august',
-  'september',
-  'october',
-  'november',
-  'december',
-];
 
 /** The date of an event in the forms people type: 2024-10, October 2024, Oct 24. Without a month of its own, the event goes by that of its latest image. */
 export function dateNames(event: EventDates): string {
@@ -79,8 +65,8 @@ function namedMonth({ eventDate, eventId, lastImageDate }: EventDates): NamedMon
   // The day can stand in front, as in shovi-georgia-landslide-8Aug23.
   const written = eventId.matchAll(/(?:(?<!\d)(\d{1,2}))?(\p{L}{3,})-?(\d{4}|\d\d)(?!\d)/gu);
   for (const [, day, word = '', digits = ''] of written) {
-    const month = MONTHS.findIndex((name) => name.startsWith(word.toLowerCase())) + 1;
-    if (month === 0) continue;
+    const month = monthNamed(word);
+    if (!month) continue;
     const year = digits.length === 4 ? Number(digits) : 2000 + Number(digits);
     if (digits.length === 4 || !lastYear || !lastMonth || Math.abs(year - lastYear) <= 1) {
       return onDay({ year, month }, day);

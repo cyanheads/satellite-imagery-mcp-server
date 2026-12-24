@@ -8,8 +8,9 @@ import type { McpError } from '@cyanheads/mcp-ts-core/errors';
 import { readFailure } from '@/mcp-server/tools/shared/in-turn.js';
 import { roundPercent } from '@/mcp-server/tools/shared/outputs.js';
 import { passAsRead } from '@/services/pixels/earth-search-copy.js';
-import { DATES, LIMITS, THRESHOLDS } from '@/services/reference/reference-tables.js';
+import { LIMITS, THRESHOLDS } from '@/services/reference/reference-tables.js';
 import { getServices } from '@/services/registry.js';
+import { hasStripedGaps } from '@/services/selection/pass-order.js';
 import type { CallBudget } from '@/services/shared/call-budget.js';
 import { failureReason } from '@/services/shared/http.js';
 import type { AreaCheck, Bbox, Pass, ResolvedArea } from '@/services/types.js';
@@ -177,8 +178,6 @@ function readingGroups(passes: readonly Pass[]): Pass[][] {
   const byCloud = passes.toSorted(
     (a, b) => (a.sceneCloudPercent ?? 100) - (b.sceneCloudPercent ?? 100),
   );
-  const hasStripedGaps = ({ satellite, takenAt }: Pass) =>
-    satellite === 'Landsat 7' && takenAt.slice(0, 10) > DATES.landsat7StripesAfter;
   return [
     byCloud.filter((pass) => !hasStripedGaps(pass)),
     byCloud.filter((pass) => hasStripedGaps(pass)),

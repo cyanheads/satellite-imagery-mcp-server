@@ -1,12 +1,13 @@
 /**
- * @fileoverview The orders in which passes are read until one is usable. Every function returns a new list and keeps the order it was given among equals.
+ * @fileoverview The orders in which passes are read until one is usable, and what the outline of a pass says before it is read. Every order is a new list that keeps the one it was given among equals.
  * @module services/selection/pass-order
  */
 
-import { suppliedShares } from '@/services/geo/footprint.js';
-import { SOURCES, THRESHOLDS } from '@/services/reference/reference-tables.js';
-import { DAY_MS } from '@/services/shared/time.js';
-import type { DateWindow, Pass, ResolvedArea } from '@/services/types.js';
+import { boxReached, suppliedShares } from '@/services/geo/footprint.js';
+import { boxAreaKm2 } from '@/services/geo/grid.js';
+import { DATES, SOURCES, THRESHOLDS } from '@/services/reference/reference-tables.js';
+import { DAY_MS, dayOf } from '@/services/shared/time.js';
+import type { Bbox, DateWindow, Pass, ResolvedArea } from '@/services/types.js';
 
 /** A first and a last UTC day as YYYY-MM-DD, both included. */
 export type Days = Required<Pick<DateWindow, 'from' | 'to'>>;
@@ -42,6 +43,22 @@ export function isLikelyToCover(pass: Pass, area: ResolvedArea): boolean {
 export function coverByOutline({ records }: Pass, area: ResolvedArea): number {
   const outlines = records.map(({ footprint }) => footprint);
   return 100 * suppliedShares(outlines, area).reduce((sum, share) => sum + share, 0);
+}
+
+/** Box around the part of an area that a pass reaches by its outlines. `undefined` when they no more than touch its edge, and when that box is nearly the area's own, as in a check: looking at it would show the same gaps. */
+export function partReached({ records }: Pass, area: ResolvedArea): Bbox | undefined {
+  const part = boxReached(
+    records.map(({ footprint }) => footprint),
+    area,
+  );
+  const isNearlyWhole =
+    part && 100 * boxAreaKm2(part) > THRESHOLDS.usableCoverPercent * boxAreaKm2(area.bbox);
+  return isNearlyWhole ? undefined : part;
+}
+
+/** True for a Landsat 7 pass with striped gaps. Such a pass is read only after all others. */
+export function hasStripedGaps({ satellite, takenAt }: Pass): boolean {
+  return satellite === 'Landsat 7' && dayOf(takenAt) > DATES.landsat7StripesAfter;
 }
 
 function distanceMs({ takenAt }: Pass, { from, to }: Days): number {

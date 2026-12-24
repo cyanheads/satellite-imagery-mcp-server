@@ -15,6 +15,16 @@ export interface CallBudget {
   readonly signal: AbortSignal;
 }
 
+/** True once the time is up or the caller left. */
+export function isOver(budget: CallBudget): boolean {
+  return budget.remainingMs() === 0 || budget.signal.aborted;
+}
+
+/** Throws when the caller left. The end of the time is no reason to throw. */
+export function throwIfCancelled({ expired, signal }: CallBudget): void {
+  if (!expired) signal.throwIfAborted();
+}
+
 /** The budget of a part of a call's work: the call's own time, and a signal that `stop` aborts too. */
 export function childBudget(budget: CallBudget, stop: AbortSignal): CallBudget {
   return {

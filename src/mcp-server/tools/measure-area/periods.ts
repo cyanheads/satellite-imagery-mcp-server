@@ -3,10 +3,10 @@
  * @module mcp-server/tools/measure-area/periods
  */
 
-import { earlierOf, laterOf, monthNamed } from '@/mcp-server/tools/shared/dates.js';
+import { earlierOf, laterOf } from '@/mcp-server/tools/shared/dates.js';
 import type { Days } from '@/services/selection/pass-order.js';
 import { normalizeText } from '@/services/shared/text.js';
-import { addDays } from '@/services/shared/time.js';
+import { addDays, monthNamed } from '@/services/shared/time.js';
 
 /** A stretch of days that gets one row or one gap. Days are UTC, both included. */
 export interface Period {

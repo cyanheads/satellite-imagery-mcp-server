@@ -6,6 +6,22 @@
 export const MINUTE_MS = 60_000;
 export const DAY_MS = 24 * 60 * MINUTE_MS;
 
+/** English names of the months in lowercase, January first. */
+export const MONTHS = [
+  'january',
+  'february',
+  'march',
+  'april',
+  'may',
+  'june',
+  'july',
+  'august',
+  'september',
+  'october',
+  'november',
+  'december',
+] as const;
+
 /** A time as Sentinel names write it, such as 20241026T105131. */
 const STAMP = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})$/;
 
@@ -30,6 +46,13 @@ export function isDay(text: string): boolean {
   const time = new Date(`${text}T00:00:00Z`);
   // Some engines turn February 31 into March 3.
   return !Number.isNaN(time.getTime()) && time.toISOString().startsWith(text);
+}
+
+/** Number of a month, 1 to 12, from its English name in full or by its first three letters or more. */
+export function monthNamed(name: string): number | undefined {
+  const index =
+    name.length < 3 ? -1 : MONTHS.findIndex((month) => month.startsWith(name.toLowerCase()));
+  return index < 0 ? undefined : index + 1;
 }
 
 /** A time cut to whole seconds, as ISO 8601 in UTC. */

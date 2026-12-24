@@ -6,7 +6,7 @@
 import { validationError } from '@cyanheads/mcp-ts-core/errors';
 import { DATES, LIMITS } from '@/services/reference/reference-tables.js';
 import { normalizeText } from '@/services/shared/text.js';
-import { DAY_MS, today as todayUtc } from '@/services/shared/time.js';
+import { DAY_MS, monthNamed, today as todayUtc } from '@/services/shared/time.js';
 import type { DateWindow } from '@/services/types.js';
 
 /** The days an input stands for, in UTC as YYYY-MM-DD, both included. */
@@ -36,21 +36,6 @@ const WRITTEN_DATES = [
   /^(?<year>\d{4})(?<month>\d{2})(?<day>\d{2})$/,
   /^(?:(?<day>\d{1,2})(?:st|nd|rd|th)? )?(?<month>\p{L}+)\.?,? (?<year>\d{4})$/iu,
   /^(?<month>\p{L}+)\.? (?<day>\d{1,2})(?:st|nd|rd|th)?,? (?<year>\d{4})$/iu,
-];
-
-const MONTHS = [
-  'january',
-  'february',
-  'march',
-  'april',
-  'may',
-  'june',
-  'july',
-  'august',
-  'september',
-  'october',
-  'november',
-  'december',
 ];
 
 /** Farthest offset from UTC in use, on the Line Islands. */
@@ -205,13 +190,6 @@ function isoForm(text: string): string {
       .join('-');
   }
   return text;
-}
-
-/** Number of a month, 1 to 12, from its English name in full or by its first three letters or more. */
-export function monthNamed(name: string): number | undefined {
-  const index =
-    name.length < 3 ? -1 : MONTHS.findIndex((month) => month.startsWith(name.toLowerCase()));
-  return index < 0 ? undefined : index + 1;
 }
 
 /** Both ends of a range. A slash or a dash also separates the parts of a date, so every separator is tried. */
