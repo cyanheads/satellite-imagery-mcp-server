@@ -1,6 +1,6 @@
 # satellite-imagery-mcp-server - Directory Structure
 
-Generated on: 2026-12-24 20:07:06
+Generated on: 2026-12-25 04:09:36
 
 ```text
 satellite-imagery-mcp-server/
@@ -168,6 +168,7 @@ satellite-imagery-mcp-server/
 │   │   │   │   ├── find-passes.ts
 │   │   │   │   ├── list-notices.ts
 │   │   │   │   ├── list-request.ts
+│   │   │   │   ├── nearest-call.ts
 │   │   │   │   ├── read-page.ts
 │   │   │   │   ├── scene-files.ts
 │   │   │   │   └── side-by-side.ts
@@ -260,6 +261,7 @@ satellite-imagery-mcp-server/
 │   │   │   ├── jpeg-encoder.ts
 │   │   │   ├── pixel-groups.ts
 │   │   │   ├── pixel-values.ts
+│   │   │   ├── png-encoder.ts
 │   │   │   ├── radar-change.ts
 │   │   │   ├── reflectance.ts
 │   │   │   ├── slope.ts
@@ -347,6 +349,7 @@ satellite-imagery-mcp-server/
 │   │   ├── open-tiles.ts
 │   │   ├── outlines.ts
 │   │   ├── painted-scenes.ts
+│   │   ├── png.ts
 │   │   ├── random.ts
 │   │   ├── renderer.ts
 │   │   ├── scenes.ts
@@ -455,6 +458,7 @@ satellite-imagery-mcp-server/
 │   │   │   ├── indices.test.ts
 │   │   │   ├── jpeg-encoder.test.ts
 │   │   │   ├── pixel-groups.test.ts
+│   │   │   ├── png-encoder.test.ts
 │   │   │   ├── radar-change.test.ts
 │   │   │   ├── reflectance.test.ts
 │   │   │   ├── slope.test.ts

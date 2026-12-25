@@ -1,6 +1,6 @@
 {
   "name": "satellite-imagery-mcp-server",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Get Sentinel and Landsat satellite images of any place on land by name and date, compare before and after an event, and measure burned area, water, and vegetation via MCP. STDIO or Streamable HTTP.",
   "author": {
     "name": "cyanheads",

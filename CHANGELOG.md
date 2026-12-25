@@ -2,6 +2,10 @@
 
 All notable changes to this project. Each entry links to its full per-version file in [changelog/](changelog/).
 
+## [0.2.1](changelog/0.2.x/0.2.1.md) — 2026-12-24
+
+Land cover and change maps as PNG in their exact legend colors, and a near_date advice from imagery_find_scenes that lists passes
+
 ## [0.2.0](changelog/0.2.x/0.2.0.md) — 2026-12-24
 
 Published satellite-imagery-guide skill, OpenAerialMap disaster availability, map size_px downsampling, scene asset filtering, bounded side-lookup waits, 5-degree radar slope masking, and compare-dates notice fixes
