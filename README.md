@@ -19,6 +19,12 @@
 
 </div>
 
+<div align="center">
+
+**Public Hosted Server:** [https://satellite-imagery.caseyjhand.com/mcp](https://satellite-imagery.caseyjhand.com/mcp)
+
+</div>
+
 ---
 
 ## Overview
@@ -153,7 +159,13 @@ Agent-friendly output:
 
 ## Getting started
 
-Add it to Claude Code:
+Connect to the hosted instance, no install:
+
+```sh
+claude mcp add --transport http satellite-imagery-mcp-server https://satellite-imagery.caseyjhand.com/mcp
+```
+
+Or run it locally. Add it to Claude Code:
 
 ```sh
 claude mcp add satellite-imagery-mcp-server -- npx -y @cyanheads/satellite-imagery-mcp-server
