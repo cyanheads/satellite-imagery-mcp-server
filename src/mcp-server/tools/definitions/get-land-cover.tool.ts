@@ -159,9 +159,9 @@ export const getLandCoverTool = tool('imagery_get_land_cover', {
     const years = maps.map(({ codes, year }) => {
       const cover = coverOf(codes, measured);
       if (!input.include_map || cover.classes.length === 0) return { year, ...cover };
-      const { grid, jpeg, legend } = drawCoverMap(codes, measured, size.value);
+      const { grid, legend, png } = drawCoverMap(codes, measured, size.value);
       const nativeM = measured.grid.pixelM;
-      const image = add(jpeg, { grid, legend, nativeM, role: 'land_cover', sourceUrls: [] });
+      const image = add({ png }, { grid, legend, nativeM, role: 'land_cover', sourceUrls: [] });
       return { year, ...cover, image };
     });
     const last = maps.at(-1) ?? first;

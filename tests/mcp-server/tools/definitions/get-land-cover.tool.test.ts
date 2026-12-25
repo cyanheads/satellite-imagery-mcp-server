@@ -14,7 +14,7 @@ import { runToEnd } from '../../../helpers/clock.js';
 import { delayed, FakeNetwork, json, silent, status } from '../../../helpers/fake-network.js';
 import { useFreshClock } from '../../../helpers/fresh-clock.js';
 import { GEOCODER, match, recordedPlace } from '../../../helpers/geocoder.js';
-import { decodeJpeg, pixelAt } from '../../../helpers/jpeg.js';
+import { pixelAt } from '../../../helpers/jpeg.js';
 import {
   CODE,
   mapsAsked,
@@ -23,6 +23,7 @@ import {
   type Strips,
   serveMaps,
 } from '../../../helpers/land-cover-maps.js';
+import { decodePng } from '../../../helpers/png.js';
 import { PLANETARY_CROPS, renderer } from '../../../helpers/renderer.js';
 import {
   fillRasterSlots,
@@ -371,17 +372,14 @@ describe('include_map', () => {
   const DARK = [0x28, 0x28, 0x28];
 
   /** Colors along the middle of a map, at the percents given from west to east. */
-  const colorsAt = (jpeg: Uint8Array | undefined, percents: readonly number[]) => {
-    if (!jpeg) throw new Error('There is no such picture.');
-    const picture = decodeJpeg(jpeg);
+  const colorsAt = (png: Uint8Array | undefined, percents: readonly number[]) => {
+    if (!png) throw new Error('There is no such picture.');
+    const picture = decodePng(png);
     const middle = Math.floor(picture.height / 2);
     return percents.map((percent) =>
       pixelAt(picture, Math.floor((percent * picture.width) / 100), middle),
     );
   };
-  /** The same colors, as far as a JPEG file keeps them. */
-  const nearly = (colors: readonly number[][]) =>
-    colors.map((color) => color.map((value) => expect.closeTo(value, -1)));
 
   it('draws one map a year in the colors of its classes, with the same facts in both surfaces', async () => {
     serveMaps(network, {
@@ -395,7 +393,7 @@ describe('include_map', () => {
         [builtArea, 75],
       ],
     });
-    const { pictures, result, text } = await cover({ include_map: true });
+    const { mimeTypes, pictures, result, text } = await cover({ include_map: true });
     expect(result.years.map(({ image }) => image)).toEqual([
       {
         block: 1,
@@ -421,15 +419,46 @@ describe('include_map', () => {
       }),
     ]);
     const [first, second] = pictures;
-    expect(pictures).toHaveLength(2);
-    expect(decodeJpeg(first ?? new Uint8Array())).toMatchObject({ width: 800, height: 50 });
-    expect(colorsAt(first, [2, 48, 52, 78, 82, 98])).toEqual(
-      nearly([BLUE, BLUE, ORANGE, ORANGE, DARK, DARK]),
-    );
-    expect(colorsAt(second, [2, 23, 27, 98])).toEqual(nearly([BLUE, BLUE, RED, RED]));
+    expect(mimeTypes).toEqual(['image/png', 'image/png']);
+    expect(decodePng(first ?? new Uint8Array())).toMatchObject({ width: 800, height: 50 });
+    expect(colorsAt(first, [2, 48, 52, 78, 82, 98])).toEqual([
+      BLUE,
+      BLUE,
+      ORANGE,
+      ORANGE,
+      DARK,
+      DARK,
+    ]);
+    expect(colorsAt(second, [2, 23, 27, 98])).toEqual([BLUE, BLUE, RED, RED]);
     expect(notInText({ result, text })).toEqual([]);
     expect(text).toContain('### Image block 2: land_cover');
   });
+
+  it.each([64, 128, 1024])(
+    'at size_px %d shows the colors of its legend and no others, also where a class is one pixel wide',
+    async (size_px) => {
+      // Channels of 4 cells between fields of 8, which a reduced map draws one or two pixels wide.
+      const channels = Array.from(
+        { length: 33 },
+        () =>
+          [
+            [water, 1],
+            [crops, 2],
+          ] as const,
+      ).flat();
+      serveMaps(network, { 2017: [...channels, [water, 1]], 2023: [[trees, 100]] });
+      const { pictures, result } = await cover({ include_map: true, size_px });
+      const { height, rgb, width } = decodePng(pictures[0] ?? new Uint8Array());
+      const shown = new Set(
+        Array.from({ length: width * height }, (_, pixel) =>
+          `#${[...rgb.subarray(3 * pixel, 3 * pixel + 3)].map((value) => value.toString(16).padStart(2, '0')).join('')}`.toUpperCase(),
+        ),
+      );
+      const legend = result.years[0]?.image?.legend.map(({ color }) => color);
+      expect([...shown].sort()).toEqual(legend?.toSorted());
+      expect(legend).toEqual(['#419BDF', '#E49635']);
+    },
+  );
 
   it('names every class of the map in the legend, by the color it has there', async () => {
     serveMaps(network, { 2020: ALL_CLASSES });
@@ -458,7 +487,7 @@ describe('include_map', () => {
     ].map((label) => (byLabel.get(label) ?? '').slice(1).match(/../g) ?? []);
     // The middle of each strip.
     expect(colorsAt(pictures[0], [2.5, 17, 38.5, 56, 70.5, 82.5, 92, 98])).toEqual(
-      nearly(inOrder.map((pairs) => pairs.map((pair) => Number.parseInt(pair, 16)))),
+      inOrder.map((pairs) => pairs.map((pair) => Number.parseInt(pair, 16))),
     );
   });
 
@@ -505,7 +534,7 @@ describe('include_map', () => {
       m_per_px: 31.3,
       enlarged: false,
     });
-    expect(decodeJpeg(small.pictures[0] ?? new Uint8Array())).toMatchObject({
+    expect(decodePng(small.pictures[0] ?? new Uint8Array())).toMatchObject({
       width: 128,
       height: 8,
     });
@@ -591,7 +620,7 @@ describe('a geometry', () => {
       { color: '#E49635', label: 'crops' },
       { color: '#282828', label: 'outside the geometry, or no data or cloud' },
     ]);
-    const picture = decodeJpeg(pictures[0] ?? new Uint8Array());
+    const picture = decodePng(pictures[0] ?? new Uint8Array());
     const dark = (percent: number) =>
       Math.max(...pixelAt(picture, Math.floor(percent * 8), 25)) < 60;
     expect([5, 38, 42, 58, 62, 68, 98].map(dark)).toEqual([
@@ -743,7 +772,7 @@ describe('an area across the 180° meridian', () => {
     expect(result.notice).toBe(FRAGMENT);
     expect(text).toContain('Along the 180° meridian');
     // The part west of the meridian is on the left.
-    const picture = decodeJpeg(pictures[0] ?? new Uint8Array());
+    const picture = decodePng(pictures[0] ?? new Uint8Array());
     const [green, blue, dark] = [10, 60, 90].map((percent) =>
       pixelAt(picture, Math.floor((percent * picture.width) / 100), 30),
     );

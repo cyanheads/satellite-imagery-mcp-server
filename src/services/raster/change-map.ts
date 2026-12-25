@@ -1,5 +1,5 @@
 /**
- * @fileoverview Maps painted from class arrays, as interleaved RGB for the JPEG encoder.
+ * @fileoverview Maps painted from class arrays, as interleaved RGB for the PNG encoder.
  * @module services/raster/change-map
  */
 
@@ -73,7 +73,7 @@ export function grayBackdrop(
 
 /**
  * Paints a change map: class colors of `CHANGE_CLASSES[result.kind]` over a gray backdrop, and the colors of `EXCLUSIONS` where ground was left out.
- * @param backdrop One gray value per pixel, as `grayBackdrop` returns them.
+ * @param backdrop One gray value per pixel, as `grayBackdrop` returns them. They are drawn in the steps of `BACKDROP_GRAY`.
  */
 export function paintChangeMap(
   { classes, excluded, kind }: ChangeResult,
@@ -90,7 +90,7 @@ export function paintChangeMap(
     (pixel) =>
       exclusionColors[excluded[pixel] ?? 0] ??
       classColors[classes[pixel] ?? 0] ??
-      (backdrop[pixel] ?? 0) * GRAY,
+      backdropColor(backdrop[pixel] ?? 0),
   );
 }
 
@@ -161,7 +161,7 @@ export function paintReducedChangeMap(
       const winner = winningBucket(counts);
       const color =
         winner === unchangedBucket
-          ? Math.round(graySum / (counts[unchangedBucket] || 1)) * GRAY
+          ? backdropColor(graySum / (counts[unchangedBucket] || 1))
           : (palette[winner] ?? 0);
       const at = 3 * (outRow + ox);
       rgb[at] = color >> 16;
@@ -233,6 +233,12 @@ export function reduceLandCover(
  */
 export function paintLandCoverMap(classes: Uint8Array): Uint8Array {
   return paint(classes.length, (pixel) => LAND_COVER_COLORS[classes[pixel] ?? 0] ?? NO_DATA_PACKED);
+}
+
+/** The shade of the backdrop nearest to a gray value, packed. */
+function backdropColor(gray: number): number {
+  const { step } = BACKDROP_GRAY;
+  return Math.round(gray / step) * step * GRAY;
 }
 
 /** Interleaved RGB from the packed color of every pixel. */

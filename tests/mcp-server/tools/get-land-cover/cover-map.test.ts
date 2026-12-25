@@ -7,8 +7,9 @@ import { describe, expect, it } from 'vitest';
 import { drawCoverMap } from '@/mcp-server/tools/get-land-cover/cover-map.js';
 import type { MeasuredArea } from '@/mcp-server/tools/shared/measured-area.js';
 import { gridAt } from '../../../helpers/grids.js';
-import { decodeJpeg, pixelAt } from '../../../helpers/jpeg.js';
+import { pixelAt } from '../../../helpers/jpeg.js';
 import { CODE } from '../../../helpers/land-cover-maps.js';
+import { decodePng } from '../../../helpers/png.js';
 
 const { cloud, crops, noData, trees, water } = CODE;
 
@@ -34,25 +35,24 @@ const COLORS = new Map<number, number[]>([
   [crops, [0xe4, 0x96, 0x35]],
 ]);
 const DARK = [0x28, 0x28, 0x28];
-/** The file keeps color at half the resolution. Any two of the colors above lie 85 or more apart in one channel. */
-const CLOSE = 20;
 
-/** Furthest that any channel in the middle of a cell lies from the color its code should have. */
-function furthest(jpeg: Uint8Array, codeAt: (column: number, row: number) => number): number {
-  const picture = decodeJpeg(jpeg);
-  const distances = Array.from(cells(codeAt), (code, cell) => {
-    const [column, row] = [cell % COLUMNS, Math.floor(cell / COLUMNS)];
-    const shown = pixelAt(picture, column * 8 + 4, row * 8 + 4);
-    const wanted = COLORS.get(code) ?? DARK;
-    return Math.max(...wanted.map((value, channel) => Math.abs(value - (shown[channel] ?? 0))));
-  });
-  return Math.max(...distances);
+/** Pixels of a picture of 8 by 8 pixels a cell that lack the exact color of their code. */
+function wrongPixels(png: Uint8Array, codeAt: (column: number, row: number) => number): number {
+  const picture = decodePng(png);
+  let wrong = 0;
+  for (let row = 0; row < picture.height; row++) {
+    for (let column = 0; column < picture.width; column++) {
+      const wanted = COLORS.get(codeAt(column >> 3, row >> 3)) ?? DARK;
+      if (pixelAt(picture, column, row).join() !== wanted.join()) wrong++;
+    }
+  }
+  return wrong;
 }
 
 describe('drawCoverMap', () => {
   it('repeats every cell in both directions, in its place', () => {
     const codeAt = (column: number, row: number) => [water, trees, crops][(column + row) % 3] ?? 0;
-    const { grid: picture, jpeg } = drawCoverMap(cells(codeAt), measured());
+    const { grid: picture, png } = drawCoverMap(cells(codeAt), measured());
     // 1024 pixels over 128 cells.
     expect(picture).toEqual({
       bbox: grid.bbox,
@@ -61,8 +61,8 @@ describe('drawCoverMap', () => {
       pixelM: 1.25,
       parts: [{ bbox: grid.bbox, column: 0, width: 1024 }],
     });
-    expect(decodeJpeg(jpeg)).toMatchObject({ width: 1024, height: 32 });
-    expect(furthest(jpeg, codeAt)).toBeLessThan(CLOSE);
+    expect(decodePng(png)).toMatchObject({ width: 1024, height: 32 });
+    expect(wrongPixels(png, codeAt)).toBe(0);
   });
 
   it('keeps the parts of a grid across the 180° meridian side by side', () => {
@@ -83,11 +83,11 @@ describe('drawCoverMap', () => {
 
   it('leaves the cells outside a geometry dark, and their classes out of the legend', () => {
     const inside = cells((column) => (column < 64 ? 1 : 0));
-    const { jpeg, legend } = drawCoverMap(
+    const { legend, png } = drawCoverMap(
       cells((column) => (column < 64 ? water : crops)),
       measured(inside),
     );
-    expect(furthest(jpeg, (column) => (column < 64 ? water : noData))).toBeLessThan(CLOSE);
+    expect(wrongPixels(png, (column) => (column < 64 ? water : noData))).toBe(0);
     expect(legend).toEqual([
       { color: '#419BDF', label: 'water' },
       { color: '#282828', label: 'outside the geometry' },
@@ -135,12 +135,12 @@ describe('sizePx on drawCoverMap', () => {
     const atDefault = drawCoverMap(sample, measured());
     const at2048 = drawCoverMap(sample, measured(), 2048);
     expect(at2048.grid).toEqual(atDefault.grid);
-    expect(at2048.jpeg).toEqual(atDefault.jpeg);
+    expect(at2048.png).toEqual(atDefault.png);
 
     // 128 cells -> floor(300 / 128) = 2 -> 256x8.
     const at300 = drawCoverMap(sample, measured(), 300);
     expect(at300.grid).toMatchObject({ width: 256, height: 8, pixelM: 5 });
-    expect(decodeJpeg(at300.jpeg)).toMatchObject({ width: 256, height: 8 });
+    expect(decodePng(at300.png)).toMatchObject({ width: 256, height: 8 });
 
     // 128 cells with sizePx 128 -> 1x (no enlargement, no downsampling).
     const at128 = drawCoverMap(sample, measured(), 128);
@@ -174,7 +174,11 @@ describe('sizePx on drawCoverMap', () => {
         { bbox: parts[1]?.bbox, column: 24, width: 40 },
       ],
     });
-    expect(decodeJpeg(reduced.jpeg)).toMatchObject({ width: 64, height: 2 });
+    const picture = decodePng(reduced.png);
+    expect(picture).toMatchObject({ width: 64, height: 2 });
+    expect([0, 31, 32, 47, 48].map((column) => pixelAt(picture, column, 0))).toEqual(
+      [water, water, trees, trees, noData].map((code) => COLORS.get(code) ?? DARK),
+    );
     // crops and cloud vanished; outside the geometry won dark pixels.
     expect(reduced.legend).toEqual([
       { color: '#419BDF', label: 'water' },

@@ -15,8 +15,9 @@ import {
   useComparison,
 } from '../../../helpers/comparison.js';
 import { status } from '../../../helpers/fake-network.js';
-import { decodeJpeg, pixelAt } from '../../../helpers/jpeg.js';
+import { pixelAt } from '../../../helpers/jpeg.js';
 import { SQUARE, STRIP } from '../../../helpers/painted-scenes.js';
+import { decodePng } from '../../../helpers/png.js';
 import { cropIn, PLANETARY_CROPS } from '../../../helpers/renderer.js';
 import { notInText } from '../../../helpers/shown-in-text.js';
 
@@ -234,20 +235,17 @@ describe('ground newly dark to radar', () => {
       'The method could judge 64% of the area; changed_km2 covers that part alone. Left out: steep terrain 16%, no data 10%, permanent water 10%.',
     );
     expect(result.change?.method.caveat).not.toContain('elevation data');
-    const map = decodeJpeg(pictures[2] ?? new Uint8Array());
+    const map = decodePng(pictures[2] ?? new Uint8Array());
     const colors: [column: number, row: number, color: number[]][] = [
       [70, 80, [0x00, 0x72, 0xb2]],
       [190, 80, [0x56, 0xb4, 0xe9]],
       [100, 190, [0x7f, 0x55, 0x39]],
       [8, 80, [0x28, 0x28, 0x28]],
-      // -10 dB of a stretch from -28 to -8 lies at 60 + 0.9 * 140 = 186.
-      [150, 80, [186, 186, 186]],
+      // -10 dB of a stretch from -28 to -8 lies at 60 + 0.9 * 140 = 186, drawn in the shade 185.
+      [150, 80, [185, 185, 185]],
     ];
     for (const [column, row, color] of colors) {
-      const found = pixelAt(map, column, row);
-      color.forEach((value, index) => {
-        expect(Math.abs((found[index] ?? 0) - value), `${column}, ${row}`).toBeLessThanOrEqual(12);
-      });
+      expect(pixelAt(map, column, row), `${column}, ${row}`).toEqual(color);
     }
     expect(notInText({ result, text })).toEqual([]);
 
@@ -259,7 +257,7 @@ describe('ground newly dark to radar', () => {
       method: { pixel_m: 10 },
       image: { block: 3, width_px: 100, height_px: 100, m_per_px: 20, enlarged: false },
     });
-    expect(decodeJpeg(small.pictures[2] ?? new Uint8Array())).toMatchObject({
+    expect(decodePng(small.pictures[2] ?? new Uint8Array())).toMatchObject({
       width: 100,
       height: 100,
     });

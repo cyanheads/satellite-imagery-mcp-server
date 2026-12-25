@@ -18,8 +18,8 @@ import { openWater } from '@/services/pixels/open-water.js';
 import { burnedArea, vegetationChange, waterChange } from '@/services/raster/change-detection.js';
 import { grayBackdrop, paintReducedChangeMap, reduceGrid } from '@/services/raster/change-map.js';
 import { normalizedDifference, summarizeIndex } from '@/services/raster/indices.js';
-import { encodeJpeg } from '@/services/raster/jpeg-encoder.js';
 import { bytesFrom, floatsFrom } from '@/services/raster/pixel-values.js';
+import { encodePng } from '@/services/raster/png-encoder.js';
 import { newWaterByRadar } from '@/services/raster/radar-change.js';
 import { toReflectance } from '@/services/raster/reflectance.js';
 import {
@@ -60,9 +60,9 @@ export interface MeasuredChange {
   /** Every reason the method leaves ground out for, zero included. */
   readonly excluded: readonly { readonly percent: number; readonly reason: ExclusionReason }[];
   readonly grid: Grid;
-  /** Grid of `mapJpeg`, reduced from `grid` when `sizePx` is smaller than its longest side. */
+  /** Grid of `mapPng`, reduced from `grid` when `sizePx` is smaller than its longest side. */
   readonly mapGrid: Grid;
-  readonly mapJpeg: Uint8Array;
+  readonly mapPng: Uint8Array;
   /** Median index over the compared ground on each date, for `vegetation`. */
   readonly medians?: { readonly after: number; readonly before: number } | undefined;
   /** Both passes, with the service that supplied the bands. */
@@ -291,7 +291,7 @@ function summarize(
     summarizeIndex(normalizedDifference(a, b, compared))?.median;
   const medianBefore = indexes && medianOf(indexes.before);
   const medianAfter = indexes && medianOf(indexes.after);
-  const { jpeg: mapJpeg, mapGrid } = drawMap(result, backdrop, inside, grid, sizePx);
+  const { mapGrid, png: mapPng } = drawMap(result, backdrop, inside, grid, sizePx);
   return {
     grid,
     mapGrid,
@@ -303,7 +303,7 @@ function summarize(
       reason,
       percent: percentOf(groundKm2.get(codeOf(reason))),
     })),
-    mapJpeg,
+    mapPng,
     ...(medianBefore !== undefined &&
       medianAfter !== undefined && { medians: { before: medianBefore, after: medianAfter } }),
     ...(terrain && { terrain }),
@@ -318,7 +318,7 @@ function drawMap(
   inside: Uint8Array | undefined,
   grid: Grid,
   sizePx: number,
-): { jpeg: Uint8Array; mapGrid: Grid } {
+): { mapGrid: Grid; png: Uint8Array } {
   const shown = {
     kind,
     classes: clippedTo(classes, inside),
@@ -326,10 +326,7 @@ function drawMap(
   };
   const mapGrid = reduceGrid(grid, sizePx);
   const rgb = paintReducedChangeMap(shown, backdrop, grid, mapGrid);
-  return {
-    mapGrid,
-    jpeg: encodeJpeg(rgb, mapGrid.width, mapGrid.height, LIMITS.mapQuality),
-  };
+  return { mapGrid, png: encodePng(rgb, mapGrid.width, mapGrid.height) };
 }
 
 /** The two bands of the index, which come first in every method. */

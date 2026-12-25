@@ -743,8 +743,8 @@ export const CHANGE_EXCLUSIONS: Readonly<Record<ChangeKind, readonly ExclusionRe
 /** Color of pixels without data in every map. In photographs they are black. */
 export const MAP_NO_DATA_COLOR = '#282828';
 
-/** Gray range of a change map's backdrop, the after date's near infrared or radar band. */
-export const BACKDROP_GRAY = { darkest: 60, lightest: 200 } as const;
+/** Gray range of a change map's backdrop, the after date's near infrared or radar band. It is drawn in shades a `step` apart, because fewer shades make a smaller file. */
+export const BACKDROP_GRAY = { darkest: 60, lightest: 200, step: 5 } as const;
 
 /** Values drawn as the darkest and the lightest gray of a backdrop: near infrared in reflectance, VH in decibels. */
 export const BACKDROP_STRETCH = { nir: { lo: 0, hi: 0.5 }, vh: { lo: -28, hi: -8 } } as const;
@@ -953,7 +953,6 @@ export const LIMITS = {
   /** Longest side of the red band read that tells a damaged scene. */
   damageCheckPx: 64,
   photoQuality: 82,
-  mapQuality: 90,
 
   maxSearchDays: 400,
   defaultImageSearchDays: 30,
@@ -1002,6 +1001,8 @@ export const LIMITS = {
   comparePickMs: 25_000,
   /** Most time a completed picture or list waits for a side lookup (`sharper` or `latest_by_source`) to finish. */
   besideWaitMs: 1000,
+  /** Most time an empty list waits for the search that finds the day to go on with. */
+  nearestCallWaitMs: 10_000,
 
   /** Calls that work on rasters at once, for the whole process. */
   rasterCalls: 3,

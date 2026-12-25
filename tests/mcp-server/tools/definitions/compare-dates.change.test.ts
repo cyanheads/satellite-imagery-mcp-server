@@ -14,8 +14,9 @@ import {
   serve,
   useComparison,
 } from '../../../helpers/comparison.js';
-import { decodeJpeg, pixelAt } from '../../../helpers/jpeg.js';
+import { pixelAt } from '../../../helpers/jpeg.js';
 import { type Paint, SQUARE } from '../../../helpers/painted-scenes.js';
+import { decodePng } from '../../../helpers/png.js';
 import { notInText } from '../../../helpers/shown-in-text.js';
 
 useComparison();
@@ -46,20 +47,12 @@ const totalPercent = ({ change }: Compared) =>
 
 /** The color of the map at a place of the square, in percent from the west and north edges. */
 function colorAt(map: Uint8Array | undefined, east: number, south: number): string {
-  const picture = decodeJpeg(map ?? new Uint8Array());
+  const picture = decodePng(map ?? new Uint8Array());
   const at = (percent: number, size: number) => Math.floor((percent * size) / 100);
   return `#${pixelAt(picture, at(east, picture.width), at(south, picture.height))
     .map((value) => value.toString(16).padStart(2, '0'))
     .join('')
     .toUpperCase()}`;
-}
-/** Colors a JPEG file holds within a few steps of the ones painted. */
-function expectColor(found: string, painted: string): void {
-  const partsOf = (color: string) =>
-    [1, 3, 5].map((start) => Number.parseInt(color.slice(start, start + 2), 16));
-  const [first, second] = [partsOf(found), partsOf(painted)];
-  const farthest = Math.max(...first.map((value, index) => Math.abs(value - (second[index] ?? 0))));
-  expect(farthest, `${found} is painted ${painted}`).toBeLessThanOrEqual(12);
 }
 
 /** Stands first in the notice of a burned area whose pass after was picked from the event of 2024-10-29. */
@@ -174,10 +167,10 @@ describe('burned_area', () => {
       [50, 95, 'snow or ice, not judged'],
     ] as const;
     for (const [east, south, label] of places) {
-      expectColor(colorAt(map, east, south), legend[label] ?? '');
+      expect(colorAt(map, east, south)).toBe(legend[label] ?? '');
     }
-    // Unburned ground is near infrared in gray: 0.4 of a stretch to 0.5 lies at 60 + 0.8 * 140 = 172.
-    expectColor(colorAt(map, 10, 50), '#ACACAC');
+    // Unburned ground is near infrared in gray: 0.4 of a stretch to 0.5 lies at 60 + 0.8 * 140 = 172, drawn in the shade 170.
+    expect(colorAt(map, 10, 50)).toBe('#AAAAAA');
   });
 
   it('is measured from Landsat with its own bands and scale', async () => {
@@ -243,10 +236,10 @@ describe('burned_area', () => {
         enlarged: false,
       },
     });
-    const decoded = decodeJpeg(small.pictures[2] ?? new Uint8Array());
+    const decoded = decodePng(small.pictures[2] ?? new Uint8Array());
     expect({ width: decoded.width, height: decoded.height }).toEqual({ width: 64, height: 64 });
-    expectColor(colorAt(small.pictures[2], 75, 50), '#A50026');
-    expectColor(colorAt(small.pictures[2], 10, 50), '#ACACAC');
+    expect(colorAt(small.pictures[2], 75, 50)).toBe('#A50026');
+    expect(colorAt(small.pictures[2], 10, 50)).toBe('#AAAAAA');
     expect(notInText({ result: small.result, text: small.text })).toEqual([]);
   });
 });
@@ -338,10 +331,10 @@ describe('vegetation', () => {
     expect(result.area).toMatchObject({ resolved_from: 'geometry', area_km2: 3 });
     expect(result.change).toMatchObject({ changed_km2: 3, compared_percent: 100 });
     const map = pictures[2];
-    expectColor(colorAt(map, 25, 25), '#D55E00');
-    expectColor(colorAt(map, 75, 75), '#D55E00');
+    expect(colorAt(map, 25, 25)).toBe('#D55E00');
+    expect(colorAt(map, 75, 75)).toBe('#D55E00');
     // 0.2 of a stretch to 0.5 lies at 60 + 0.4 * 140 = 116.
-    expectColor(colorAt(map, 75, 25), '#747474');
+    expect(colorAt(map, 75, 25)).toBe('#737373');
     expect(notInText({ result, text })).toEqual([]);
 
     // Reduced map with geometry keeps figures and method.pixel_m on the 200x200 measurement grid.
@@ -358,8 +351,8 @@ describe('vegetation', () => {
       method: { pixel_m: 10 },
       image: { width_px: 64, height_px: 64, m_per_px: 31.3, enlarged: false },
     });
-    expectColor(colorAt(small.pictures[2], 25, 25), '#D55E00');
-    expectColor(colorAt(small.pictures[2], 75, 25), '#747474');
+    expect(colorAt(small.pictures[2], 25, 25)).toBe('#D55E00');
+    expect(colorAt(small.pictures[2], 75, 25)).toBe('#737373');
   });
 
   it('of a geometry thinner than a pixel is counted over the box around it, and says so', async () => {
@@ -424,13 +417,13 @@ describe('open_water', () => {
     expect(result.change).not.toHaveProperty('before_median');
     expect(result).not.toHaveProperty('notice');
     const map = pictures[2];
-    expectColor(colorAt(map, 5, 50), '#D55E00');
-    expectColor(colorAt(map, 15, 50), '#56B4E9');
-    expectColor(colorAt(map, 35, 50), '#0072B2');
-    expectColor(colorAt(map, 75, 50), '#0072B2');
-    expectColor(colorAt(map, 85, 50), '#A8EBFF');
+    expect(colorAt(map, 5, 50)).toBe('#D55E00');
+    expect(colorAt(map, 15, 50)).toBe('#56B4E9');
+    expect(colorAt(map, 35, 50)).toBe('#0072B2');
+    expect(colorAt(map, 75, 50)).toBe('#0072B2');
+    expect(colorAt(map, 85, 50)).toBe('#A8EBFF');
     // Bright ground without water shows the backdrop: 60 + 0.6 * 140 = 144.
-    expectColor(colorAt(map, 65, 50), '#909090');
+    expect(colorAt(map, 65, 50)).toBe('#919191');
     expect(notInText({ result, text })).toEqual([]);
   });
 

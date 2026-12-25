@@ -192,16 +192,19 @@ export function measuredOutput(
       before_median: roundIndex(medians.before),
       after_median: roundIndex(medians.after),
     }),
-    image: add(measured.mapJpeg, {
-      grid: mapGrid,
-      legend: [
-        ...classes.map(({ color, label }) => ({ color, label })),
-        ...excluded.filter(({ percent }) => percent > 0).map(({ reason }) => EXCLUSIONS[reason]),
-      ],
-      nativeM: methodInput(kind, { source }).pixelM,
-      role: 'change_map',
-      sourceUrls: [],
-    }),
+    image: add(
+      { png: measured.mapPng },
+      {
+        grid: mapGrid,
+        legend: [
+          ...classes.map(({ color, label }) => ({ color, label })),
+          ...excluded.filter(({ percent }) => percent > 0).map(({ reason }) => EXCLUSIONS[reason]),
+        ],
+        nativeM: methodInput(kind, { source }).pixelM,
+        role: 'change_map',
+        sourceUrls: [],
+      },
+    ),
     method: methodOutput(facts, grid.pixelM, { credits: terrain?.credits, unknownSlopePercent }),
   };
 }

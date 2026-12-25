@@ -284,13 +284,16 @@ export const getImageTool = tool('imagery_get_image', {
             check: shown.check,
             requested: requested?.kind === 'latest' ? undefined : requested,
           }),
-          image: add(shown.rendered.jpeg, {
-            grid: shown.grid,
-            nativeM: shown.pass.nativeM,
-            role: 'scene',
-            sourceUrls: shown.rendered.sourceUrls,
-            view,
-          }),
+          image: add(
+            { jpeg: shown.rendered.jpeg },
+            {
+              grid: shown.grid,
+              nativeM: shown.pass.nativeM,
+              role: 'scene',
+              sourceUrls: shown.rendered.sourceUrls,
+              view,
+            },
+          ),
         }),
         skipped: rejected.map(skippedOutput),
         not_checked: picked.notChecked,

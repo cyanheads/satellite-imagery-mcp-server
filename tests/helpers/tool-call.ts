@@ -19,7 +19,9 @@ export interface ToolFailure {
 /** One answer. `T` is the output of the tool with its enrichment. */
 export interface ToolAnswer<T> {
   elapsedMs: number;
-  /** The image blocks in their order, as JPEG files. */
+  /** The type each image block states, in their order. */
+  mimeTypes: string[];
+  /** The files of the image blocks in their order. */
   pictures: Uint8Array[];
   /** The structured result. Reading it throws when the call failed. */
   readonly result: T;
@@ -39,14 +41,21 @@ export async function callTool<T>(
   signal: AbortSignal = new AbortController().signal,
   drive: typeof runToEnd = runWithFiles,
 ): Promise<ToolAnswer<T>> {
-  const { elapsedMs, isError, pictures, structured, textSent } = await send(
+  const { elapsedMs, isError, mimeTypes, pictures, structured, textSent } = await send(
     definition,
     args,
     signal,
     drive,
   );
   if (isError) throw new Error(`The call failed: ${textSent}`);
-  return { elapsedMs, pictures, result: structured as T, text: plainText(textSent), textSent };
+  return {
+    elapsedMs,
+    mimeTypes,
+    pictures,
+    result: structured as T,
+    text: plainText(textSent),
+    textSent,
+  };
 }
 
 /** Sends a call that must fail, and gives its failure with the text beside it. The call must not unpack a file. */
@@ -74,13 +83,12 @@ async function send(
   if (!value) throw error;
   const { content, isError, structuredContent } = value;
   const textSent = content.map((block) => (block.type === 'text' ? block.text : '')).join('\n');
-  const pictures = content.flatMap((block): Uint8Array[] =>
-    block.type === 'image' ? [Uint8Array.from(Buffer.from(block.data, 'base64'))] : [],
-  );
+  const images = content.filter((block) => block.type === 'image');
   return {
     elapsedMs,
     isError: isError === true,
-    pictures,
+    mimeTypes: images.map(({ mimeType }) => mimeType),
+    pictures: images.map(({ data }) => Uint8Array.from(Buffer.from(data, 'base64'))),
     structured: structuredContent,
     textSent,
   };

@@ -86,7 +86,7 @@ const BLOCK_BYTES = 416;
 /**
  * Encodes a picture as a baseline JPEG with 4:2:0 color, the same bytes under every runtime.
  * @param rgb Interleaved red, green, blue, 3 × width × height bytes, rows from north to south.
- * @param quality 1 to 100. Default `LIMITS.photoQuality`; maps use `LIMITS.mapQuality`.
+ * @param quality 1 to 100. Default `LIMITS.photoQuality`.
  */
 export function encodeJpeg(
   rgb: Uint8Array,

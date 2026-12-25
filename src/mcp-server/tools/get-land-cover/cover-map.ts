@@ -8,16 +8,16 @@ import { clippedTo, type MeasuredArea } from '@/mcp-server/tools/shared/measured
 import type { ImageOutput } from '@/mcp-server/tools/shared/outputs.js';
 import type { Grid } from '@/services/geo/grid.js';
 import { paintLandCoverMap, reduceGrid, reduceLandCover } from '@/services/raster/change-map.js';
-import { encodeJpeg } from '@/services/raster/jpeg-encoder.js';
+import { encodePng } from '@/services/raster/png-encoder.js';
 import { LAND_COVER, LIMITS, MAP_NO_DATA_COLOR } from '@/services/reference/reference-tables.js';
 
 /** A finished map. */
 export interface CoverMap {
   /** Grid of the picture, finer than the one measured on when its pixels are repeated, or coarser when reduced. */
   grid: Grid;
-  jpeg: Uint8Array;
   /** The colors that occur in the picture, and no others. */
   legend: ImageOutput['legend'];
+  png: Uint8Array;
 }
 
 /** Paints a map, enlarged up to `min(sizePx, 1024)` for small areas or reduced to `sizePx` for larger ones. Ground outside a geometry gets no class color. */
@@ -32,7 +32,7 @@ export function drawCoverMap(
     const rgb = paintLandCoverMap(reduced.codes);
     return {
       grid: picture,
-      jpeg: encodeJpeg(rgb, picture.width, picture.height, LIMITS.mapQuality),
+      png: encodePng(rgb, picture.width, picture.height),
       legend: legendOf(new Set(reduced.codes), reduced),
     };
   }
@@ -42,7 +42,7 @@ export function drawCoverMap(
   const mapped = new Set(codes.filter((_, cell) => inside?.[cell] !== 0));
   return {
     grid: picture,
-    jpeg: encodeJpeg(rgb, picture.width, picture.height, LIMITS.mapQuality),
+    png: encodePng(rgb, picture.width, picture.height),
     legend: legendOf(mapped, {
       hasOutside: inside?.includes(0) ?? false,
       hasNoDataOrCloud: ![...mapped].every(isClassCode),

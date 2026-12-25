@@ -298,7 +298,7 @@ describe('measurement methods', () => {
   });
 
   it('draws the backdrop in grays from 60 to 200', () => {
-    expect(BACKDROP_GRAY).toEqual({ darkest: 60, lightest: 200 });
+    expect(BACKDROP_GRAY).toEqual({ darkest: 60, lightest: 200, step: 5 });
     expect(BACKDROP_STRETCH).toEqual({ nir: { lo: 0, hi: 0.5 }, vh: { lo: -28, hi: -8 } });
   });
 

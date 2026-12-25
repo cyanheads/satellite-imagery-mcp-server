@@ -104,7 +104,7 @@ export function sideOutput(
   return {
     status,
     scene: sceneOutput(passAsRead(measured, check, picture.value), { check, requested }),
-    image: add(jpeg, { grid: made.grid, nativeM: pass.nativeM, role: name, sourceUrls, view }),
+    image: add({ jpeg }, { grid: made.grid, nativeM: pass.nativeM, role: name, sourceUrls, view }),
     runners_up,
   };
 }

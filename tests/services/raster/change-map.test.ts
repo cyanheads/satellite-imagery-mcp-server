@@ -1,5 +1,5 @@
 /**
- * @fileoverview Tests of the painted maps: the color of every class, and that a reader can still tell the colors apart in the JPEG file.
+ * @fileoverview Tests of the painted maps: the color of every class, the shades of the backdrop, and the vote that reduces a map.
  * @module tests/services/raster/change-map.test
  */
 
@@ -12,19 +12,8 @@ import {
   reduceGrid,
   reduceLandCover,
 } from '@/services/raster/change-map.js';
-import { encodeJpeg } from '@/services/raster/jpeg-encoder.js';
-import {
-  BACKDROP_STRETCH,
-  CHANGE_CLASSES,
-  CHANGE_EXCLUSIONS,
-  CHANGE_KINDS,
-  EXCLUSION_REASONS,
-  EXCLUSIONS,
-  LAND_COVER,
-  LIMITS,
-} from '@/services/reference/reference-tables.js';
+import { BACKDROP_STRETCH, CHANGE_KINDS } from '@/services/reference/reference-tables.js';
 import { gridAt } from '../../helpers/grids.js';
-import { decodeJpeg, pixelAt } from '../../helpers/jpeg.js';
 
 /** Red, green, and blue of #RRGGBB. */
 const rgbOf = (color: string) =>
@@ -104,77 +93,18 @@ describe('paintLandCoverMap', () => {
   });
 });
 
-describe('a map as a JPEG file', () => {
-  const SIDE = 9;
-
-  /** Colors around the middle of a square patch, one pixel away from its edge, after a map of patches was encoded and decoded. */
-  function patchesAfterJpeg(rgb: Uint8Array, patches: number): number[][][] {
-    const picture = decodeJpeg(encodeJpeg(rgb, patches * SIDE, SIDE, LIMITS.mapQuality));
-    return Array.from({ length: patches }, (_, patch) =>
-      Array.from({ length: (SIDE - 2) ** 2 }, (_, pixel) =>
-        pixelAt(
-          picture,
-          patch * SIDE + 1 + (pixel % (SIDE - 2)),
-          1 + Math.floor(pixel / (SIDE - 2)),
-        ),
-      ),
-    );
-  }
-
-  /** The legend color closest to a color. */
-  function nearest(color: readonly number[], legend: readonly string[]): string | undefined {
-    const distance = (entry: string) =>
-      rgbOf(entry).reduce((sum, value, channel) => sum + (value - (color[channel] ?? 0)) ** 2, 0);
-    return legend.toSorted((a, b) => distance(a) - distance(b))[0];
-  }
-
-  /** Repeats one cell per patch over the pixels of the patches. */
-  const spread = (cells: readonly number[]) =>
-    Uint8Array.from(
-      { length: cells.length * SIDE * SIDE },
-      (_, pixel) => cells[Math.floor(pixel / SIDE) % cells.length] ?? 0,
-    );
-
-  it.each(CHANGE_KINDS.flatMap((kind) => [60, 130, 200].map((gray) => [kind, gray] as const)))(
-    'keeps every color of %s nearest to its own legend entry, on gray %d',
-    (kind, gray) => {
-      const classes = CHANGE_CLASSES[kind].map(({ color }, index) => ({
-        color,
-        codes: [index + 1, 0],
-      }));
-      const left = CHANGE_EXCLUSIONS[kind].map((reason) => ({
-        color: EXCLUSIONS[reason].color,
-        codes: [0, EXCLUSION_REASONS.indexOf(reason) + 1],
-      }));
-      // Backdrop on both sides of every color, and the colors next to each other after that.
-      const backdrop = { color: undefined, codes: [0, 0] };
-      const colored = [...classes, ...left];
-      const cells = [...colored.flatMap((cell) => [backdrop, cell]), backdrop, ...colored];
-      const map = paintChangeMap(
-        {
-          kind,
-          classes: spread(cells.map(({ codes }) => codes[0] ?? 0)),
-          excluded: spread(cells.map(({ codes }) => codes[1] ?? 0)),
-        },
-        new Uint8Array(cells.length * SIDE * SIDE).fill(gray),
-      );
-      const legend = [...new Set(colored.map(({ color }) => color))];
-      for (const [index, pixels] of patchesAfterJpeg(map, cells.length).entries()) {
-        const own = cells[index]?.color;
-        if (!own) continue;
-        expect(new Set(pixels.map((color) => nearest(color, legend)))).toEqual(new Set([own]));
-      }
-    },
-  );
-
-  it('keeps every land cover color nearest to its own legend entry', () => {
-    const covers = Object.values(LAND_COVER);
-    const legend = covers.map(({ color }) => color);
-    const map = paintLandCoverMap(spread(covers.map(({ code }) => code)));
-    const seen = patchesAfterJpeg(map, covers.length).map((pixels) => [
-      ...new Set(pixels.map((color) => nearest(color, legend))),
-    ]);
-    expect(seen).toEqual(legend.map((color) => [color]));
+describe('the backdrop', () => {
+  it('is drawn in 29 shades with both ends exact, none more than 2 from its gray', () => {
+    const grays = Uint8Array.from({ length: 141 }, (_, index) => 60 + index);
+    const nothing = new Uint8Array(grays.length);
+    const map = paintChangeMap({ kind: 'vegetation', classes: nothing, excluded: nothing }, grays);
+    const shades = Array.from(grays, (_, pixel) => [...map.subarray(3 * pixel, 3 * pixel + 3)]);
+    expect(shades.every(([red, green, blue]) => red === green && green === blue)).toBe(true);
+    expect(shades[0]).toEqual([60, 60, 60]);
+    expect(shades.at(-1)).toEqual([200, 200, 200]);
+    expect(new Set(shades.map(([red]) => red)).size).toBe(29);
+    const moved = shades.map(([red = 0], index) => Math.abs(red - (60 + index)));
+    expect(Math.max(...moved)).toBe(2);
   });
 });
 
@@ -284,7 +214,7 @@ describe('paintReducedChangeMap', () => {
     const out = gridAt([0, 0], [2, 1], { eastM: 25, southM: 25 });
 
     // Bin 0: 1 cloud + 1 no_data -> 2 votes for #282828.
-    // Bin 1: 1 high burn (gray 200 ignored) + 2 unchanged (grays 80 and 121 -> mean 100.5 -> 101).
+    // Bin 1: 1 high burn (gray 200 ignored) + 2 unchanged (grays 80 and 121 -> mean 100.5 -> the shade 100).
     const rgb = paintReducedChangeMap(
       {
         kind: 'burned_area',
@@ -295,7 +225,7 @@ describe('paintReducedChangeMap', () => {
       src,
       out,
     );
-    expect(pixelsOf(rgb)).toEqual([rgbOf('#282828'), [101, 101, 101]]);
+    expect(pixelsOf(rgb)).toEqual([rgbOf('#282828'), [100, 100, 100]]);
 
     // Verify 1 cloud + 1 no_data beats 1 class in a 3-pixel bin.
     const cloudPlusNoData = paintReducedChangeMap(
