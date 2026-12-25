@@ -4,7 +4,7 @@ description: Operational guide for the imagery_* tools — disaster-event availa
 license: Apache-2.0
 metadata:
   author: "cyanheads"
-  version: "1.0"
+  version: "1.1"
 ---
 
 ## Scope
@@ -42,7 +42,7 @@ Keyless, read-only access to public satellite and aerial archives over land and 
 
 - **Flood or event under heavy cloud:** Call `imagery_compare_dates` with `change: new_water_radar` and leave `source` and `view` unset so Sentinel-1 and a shared relative orbit are picked automatically. If `steep_terrain` blocks measurement, inspect the two radar image blocks visually and follow up with `imagery_get_image` on `sentinel-2` once cloud clears.
 - **Multi-year vegetation, water, or snow trends:** Call `imagery_measure_area` with `every: year` and a narrow `season` (`season` is valid only with `every: year`; cross-New-Year ranges like `12-2` belong to their ending year). Page with `next_start` while pinning `source`. Because `first_to_last` spans one call only, pass the series' first and last `scene_id` to `imagery_compare_dates` with matching `change` (`vegetation` or `open_water`; `snow` has no change mode) for whole-series change.
-- **Smaller image payloads without losing measurement accuracy:** Lowering `size_px` shrinks only rendered JPEGs, change maps, and land-cover maps (maps cap at 1024 px regardless). Square-kilometer and index measurements always run on the full measurement grid (native sensor pixel up to 1024 px).
+- **Smaller image payloads without losing measurement accuracy:** Lowering `size_px` shrinks only the rendered JPEG pictures and the PNG change and land-cover maps (maps cap at 1024 px regardless; every class keeps its exact `legend` color at every size, and unchanged ground on a change map is gray without a legend entry). Square-kilometer and index measurements always run on the full measurement grid (native sensor pixel up to 1024 px).
 - **GIS band files:** Call `imagery_find_scenes` with `assets` (case-insensitive, e.g. `["B04", "B08", "SCL"]` for Sentinel-2 or `["red", "nir08", "qa_pixel"]` for Landsat) — naming any asset turns `files` on without `include_files` and keeps payloads small, or pair `scene_ids` with `include_files`. Planetary Computer files are unsigned and carry `open_with` for the user to fetch a short-lived token; Earth Search and HOT files omit `open_with` and open directly.
 - **Resuming partial runs:** On `complete: false`, rerun `imagery_compare_dates` with the returned `before`/`after` `scene_id`s (checks and finished pictures remain cached), `imagery_get_land_cover` with `missing_years` as `years`, or `imagery_find_scenes` with unread rows' `scene_ids` (`area_checked: false`).
 - **Exact reference tables:** Call `imagery_list_reference` (`sources`, `views`, `measures`, `change_methods`, `land_cover_classes`, `licenses`, `limits`) rather than guessing band names, thresholds, credit wording, or caps.

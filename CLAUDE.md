@@ -197,7 +197,7 @@ src/
   services/
     types.ts  registry.ts  init-services.ts   # Interfaces, getServices(), construction
     reference/                          # Every fixed fact of the server
-    catalog/  pixels/  selection/  raster/    # Passes, reads, picking a pass, math and JPEG
+    catalog/  pixels/  selection/  raster/    # Passes, reads, picking a pass, math and picture files
     geo/  place/                        # Areas and grids, geocoder
     earth-search/                       # Second source of Sentinel-2
     disasters/  land-cover/  water/     # Event catalogs, land cover maps, water record
