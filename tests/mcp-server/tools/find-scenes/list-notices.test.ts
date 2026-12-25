@@ -143,19 +143,64 @@ describe('what is missing on a page', () => {
 describe('emptyNotice', () => {
   const period = { from: '2025-03-01', to: '2025-11-30' };
 
+  const newestOf = (...days: [SceneSource, string][]) =>
+    new Map(days.map(([source, day]) => [source, { takenAt: `${day}T10:51:09Z` } as Pass]));
+
   it('keeps "at any date" for non-publisher sources when newest is empty', () => {
-    expect(emptyNotice(period, ['sentinel-2', 'landsat'], new Map(), false)).toBe(
+    expect(emptyNotice(period, ['sentinel-2', 'landsat'], new Map(), undefined)).toBe(
       'No source has an image of this area at any date. They cover land and coast, not the poles.',
     );
   });
 
   it('never denies disaster publishers "at any date" even when newest is empty', () => {
-    const maxarOnly = emptyNotice(period, ['maxar'], new Map(), false);
+    const maxarOnly = emptyNotice(period, ['maxar'], new Map(), undefined);
     expect(maxarOnly).not.toContain('at any date');
     expect(maxarOnly).toContain('searched OpenAerialMap catalog');
 
-    const mixedWithEmptyNewest = emptyNotice(period, ['sentinel-2', 'maxar'], new Map(), false);
+    const mixedWithEmptyNewest = emptyNotice(period, ['sentinel-2', 'maxar'], new Map(), undefined);
     expect(mixedWithEmptyNewest).not.toContain('at any date');
+  });
+
+  const LATEST = 'The newest pass of each source here is in latest_by_source.';
+
+  it('names the archive of every source with images here when the period ends before it', () => {
+    const early = { from: '2013-01-01', to: '2013-12-31' };
+    const next = { day: '2014-10-12', firstOf: 'sentinel-1' } as const;
+    const newest = newestOf(['sentinel-2', '2026-12-20'], ['sentinel-1', '2026-12-18']);
+    expect(emptyNotice(early, ['sentinel-2', 'sentinel-1'], newest, next)).toBe(
+      `No pass in this period. The days searched lie outside the archive: sentinel-2 images run from 2015-06 on and sentinel-1 images run from 2014-10 on. The first sentinel-1 pass here after the period is from 2014-10-12. Pass near_date as 2014-10-12, without start and end, to list the passes nearest to it. ${LATEST}`,
+    );
+    // naip has no image here, so the days its archive covers say nothing.
+    const withNaip = emptyNotice(early, ['sentinel-2', 'naip'], newest, next);
+    expect(withNaip).toContain('outside the archive: sentinel-2 images run from 2015-06 on.');
+    // Landsat has images of these years elsewhere, so the period is not outside its archive.
+    const landsat = newestOf(['sentinel-2', '2026-12-20'], ['landsat', '2026-12-15']);
+    expect(emptyNotice(early, ['sentinel-2', 'landsat'], landsat, next)).not.toContain('archive');
+  });
+
+  it('points to the newest pass when no nearer one was found out', () => {
+    const early = { from: '2013-01-01', to: '2013-12-31' };
+    const newest = newestOf(['sentinel-2', '2026-12-20']);
+    expect(emptyNotice(early, ['sentinel-2'], newest, undefined)).toBe(
+      'No pass in this period. The days searched lie outside the archive: sentinel-2 images run from 2015-06 on. The newest pass of each source here is in latest_by_source; set end to 2026-12-20 or later to reach it.',
+    );
+  });
+
+  it('without the newest passes gives no advice to go further back before the archive', () => {
+    const early = { from: '2013-01-01', to: '2013-12-31' };
+    expect(emptyNotice(early, ['sentinel-2'], undefined, undefined)).toBe(
+      'No pass in this period. The days searched lie outside the archive: sentinel-2 images run from 2015-06 on.',
+    );
+    expect(emptyNotice(period, ['sentinel-2'], undefined, undefined)).toBe(
+      'No pass in this period. Set an earlier start or a later end to look further.',
+    );
+  });
+
+  it('after the newest pass of a source points back to it, whatever comes next elsewhere', () => {
+    const newest = newestOf(['sentinel-2', '2026-12-20'], ['maxar', '2024-10-31']);
+    expect(emptyNotice(period, ['sentinel-2', 'maxar'], newest, { day: '2025-11-30' })).toBe(
+      'No pass in this period. The newest pass of each source here is in latest_by_source; set start to 2024-10-31 or earlier to reach it.',
+    );
   });
 });
 

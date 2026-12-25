@@ -70,13 +70,14 @@ export function recordFrom(item: Item): CatalogRecord {
 }
 
 /**
- * Answers a search over items: by collection, ID, time, and box, newest first, in pages.
+ * Answers a search over items: by collection, ID, time, and box, in pages, newest first unless the request asks for the oldest first.
  * Boxes are compared as plain numbers, as the catalogs do, so an outline stored past 180 is found under a box past 180 alone.
  * @param pageSize Most items in one answer, whatever the request asks for.
  */
 export function catalogOf(items: readonly Item[], pageSize = Number.POSITIVE_INFINITY): Reply {
   return (request) => {
-    const { boxes, collections, datetime, ids, likePattern, limit, token } = searchIn(request);
+    const { boxes, collections, datetime, ids, isOldestFirst, likePattern, limit, token } =
+      searchIn(request);
     const [from, to] = datetime.split('/').map((time) => Date.parse(time));
     const hrefMatch = likePattern === undefined ? undefined : likeToRegex(likePattern);
     const found = items
@@ -89,7 +90,7 @@ export function catalogOf(items: readonly Item[], pageSize = Number.POSITIVE_INF
           (boxes.length === 0 || boxes.some((box) => meets(item.bbox, box))) &&
           (!hrefMatch || hrefMatch.test(String(item.assets?.visual?.href ?? ''))),
       )
-      .sort((a, b) => firstMs(b) - firstMs(a));
+      .sort((a, b) => (isOldestFirst ? firstMs(a) - firstMs(b) : firstMs(b) - firstMs(a)));
     const start = Number(token ?? 0);
     const end = start + Math.min(limit, pageSize);
     const next = String(end);
@@ -112,6 +113,7 @@ interface Search {
   collections: string[];
   datetime: string;
   ids: string[] | undefined;
+  isOldestFirst: boolean;
   likePattern: string | undefined;
   limit: number;
   token: string | undefined;
@@ -120,7 +122,7 @@ interface Search {
 /** What a request asks a catalog for, in either form. */
 export function searchIn({ json: sent, url }: SentRequest): Search {
   const given = (sent ?? Object.fromEntries(url.searchParams)) as Record<string, unknown>;
-  const { collections, datetime = '../..', filter, ids, intersects, limit, token } = given;
+  const { collections, datetime = '../..', filter, ids, intersects, limit, sortby, token } = given;
   const list = (value: unknown) => (Array.isArray(value) ? value : String(value).split(','));
   const boxes = boxesOf(intersects);
   return {
@@ -129,6 +131,7 @@ export function searchIn({ json: sent, url }: SentRequest): Search {
     collections: list(collections),
     datetime: String(datetime),
     ids: ids === undefined ? undefined : list(ids),
+    isOldestFirst: JSON.stringify(sortby ?? '').includes('"asc"'),
     likePattern: likePatternOf(filter),
     limit: Number(limit),
     token: token === undefined ? undefined : String(token),

@@ -32,6 +32,7 @@ import {
   FakeNetwork,
   json,
   type Reply,
+  type SentRequest,
   silent,
   status,
 } from '../../../helpers/fake-network.js';
@@ -88,6 +89,13 @@ const sentinel2On = (day: string, facts?: Parameters<typeof sceneOf>[2]) =>
   sceneOf('sentinel2Tile30', day, facts);
 const landsatOn = (day: string, facts?: Parameters<typeof sceneOf>[2]) =>
   sceneOf('landsat', day, facts);
+
+/** True for the search that looks for the first pass after a day. */
+const isOldestFirst = (request: SentRequest) => searchIn(request).isOldestFirst;
+
+/** True for the search of the 60 days around 2013-12-31. */
+const isAroundEndOf2013 = (request: SentRequest) =>
+  /^2013-1[01]-.*\/2014-03-/.test(searchIn(request).datetime);
 
 /** Fails a reply for the collections named, and answers the others. */
 const failingFor = (collections: string[], reply: Reply): Reply => {
@@ -753,9 +761,167 @@ describe('an empty list', () => {
     );
     const near = await list({ sources: ['landsat'], near_date: '2024-06-14' });
     expect(idsOf(near.result)).toEqual([landsat('2024-07-10')]);
-    // Nothing lies near this day, so the newest pass is the one to go by.
-    const nothing = await list({ sources: ['landsat'], near_date: '2021-06-14' });
-    expect(nothing.result.notice).toContain('; set end to 2024-10-30 or later to reach it.');
+  });
+
+  it('far from any pass names the first one after its period, and that day lists it', async () => {
+    serveScenes(network, [
+      sentinel2On('2015-07-06'),
+      sentinel2On('2015-07-16'),
+      sentinel2On('2026-12-20'),
+    ]);
+    const before = { sources: ['sentinel-2'], start: '2013-01-01', end: '2013-12-31' };
+    const { result, text } = await list(before);
+    expect(result).toMatchObject({
+      total_passes: 0,
+      complete: true,
+      notice:
+        'No pass in this period. The days searched lie outside the archive: sentinel-2 images run from 2015-06 on. The first sentinel-2 pass here after the period is from 2015-07-06. Pass near_date as 2015-07-06, without start and end, to list the passes nearest to it. The newest pass of each source here is in latest_by_source.',
+    });
+    expect(text).toContain(result.notice);
+    const near = await list({ sources: ['sentinel-2'], near_date: '2015-07-06' });
+    expect(idsOf(near.result)).toEqual([s2('2015-07-06'), s2('2015-07-16')]);
+
+    // A search around a day gets the same help, also inside the range of the archive.
+    const around = await list({ sources: ['sentinel-2'], near_date: '2016-06-14' });
+    expect(around.result.total_passes).toBe(0);
+    expect(around.result.notice).toBe(
+      'No pass in this period. The first sentinel-2 pass here after the period is from 2026-12-20. Pass near_date as 2026-12-20, without start and end, to list the passes nearest to it. The newest pass of each source here is in latest_by_source.',
+    );
+  });
+
+  it('names the earliest of the first passes of several sources', async () => {
+    serveScenes(network, [
+      landsatOn('2014-06-14'),
+      sentinel2On('2015-07-06'),
+      sentinel2On('2026-12-20'),
+      landsatOn('2026-12-15'),
+    ]);
+    const { result } = await list({
+      sources: ['sentinel-2', 'landsat'],
+      start: '2013-01-01',
+      end: '2013-12-31',
+    });
+    expect(result.notice).toContain(
+      'The first landsat pass here after the period is from 2014-06-14. Pass near_date as 2014-06-14,',
+    );
+  });
+
+  it('keeps near its period when the nearest pass came before it and the next one is far', async () => {
+    serveScenes(network, [
+      landsatOn('2020-01-10'),
+      landsatOn('2021-01-10'),
+      landsatOn('2026-12-15'),
+    ]);
+    const { result } = await list({ sources: ['landsat'], start: '2020-01-20', end: '2020-01-25' });
+    expect(result.notice).toBe(
+      'No pass in this period. Pass near_date as 2020-01-25, without start and end, to list the passes nearest to it. The newest pass of each source here is in latest_by_source.',
+    );
+    const near = await list({ sources: ['landsat'], near_date: '2020-01-25' });
+    expect(idsOf(near.result)).toEqual([landsat('2020-01-10')]);
+  });
+
+  it('of a source that holds few images points to the day itself, without another search', async () => {
+    serveScenes(network, [sceneOf('maxar', '2024-10-31')]);
+    const { result } = await list({ sources: ['maxar'], start: '2015-01-01', end: '2015-12-31' });
+    expect(result.notice).toBe(
+      'No pass in this period. Pass near_date as 2015-12-31, without start and end, to list the passes nearest to it. The newest pass of each source here is in latest_by_source.',
+    );
+    expect(network.sentTo(PLANETARY).filter(isOldestFirst)).toEqual([]);
+    const near = await list({ sources: ['maxar'], near_date: '2015-12-31' });
+    expect(near.result.total_passes).toBe(1);
+  });
+
+  it('keeps near its period when a source that holds few images has one nearer than the first pass', async () => {
+    serveScenes(network, [
+      sceneOf('maxar', '2014-03-30'),
+      sentinel2On('2015-07-06'),
+      sentinel2On('2026-12-20'),
+    ]);
+    const sources = ['sentinel-2', 'maxar'];
+    const { result } = await list({ sources, start: '2013-01-01', end: '2013-12-31' });
+    expect(result.notice).toBe(
+      'No pass in this period. Pass near_date as 2013-12-31, without start and end, to list the passes nearest to it. The newest pass of each source here is in latest_by_source.',
+    );
+    const near = await list({ sources, near_date: '2013-12-31' });
+    expect(idsOf(near.result)).toEqual(['maxar/10300101074E6F00']);
+  });
+
+  it('names the first pass when it is nearer than every image of a source that holds few', async () => {
+    serveScenes(network, [
+      sentinel2On('2015-07-06'),
+      sentinel2On('2026-12-20'),
+      sceneOf('maxar', '2024-10-31'),
+    ]);
+    const sources = ['sentinel-2', 'maxar'];
+    const { result } = await list({ sources, start: '2013-01-01', end: '2013-12-31' });
+    expect(result.notice).toContain(
+      'The first sentinel-2 pass here after the period is from 2015-07-06. Pass near_date as 2015-07-06,',
+    );
+    const near = await list({ sources, near_date: '2015-07-06' });
+    expect(idsOf(near.result)).toEqual([s2('2015-07-06'), 'maxar/10300101074E6F00']);
+  });
+
+  it.each([
+    ['fails', () => status(503)],
+    ['hangs', () => silent()],
+    ['is slow', () => delayed(11_000, searchOf([sentinel2On('2015-07-06')]))],
+  ])('still answers when the search for the next pass %s', async (_, reply) => {
+    const scenes = [sentinel2On('2015-07-06'), sentinel2On('2026-12-20')];
+    serveScenes(network, scenes);
+    const next = reply();
+    const others = searchOf(scenes);
+    network.on(PLANETARY, (request) => (isOldestFirst(request) ? next : others)(request));
+    const { elapsedMs, result } = await list({
+      sources: ['sentinel-2'],
+      start: '2013-01-01',
+      end: '2013-12-31',
+    });
+    expect(result.complete).toBe(true);
+    expect(result.notice).toBe(
+      'No pass in this period. The days searched lie outside the archive: sentinel-2 images run from 2015-06 on. The newest pass of each source here is in latest_by_source; set end to 2026-12-20 or later to reach it.',
+    );
+    expect(elapsedMs).toBeLessThanOrEqual(10_000);
+  });
+
+  it.each([
+    ['fails', () => status(503)],
+    ['hangs', () => silent()],
+  ])('still answers when the search around the end of its period %s', async (_, reply) => {
+    const scenes = [landsatOn('2015-07-06'), landsatOn('2026-12-20')];
+    serveScenes(network, scenes);
+    const around = reply();
+    const others = searchOf(scenes);
+    network.on(PLANETARY, (request) => (isAroundEndOf2013(request) ? around : others)(request));
+    const { elapsedMs, result } = await list({
+      sources: ['landsat'],
+      start: '2013-01-01',
+      end: '2013-12-31',
+    });
+    expect(network.sentTo(PLANETARY).filter(isAroundEndOf2013)).not.toEqual([]);
+    expect(result.complete).toBe(true);
+    expect(result.notice).toBe(
+      'No pass in this period. The newest pass of each source here is in latest_by_source; set end to 2026-12-20 or later to reach it.',
+    );
+    expect(elapsedMs).toBeLessThanOrEqual(10_000);
+  });
+
+  it.each([
+    ['around the end of its period', isAroundEndOf2013],
+    ['for the next pass', isOldestFirst],
+  ])('is a cancelled call when the client leaves during the search %s', async (_, isHanging) => {
+    const scenes = [sentinel2On('2026-12-20')];
+    serveScenes(network, scenes);
+    const others = searchOf(scenes);
+    network.on(PLANETARY, (request) => (isHanging(request) ? silent() : others)(request));
+    const client = new AbortController();
+    setTimeout(() => client.abort(), 3000);
+    const { code, elapsedMs } = await failingCall(
+      findScenesTool,
+      { bbox: PAIPORTA, sources: ['sentinel-2'], start: '2013-01-01', end: '2013-12-31' },
+      client.signal,
+    );
+    expect(code).toBe(JsonRpcErrorCode.RequestCancelled);
+    expect(elapsedMs).toBe(3000);
   });
 
   it('of a source without any image here names its coverage and no other dates', async () => {

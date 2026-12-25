@@ -4,6 +4,7 @@
  */
 
 import type { FoundPasses } from '@/mcp-server/tools/find-scenes/find-passes.js';
+import type { NearestCall } from '@/mcp-server/tools/find-scenes/nearest-call.js';
 import type { PageRow, ScenePage } from '@/mcp-server/tools/find-scenes/read-page.js';
 import type { AssetFilter } from '@/mcp-server/tools/find-scenes/scene-files.js';
 import {
@@ -11,6 +12,7 @@ import {
   listed,
   missingReleasesNotice,
   neverHereNotice,
+  outOfRangeNotice,
 } from '@/mcp-server/tools/shared/picture-notices.js';
 import { isPublisher, SCENE_SOURCES } from '@/services/reference/reference-tables.js';
 import type { DateWindow, MissingRelease, Pass, SceneSource } from '@/services/types.js';
@@ -28,13 +30,13 @@ interface PageFacts {
  * Says that the period holds no pass, and how to reach the ones there are.
  * @param sources Sources listed that answered.
  * @param newest Newest pass of every source. `undefined` when the lookup did not finish.
- * @param isAroundDay True when the call gave `near_date`, which then found nothing.
+ * @param next Day to go on with. `undefined` when it was not found out.
  */
 export function emptyNotice(
   { from, to }: DateWindow,
   sources: readonly SceneSource[],
   newest: ReadonlyMap<SceneSource, Pass> | undefined,
-  isAroundDay: boolean,
+  next: NearestCall | undefined,
   missingReleases: readonly MissingRelease[] = [],
 ): string {
   if (newest?.size === 0) {
@@ -52,7 +54,7 @@ export function emptyNotice(
     }
     return 'No source has an image of this area at any date. They cover land and coast, not the poles.';
   }
-  const days = sources.flatMap((source) => newest?.get(source)?.takenAt.slice(0, 10) ?? []).sort();
+  const days = newestDays(sources, newest);
   if (sources.length > 0 && (newest ? days.length === 0 : !from)) {
     const others = newest ? ' The newest pass of the other sources is in latest_by_source.' : '';
     return `${neverHereNotice(sources, missingReleases)}${others}`;
@@ -60,19 +62,49 @@ export function emptyNotice(
   const [earliest] = days;
   if (!newest || !earliest) {
     const missing = missingReleasesNotice(missingReleases);
-    return ['No pass in this period. Set an earlier start or a later end to look further.', missing]
-      .filter(Boolean)
-      .join(' ');
+    const advice =
+      (sources.length > 0 && outOfRangeNotice(sources, from, to)) ||
+      'Set an earlier start or a later end to look further.';
+    return ['No pass in this period.', advice, missing].filter(Boolean).join(' ');
   }
   const before = days.findLast((day) => from && day < from);
-  // The newest pass can be years after the period, and the passes beside it are the ones wanted.
-  if (!before && !isAroundDay) {
-    return `No pass in this period. Pass near_date as ${to}, without start and end, to list the passes nearest to it. The newest pass of each source here is in latest_by_source.`;
+  if (before) {
+    return `No pass in this period. The newest pass of each source here is in latest_by_source; set start to ${before} or earlier to reach it.`;
   }
-  const reach = before
-    ? `set start to ${before} or earlier`
-    : `set end to ${days.find((day) => day > to) ?? earliest} or later`;
-  return `No pass in this period. The newest pass of each source here is in latest_by_source; ${reach} to reach it.`;
+  const archive = outOfRangeNotice(
+    sources.filter((source) => newest.has(source)),
+    from,
+    to,
+  );
+  // The newest pass can be years after the period, and the passes nearest to it are the ones wanted.
+  const advice = next
+    ? [
+        next.firstOf && `The first ${next.firstOf} pass here after the period is from ${next.day}.`,
+        `Pass near_date as ${next.day}, without start and end, to list the passes nearest to it.`,
+        'The newest pass of each source here is in latest_by_source.',
+      ]
+    : [
+        `The newest pass of each source here is in latest_by_source; set end to ${days.find((day) => day > to) ?? earliest} or later to reach it.`,
+      ];
+  return ['No pass in this period.', archive, ...advice].filter(Boolean).join(' ');
+}
+
+/** Sources of an empty list that have images here, when all of these are from after its period. Empty when one source has its newest pass before it, because an earlier start reaches that. */
+export function sourcesAfter(
+  { from }: DateWindow,
+  sources: readonly SceneSource[],
+  newest: ReadonlyMap<SceneSource, Pass> | undefined,
+): SceneSource[] {
+  const isBefore = newestDays(sources, newest).some((day) => from && day < from);
+  return isBefore ? [] : sources.filter((source) => newest?.has(source));
+}
+
+/** Days of the newest passes of the sources, in order. */
+function newestDays(
+  sources: readonly SceneSource[],
+  newest: ReadonlyMap<SceneSource, Pass> | undefined,
+): string[] {
+  return sources.flatMap((source) => newest?.get(source)?.takenAt.slice(0, 10) ?? []).sort();
 }
 
 /**

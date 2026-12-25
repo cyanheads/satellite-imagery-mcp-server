@@ -94,6 +94,12 @@ const latest = (area: ResolvedArea) =>
     return await catalog.latestBySource(area, budget, ctx);
   });
 
+const firstAfter = (source: SceneSource, day: string, area = PAIPORTA) =>
+  finish(async () => {
+    using budget = startCallBudget(new AbortController().signal);
+    return await catalog.firstAfter(source, day, area, budget, ctx);
+  });
+
 const idsOf = (passes: readonly Pass[]) => passes.map(({ sceneId }) => sceneId);
 
 /** Everything recorded near Paiporta. */
@@ -678,6 +684,77 @@ describe('the newest pass of every source', () => {
     network.on(HOT, status(503));
     const error = await failureOf(() => latest(PAIPORTA));
     expect(error.data?.reason).toBe('source_unavailable');
+  });
+});
+
+describe('the first pass after a day', () => {
+  const landsatOn = (day: string, changes: Partial<Item> = {}) =>
+    recordedItem('landsat', {
+      id: `LC08_L2SP_198033_${day.replaceAll('-', '')}_02_T1`,
+      ...changes,
+      properties: { datetime: `${day}T10:37:20Z` },
+    });
+
+  it('is the oldest one, found with one search of 100 records from the oldest on', async () => {
+    serve(...['2024-10-30', '2024-10-14', '2024-09-28', '2024-09-12'].map((day) => landsatOn(day)));
+    const pass = await firstAfter('landsat', '2024-09-20');
+    expect(pass?.sceneId).toBe('landsat/LC08_198_20240928');
+    const [request, ...more] = network.sentTo(PLANETARY);
+    expect(more).toEqual([]);
+    expect(request?.json).toMatchObject({
+      collections: ['landsat-c2-l2'],
+      limit: 100,
+      sortby: [{ field: 'datetime', direction: 'asc' }],
+    });
+  });
+
+  it('is found among more records than one search reads', async () => {
+    const days = Array.from({ length: 150 }, (_, index) =>
+      new Date(Date.UTC(2020, 0, 1 + 8 * index)).toISOString().slice(0, 10),
+    );
+    serve(...days.map((day) => landsatOn(day)));
+    expect((await firstAfter('landsat', '2019-01-01'))?.sceneId).toBe('landsat/LC08_198_20200101');
+  });
+
+  it('is not one of the day itself, nor one whose outline misses the area', async () => {
+    const elsewhere = [
+      [
+        [-1, 39],
+        [-0.9, 39],
+        [-0.9, 39.1],
+        [-1, 39],
+      ],
+    ];
+    serve(
+      landsatOn('2024-09-12'),
+      landsatOn('2024-09-28', { geometry: { type: 'Polygon', coordinates: elsewhere } }),
+      landsatOn('2024-10-14'),
+    );
+    expect((await firstAfter('landsat', '2024-09-12'))?.sceneId).toBe('landsat/LC08_198_20241014');
+  });
+
+  it('is undefined when none follows', async () => {
+    serve(landsatOn('2024-09-12'));
+    expect(await firstAfter('landsat', '2024-09-12')).toBeUndefined();
+  });
+
+  it('fails when Planetary Computer does not answer, for Sentinel-2 too', async () => {
+    // Earth Search lists the newest scenes first, so it cannot name the first one.
+    network.on(PLANETARY, status(503));
+    const error = await failureOf(() => firstAfter('sentinel-2', '2014-01-01'));
+    expect(error.data?.reason).toBe('source_unavailable');
+  });
+
+  it('is not asked of Planetary Computer for Sentinel-2 within a minute after it failed there', async () => {
+    network.on(PLANETARY, status(503));
+    await failureOf(() => firstAfter('sentinel-2', '2014-01-01'));
+    const asked = network.sentTo(PLANETARY).length;
+    const error = await failureOf(() => firstAfter('sentinel-2', '2014-02-01'));
+    expect(error.data?.reason).toBe('source_unavailable');
+    expect(network.sentTo(PLANETARY)).toHaveLength(asked);
+    // Landsat has no other service, so it is asked for.
+    await failureOf(() => firstAfter('landsat', '2014-02-01'));
+    expect(network.sentTo(PLANETARY).length).toBeGreaterThan(asked);
   });
 });
 

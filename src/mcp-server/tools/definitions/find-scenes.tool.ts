@@ -11,8 +11,10 @@ import {
   foundNotices,
   missingLatestNotice,
   pageNotices,
+  sourcesAfter,
 } from '@/mcp-server/tools/find-scenes/list-notices.js';
 import { readListRequest } from '@/mcp-server/tools/find-scenes/list-request.js';
+import { nearestCall } from '@/mcp-server/tools/find-scenes/nearest-call.js';
 import { clearestFirst, readPage } from '@/mcp-server/tools/find-scenes/read-page.js';
 import {
   assetFilterOf,
@@ -236,17 +238,24 @@ export const findScenesTool = tool('imagery_find_scenes', {
       const isSortedByCloud =
         request !== undefined && !request.nearest && input.sort === 'clearest';
       const sources = request?.sources ?? SCENE_SOURCES;
-      const emptySources =
-        found.total === 0 && found.period
-          ? sources.filter((source) => !found.failed.includes(source))
-          : [];
+      const emptyPeriod = found.total === 0 ? found.period : undefined;
+      const emptySources = emptyPeriod
+        ? sources.filter((source) => !found.failed.includes(source))
+        : [];
       const emptyPublishers = emptySources.filter(
         (source): source is Publisher => isPublisher(source) && !latest?.has(source),
       );
-      const missingReleases =
-        emptyPublishers.length > 0
-          ? await missingDisasters(area, emptyPublishers, budget, ctx)
-          : [];
+      const [missingReleases, next] = await Promise.all([
+        missingDisasters(area, emptyPublishers, budget, ctx),
+        emptyPeriod &&
+          nearestCall(
+            sourcesAfter(emptyPeriod, emptySources, latest),
+            emptyPeriod.to,
+            area,
+            budget,
+            ctx,
+          ),
+      ]);
       const orderedRows = isSortedByCloud ? clearestFirst(page.rows) : page.rows;
       const availableBySource = new Map<SceneSource, Map<string, string>>();
       const scenes = orderedRows.map(({ check, pass }) => {
@@ -265,14 +274,8 @@ export const findScenesTool = tool('imagery_find_scenes', {
       const notices = [
         limit.notice,
         cutPlaceNotice(area),
-        found.total === 0 && found.period
-          ? emptyNotice(
-              found.period,
-              emptySources,
-              latest,
-              request?.nearest !== undefined,
-              missingReleases,
-            )
+        emptyPeriod
+          ? emptyNotice(emptyPeriod, emptySources, latest, next, missingReleases)
           : undefined,
         ...foundNotices(found, sources),
         ...pageNotices(page, {

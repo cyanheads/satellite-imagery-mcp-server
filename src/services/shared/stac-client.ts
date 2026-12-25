@@ -23,12 +23,14 @@ export interface StacSearch {
   /** Times to search, as `start/end` in ISO 8601, with `..` for an open start. */
   readonly interval?: string;
   readonly maxItems: number;
+  /** Puts the oldest item first. Planetary Computer alone. */
+  readonly oldestFirst?: boolean;
 }
 
-/** Answer to one search, newest item first. */
+/** Answer to one search, newest item first unless the search asked for the oldest. */
 export interface StacAnswer {
   readonly items: readonly StacItem[];
-  /** Time of the oldest item read, when more items follow it. */
+  /** Time of the oldest item read, when more items follow it. Absent from a search with the oldest first. */
   readonly stoppedAt?: string;
 }
 
@@ -114,7 +116,7 @@ const PageSchema = z.object({
 const CollectionSchema = z.object({ license: text });
 
 /**
- * Items of a search, newest first, read page by page until the last one or `maxItems`.
+ * Items of a search, read page by page until the last one or `maxItems`.
  * @throws what `getJson` throws
  */
 export async function searchStac(
@@ -122,7 +124,7 @@ export async function searchStac(
   budget: CallBudget,
   ctx: Context,
 ): Promise<StacAnswer> {
-  const { catalog, maxItems } = search;
+  const { catalog, maxItems, oldestFirst } = search;
   const url = SEARCH_URLS[catalog];
   const items: StacItem[] = [];
   let read = 0;
@@ -148,7 +150,7 @@ export async function searchStac(
 
   if (unreadable > 0) ctx.log.debug('Catalog items without an ID were left out', { unreadable });
   const oldest = items.at(-1)?.properties;
-  const stoppedAt = token && (oldest?.datetime ?? oldest?.start_datetime);
+  const stoppedAt = token && !oldestFirst && (oldest?.datetime ?? oldest?.start_datetime);
   return { items, ...(stoppedAt && { stoppedAt }) };
 }
 
@@ -184,13 +186,13 @@ type BuildRequest = (
 ) => { body?: unknown; url: string };
 
 const REQUESTS: Readonly<Record<StacSearch['catalog'], BuildRequest>> = {
-  planetary_computer: ({ box, collections, fields, interval }, limit, token) => ({
+  planetary_computer: ({ box, collections, fields, interval, oldestFirst }, limit, token) => ({
     url: API_URLS.planetaryComputerSearch,
     body: {
       collections,
       intersects: geometryOf(box),
       ...(interval && { datetime: interval }),
-      sortby: [{ field: 'datetime', direction: 'desc' }],
+      sortby: [{ field: 'datetime', direction: oldestFirst ? 'asc' : 'desc' }],
       fields: { include: [...ALWAYS_RETURNED, ...fields], exclude: ['links'] },
       limit,
       ...(token && { token }),

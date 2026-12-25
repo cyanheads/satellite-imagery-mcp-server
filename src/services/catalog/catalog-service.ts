@@ -4,6 +4,7 @@
  */
 
 import type { Context } from '@cyanheads/mcp-ts-core';
+import { serviceUnavailable } from '@cyanheads/mcp-ts-core/errors';
 import { recordsOf, SOURCE_FIELDS } from '@/services/catalog/catalog-records.js';
 import {
   namedOriginals,
@@ -41,8 +42,8 @@ import type {
   ServedBy,
 } from '@/services/types.js';
 
-/** Records read to find the newest pass of a source that passes every few days. No pass over the largest area holds as many. */
-const NEWEST_RECORDS = 100;
+/** Records read to find the newest or the first pass of a source that passes every few days. No pass over the largest area holds as many. */
+const ONE_PASS_RECORDS = 100;
 
 /** Positions of outlines worked on before other work gets a turn. */
 const POSITIONS_AT_A_TIME = 2000;
@@ -60,6 +61,8 @@ interface Found {
 interface Request {
   readonly itemId?: string;
   readonly maxItems?: number;
+  /** Reads the oldest records first. */
+  readonly oldestFirst?: boolean;
   /** Sources of one catalog that one request lists together. */
   readonly sources: readonly SceneSource[];
   readonly window?: DateWindow;
@@ -152,7 +155,7 @@ export class StacCatalogService implements CatalogService {
     const listings = await Promise.all(
       requests.map((request) => {
         const isRegular = request.sources.every((source) => SOURCES[source].kind === 'regular');
-        const newest = isRegular ? { ...request, maxItems: NEWEST_RECORDS } : request;
+        const newest = isRegular ? { ...request, maxItems: ONE_PASS_RECORDS } : request;
         return this.#list(newest, area, budget, ctx);
       }),
     );
@@ -163,6 +166,27 @@ export class StacCatalogService implements CatalogService {
         return newest ? [[source, newest]] : [];
       }),
     );
+  }
+
+  async firstAfter(
+    source: SceneSource,
+    day: string,
+    area: ResolvedArea,
+    budget: CallBudget,
+    ctx: Context,
+  ): Promise<Pass | undefined> {
+    const request: Request = {
+      sources: [source],
+      window: { from: addDays(day, 1), to: today() },
+      maxItems: ONE_PASS_RECORDS,
+      oldestFirst: true,
+    };
+    const search = () => this.#find(request, area, budget, ctx);
+    const found = await (source === 'sentinel-2'
+      ? withEarthSearchFallback(search, noOldestFirst)
+      : search());
+    const { passes } = await listingOf(found, request, area, budget);
+    return passes.toSorted(newestFirst).at(-1);
   }
 
   files({ records, servedBy }: Pass): SceneFile[] {
@@ -198,7 +222,7 @@ export class StacCatalogService implements CatalogService {
 
   /** Records of a request, from every box it takes to search the area. */
   #find(request: Request, area: ResolvedArea, budget: CallBudget, ctx: Context): Promise<Found> {
-    const { itemId, sources } = request;
+    const { itemId, oldestFirst, sources } = request;
     // Photographs of one flight year can be months apart, so NAIP is always read over all its years.
     const window = sources.includes('naip') ? { to: today() } : request.window;
     const boxes = searchBoxes(area);
@@ -213,9 +237,10 @@ export class StacCatalogService implements CatalogService {
       maxItems,
       ...(window && { interval: intervalOf(window) }),
       ...(itemId && { ids: [itemId] }),
+      ...(oldestFirst && { oldestFirst }),
     };
     return this.#searches.getOrLoad(
-      JSON.stringify([search.collections, search.interval, itemId, maxItems, boxes]),
+      JSON.stringify([search.collections, search.interval, itemId, maxItems, oldestFirst, boxes]),
       budget,
       async (shared) => {
         const readsLicense = sources.includes('openaerialmap');
@@ -378,6 +403,14 @@ function isWithin(pass: Pass, { from, partly, to }: DateWindow): boolean {
   const last = (spans && [dayOf(spans), today()].sort()[0]) || first;
   const [mustFollowStart, mustPrecedeEnd] = partly ? [last, first] : [first, last];
   return (!from || mustFollowStart >= from) && mustPrecedeEnd <= to;
+}
+
+/** In place of a search on Earth Search, which lists the newest records first. The first pass stays unknown while Planetary Computer is not asked for Sentinel-2. */
+function noOldestFirst(): never {
+  throw serviceUnavailable(
+    'Planetary Computer did not answer, and Earth Search cannot search from the oldest record on.',
+    { reason: 'source_unavailable' },
+  );
 }
 
 /** The window as the catalogs take it, wider by the length of a pass, so that one over midnight at its edge is found whole. */

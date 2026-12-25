@@ -148,6 +148,17 @@ describe('pages', () => {
     ]);
   });
 
+  it('run from the oldest item on when asked to, and then name no time they stopped at', async () => {
+    network.on(PLANETARY, catalogOf(scenes(5), 2));
+    const answer = await search({ maxItems: 3, oldestFirst: true });
+    expect(answer.items.map(({ id }) => id)).toEqual(['scene-4', 'scene-3', 'scene-2']);
+    // The time would be that of the newest item read, and says nothing about the ones before it.
+    expect(answer).not.toHaveProperty('stoppedAt');
+    expect(network.sent[0]?.json).toMatchObject({
+      sortby: [{ field: 'datetime', direction: 'asc' }],
+    });
+  });
+
   it('that end with the most items asked for are complete', async () => {
     network.on(PLANETARY, catalogOf(scenes(3)));
     expect(await search({ maxItems: 3 })).not.toHaveProperty('stoppedAt');

@@ -286,6 +286,17 @@ export interface CatalogService {
   ): Promise<Pass | undefined>;
   /** The original files of a pass over the area it was searched with. */
   files(pass: Pass): SceneFile[];
+  /**
+   * First pass over the area after a day, of a source that passes every few days. `undefined` when none follows.
+   * @throws `source_unavailable`, also for Sentinel-2 while Planetary Computer does not answer
+   */
+  firstAfter(
+    source: SceneSource,
+    day: string,
+    area: ResolvedArea,
+    budget: CallBudget,
+    ctx: Context,
+  ): Promise<Pass | undefined>;
   /** Newest pass of every source that has one over the area. */
   latestBySource(
     area: ResolvedArea,
