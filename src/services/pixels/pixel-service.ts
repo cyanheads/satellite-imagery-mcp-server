@@ -12,7 +12,11 @@ import { classSourceOf, isClear, pixelStates } from '@/services/pixels/class-lay
 import { inTileOrder, type MergedCrops, readCrops } from '@/services/pixels/crop-reader.js';
 import { cropUrl, planCrops, wholeWindows } from '@/services/pixels/crop-requests.js';
 import { filesRead } from '@/services/pixels/earth-search-copy.js';
-import { onEitherService, readClassCopies } from '@/services/pixels/either-service.js';
+import {
+  onEitherService,
+  type ReadSubject,
+  readClassCopies,
+} from '@/services/pixels/either-service.js';
 import { StaticTiles } from '@/services/pixels/static-tiles.js';
 import { layersOfView, paintView } from '@/services/pixels/view-painting.js';
 import { encodeJpeg } from '@/services/raster/jpeg-encoder.js';
@@ -45,6 +49,7 @@ export class CropPixelService implements PixelService {
     maxEntries: 2000,
     weight: { of: ({ suppliers }) => weightOf(suppliers), total: 20_000 },
   });
+  readonly #damage = new SharedCache<boolean>({ maxAgeMs: DAY_MS, maxEntries: 2000 });
   readonly #pictures = new SharedCache<RenderedImage>(PICTURES);
   readonly #staticTiles = new StaticTiles();
 
@@ -52,33 +57,19 @@ export class CropPixelService implements PixelService {
    * Cover and cloud over the area. `suppliers` name every record that holds a pixel of the box, also outside a geometry, because pictures show the whole box.
    * @throws `source_unavailable`, `image_not_found`
    */
-  async check(
-    pass: Pass,
-    area: ResolvedArea,
-    budget: CallBudget,
-    ctx: Context,
-  ): Promise<AreaCheck> {
-    const { records } = pass;
+  check(pass: Pass, area: ResolvedArea, budget: CallBudget, ctx: Context): Promise<AreaCheck> {
     const grid = checkGrid(area);
-    const keep = (
-      read: readonly CatalogRecord[],
-      load: (shared: CallBudget) => Promise<AreaCheck>,
-    ) => this.#checks.getOrLoad(checkKey(pass, read, area), budget, load);
-    // A check that is held answers while Planetary Computer is down.
-    return (
-      this.#checks.get(checkKey(pass, records, area)) ??
-      (await onEitherService(
-        { grid, pass, records },
-        {
-          crops: () => keep(records, (shared) => checkCrops(pass, area, grid, shared, ctx)),
-          copies: (copies) =>
-            keep(copies, async (shared) =>
-              checkOfClasses(await readClassCopies(copies, grid, shared, ctx), area, 'sentinel-2'),
-            ),
-        },
-        budget,
-        ctx,
-      ))
+    return keptFinding(
+      this.#checks,
+      { grid, pass, records: pass.records },
+      area,
+      {
+        crops: (shared) => checkCrops(pass, area, grid, shared, ctx),
+        copies: async (copies, shared) =>
+          checkOfClasses(await readClassCopies(copies, grid, shared, ctx), area, 'sentinel-2'),
+      },
+      budget,
+      ctx,
     );
   }
 
@@ -108,26 +99,28 @@ export class CropPixelService implements PixelService {
       const clear = Array.from(states.keys()).filter(isJudged);
       return clear.length > 0 && clear.every(isEmpty);
     };
-    return await onEitherService(
+    return await keptFinding(
+      this.#damage,
       { grid, pass, records },
+      area,
       {
-        crops: async () => {
+        crops: async (shared) => {
           const reading = {
             asStored: true,
             kind: 'check',
             layers: ['class', 'red'],
             source,
           } as const;
-          const { stack } = await readCrops(reading, records, grid, budget, ctx);
+          const { stack } = await readCrops(reading, records, grid, shared, ctx);
           const empty = new Set([0, ...records.map(({ offset = 0 }) => offset)]);
           return isWithoutValues(stack, (pixel) => empty.has(stack.bands[1]?.[pixel] ?? 0));
         },
-        copies: async (copies) => {
+        copies: async (copies, shared) => {
           const { fallback } = getServices();
           const [classes, red] = await Promise.all([
-            fallback.readLayers(copies, grid, ['class'], budget, ctx),
+            fallback.readLayers(copies, grid, ['class'], shared, ctx),
             // Read alone, so that its mask speaks for the red band.
-            fallback.readLayers(copies, grid, ['red'], budget, ctx),
+            fallback.readLayers(copies, grid, ['red'], shared, ctx),
           ]);
           return isWithoutValues(classes, (pixel) => red.valid[pixel] !== 1);
         },
@@ -196,6 +189,42 @@ export class CropPixelService implements PixelService {
       makePicture(pass, suppliers, grid, view, shared, ctx),
     );
   }
+}
+
+/** How to find something out about a pass, from either service. The work must use the budget it is handed, which other calls can share. */
+interface Finding<V> {
+  copies(copies: readonly CatalogRecord[], shared: CallBudget): Promise<V>;
+  crops(shared: CallBudget): Promise<V>;
+}
+
+/**
+ * What was found out about a pass over an area, from the cache or by the work given.
+ *
+ * It is kept under the records that were read, because the files of the two services can differ: a file damaged on one of them can be sound on the other. What the records of the pass itself told answers also while Planetary Computer is down.
+ */
+async function keptFinding<V extends NonNullable<unknown>>(
+  cache: SharedCache<V>,
+  subject: ReadSubject,
+  area: ResolvedArea,
+  { copies, crops }: Finding<V>,
+  budget: CallBudget,
+  ctx: Context,
+): Promise<V> {
+  const { pass, records } = subject;
+  const keep = (read: readonly CatalogRecord[], load: (shared: CallBudget) => Promise<V>) =>
+    cache.getOrLoad(checkKey(pass, read, area), budget, load);
+  return (
+    cache.get(checkKey(pass, records, area)) ??
+    (await onEitherService(
+      subject,
+      {
+        crops: () => keep(records, crops),
+        copies: (read) => keep(read, (shared) => copies(read, shared)),
+      },
+      budget,
+      ctx,
+    ))
+  );
 }
 
 /** Makes the picture of a pass from the records that supply it. */

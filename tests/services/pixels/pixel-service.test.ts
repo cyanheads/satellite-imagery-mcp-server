@@ -24,10 +24,11 @@ import type {
 } from '@/services/types.js';
 import { areaOf } from '../../helpers/areas.js';
 import { type Item, type RecordedItem, recordedItem, recordsFrom } from '../../helpers/catalog.js';
+import { settle } from '../../helpers/clock.js';
 import { cogFile, openFile } from '../../helpers/cog.js';
 import { EARTH_SEARCH, earthItem, earthSearchOf, FIRST_FILES } from '../../helpers/earth-search.js';
 import { failureOf } from '../../helpers/failure.js';
-import { body, FakeNetwork, type Reply, status } from '../../helpers/fake-network.js';
+import { body, FakeNetwork, held, type Reply, silent, status } from '../../helpers/fake-network.js';
 import { runWithFiles } from '../../helpers/file-clock.js';
 import { useFreshClock } from '../../helpers/fresh-clock.js';
 import { decodeJpeg, pixelAt } from '../../helpers/jpeg.js';
@@ -357,6 +358,9 @@ describe('damage', () => {
     expect(await isDamaged((_, longitude) => (isWest(longitude) ? 5000 : 1000), cloudWest)).toBe(
       true,
     );
+  });
+
+  it('is not assumed without any clear ground', async () => {
     expect(
       await isDamaged(
         () => 1000,
@@ -381,6 +385,77 @@ describe('damage', () => {
     const emptyWest: Ground = (_, longitude) => (isWest(longitude) ? 1000 : 1400);
     expect(await isDamaged(emptyWest, () => 4, west)).toBe(true);
     expect(await isDamaged(emptyWest)).toBe(false);
+  });
+
+  describe('once looked for', () => {
+    const askAbout = (pass: Pass, area = AREA) =>
+      finish((budget) => pixels.isDamaged(pass, checked(pass), area, budget, ctx));
+
+    it.each([
+      ['damaged', 1000, true],
+      ['sound', 1400, false],
+    ])(
+      'is known for a day when the pass is %s, also while the service is down',
+      async (_, red, expected) => {
+        expect(await isDamaged(() => red)).toBe(expected);
+        network.on(PLANETARY_CROPS, status(503));
+        network.on(EARTH_SEARCH, status(503));
+        expect(await askAbout(sentinel2())).toBe(expected);
+        expect(network.sent).toHaveLength(1);
+
+        vi.setSystemTime(Date.now() + 25 * 3_600_000);
+        await isDamaged(() => red);
+        expect(network.sent).toHaveLength(2);
+      },
+    );
+
+    it('is looked for again over another box, and when the pass gains a tile', async () => {
+      // Values in the east alone: the whole box is sound, and its western part is not.
+      expect(await isDamaged((_, longitude) => (isWest(longitude) ? 1000 : 1400))).toBe(false);
+      const west = areaOf([-0.43, 39.41, -0.42, 39.433], { widthKm: 0.86, heightKm: 2.56 });
+      expect(await askAbout(sentinel2(), west)).toBe(true);
+      expect(network.sent).toHaveLength(2);
+      await askAbout(passOf('sentinel-2', [over('sentinel2Tile30'), over('sentinel2Tile31')]));
+      expect(network.sent.length).toBeGreaterThan(2);
+    });
+
+    it('is shared by calls that ask together, and one that leaves does not end it for the other', async () => {
+      const { answer, reply } = held(renderer((file) => (file.asset === 'SCL' ? 4 : 1000)));
+      network.on(PLANETARY_CROPS, reply);
+      const pass = sentinel2();
+      const client = new AbortController();
+      const other = new AbortController();
+      using leaving = startCallBudget(client.signal);
+      using staying = startCallBudget(other.signal);
+      const ask = (budget: CallBudget, { signal }: AbortController) =>
+        pixels.isDamaged(pass, checked(pass), AREA, budget, createMockContext({ signal }));
+      const left = ask(leaving, client);
+      const kept = ask(staying, other);
+      const failure = expect(left).rejects.toThrow('gone');
+      await settle();
+      client.abort(new Error('gone'));
+      await failure;
+      answer();
+      await vi.runAllTimersAsync();
+      expect(await kept).toBe(true);
+      expect(network.sent).toHaveLength(1);
+    });
+
+    it('keeps nothing of a search that failed or was left', async () => {
+      const pass = sentinel2();
+      network.on(PLANETARY_CROPS, status(404));
+      expect((await failureOf(() => askAbout(pass))).data?.reason).toBe('image_not_found');
+      network.on(PLANETARY_CROPS, silent());
+      const client = new AbortController();
+      using budget = startCallBudget(client.signal);
+      const left = expect(pixels.isDamaged(pass, checked(pass), AREA, budget, ctx)).rejects.toThrow(
+        'gone',
+      );
+      await settle();
+      client.abort(new Error('gone'));
+      await left;
+      expect(await isDamaged(() => 1000)).toBe(true);
+    });
   });
 
   it('of other sources is never looked for', async () => {
@@ -608,6 +683,22 @@ describe('Sentinel-2 while Planetary Computer is down', () => {
       pixels.isDamaged(pass(), checked(pass()), AREA, budget, ctx),
     );
     expect(damaged).toBe(expected);
+  });
+
+  it('with a sound copy there does not speak for the files of Planetary Computer', async () => {
+    network.on(FIRST_FILES, files({ SCL: 4, B04: 1500 }));
+    const ask = () =>
+      finish((budget) => pixels.isDamaged(pass(), checked(pass()), AREA, budget, ctx));
+    expect(await ask()).toBe(false);
+    const readFromCopy = network.sentTo(FIRST_FILES).length;
+    expect(await ask()).toBe(false);
+    // The copy was judged once.
+    expect(network.sentTo(FIRST_FILES)).toHaveLength(readFromCopy);
+
+    // After a minute the crop service is asked again, and its own file is damaged.
+    await vi.advanceTimersByTimeAsync(61_000);
+    cuts(({ asset }) => (asset === 'SCL' ? 4 : 1000));
+    expect(await ask()).toBe(true);
   });
 
   it('stays with Earth Search for records that come from there, without asking the crop service', async () => {
