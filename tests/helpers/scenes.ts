@@ -149,6 +149,10 @@ function quietPublisherReply(baseUrl: string, id: string): Reply {
 
 /** Serves the scenes from the catalogs and crop services that hold their collections. */
 export function serveScenes(network: FakeNetwork, scenes: readonly Scene[]): void {
+  network.on(
+    'noaa-eri-pds.s3.amazonaws.com/',
+    () => new Response('<ListBucketResult><IsTruncated>false</IsTruncated></ListBucketResult>'),
+  );
   network.on(PLANETARY, searchOf(scenes));
   network.on(HOT, searchOf(scenes));
   network.on(HOT_LICENSE, json({ id: 'openaerialmap', license: 'CC-BY-4.0' }));

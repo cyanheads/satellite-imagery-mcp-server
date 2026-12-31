@@ -32,7 +32,7 @@ export const SideSchema = z.object({
   status: z
     .enum(['usable', 'best_available', 'cloud_unknown', 'none', 'not_finished'])
     .describe(
-      `usable: covers at least ${THRESHOLDS.usableCoverPercent}% of the area and meets max_area_cloud (radar and naip need the cover alone). best_available: no pass met both, and this one has the most clear ground. cloud_unknown: covers the area, and cloud was not measured. none: no pass. not_finished: no pass was read in time, or its picture was not made; notice gives the next call.`,
+      `usable: covers at least ${THRESHOLDS.usableCoverPercent}% of the area and meets max_area_cloud (radar and naip need the cover alone). best_available: this pass had the most clear ground of the passes checked when none met both limits. cloud_unknown: covers the area, and cloud was not measured. none: no picture could be shown. not_finished: no pass was read in time, or its picture was not made. See notice for the next call.`,
     ),
   scene: SceneSchema.optional().describe('The pass used. Absent when none was found.'),
   image: ImageSchema.optional().describe(
@@ -98,13 +98,17 @@ export function sideOutput(
   if (!made || !isMade(picture)) {
     return { status: 'not_finished', scene: sceneOutput(pass, { check, requested }), runners_up };
   }
-  const { jpeg, sourceUrls } = picture.value;
+  const { sourceUrls } = picture.value;
   // The second service can have supplied the picture, the bands of the change, or both.
   const measured = isMade(made.change) ? made.change.value.passes[name] : pass;
   return {
     status,
     scene: sceneOutput(passAsRead(measured, check, picture.value), { check, requested }),
-    image: add({ jpeg }, { grid: made.grid, nativeM: pass.nativeM, role: name, sourceUrls, view }),
+    image: add(
+      picture.value,
+      { grid: made.grid, nativeM: pass.nativeM, role: name, sourceUrls, view },
+      { license: pass.license, credits: [pass.credit] },
+    ),
     runners_up,
   };
 }

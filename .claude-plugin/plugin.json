@@ -34,6 +34,13 @@
     "ndvi"
   ],
   "userConfig": {
+    "save_dir": {
+      "type": "string",
+      "title": "Picture folder",
+      "description": "Existing folder for saving rendered pictures. Leave blank to disable saving.",
+      "required": false,
+      "default": ""
+    },
     "geocoder_url": {
       "type": "string",
       "title": "Geocoder URL",
@@ -58,6 +65,7 @@
       ],
       "env": {
         "MCP_TRANSPORT_TYPE": "stdio",
+        "IMAGERY_SAVE_DIR": "${user_config.save_dir}",
         "IMAGERY_GEOCODER_URL": "${user_config.geocoder_url}",
         "IMAGERY_CLAMP_LIMITS": "${user_config.clamp_limits}"
       }

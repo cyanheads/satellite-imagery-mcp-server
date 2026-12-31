@@ -263,6 +263,7 @@ describe('the shared failures', () => {
     ['place_not_found', NotFound, false, ['spelling', 'latitude and longitude', 'bbox']],
     ['geocoder_unavailable', ServiceUnavailable, true, ['Retry', 'latitude and longitude', 'bbox']],
     ['area_too_large', ValidationError, false, ['smaller bbox', 'split']],
+    ['noaa_tile_limit', ValidationError, false, ['smaller bbox', 'flight']],
     [
       'invalid_date',
       ValidationError,
@@ -299,7 +300,7 @@ describe('the shared failures', () => {
     for (const words of named) expect(entry?.recovery).toContain(words);
   });
 
-  it('are twelve, each under its own reason', () => {
+  it('are each under their own reason', () => {
     expect(Object.keys(SHARED_ERRORS).sort()).toEqual(FAILURES.map(([reason]) => reason).sort());
     for (const [key, { reason }] of Object.entries(SHARED_ERRORS)) expect(reason).toBe(key);
   });

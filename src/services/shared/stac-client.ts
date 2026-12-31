@@ -14,7 +14,7 @@ import type { Bbox } from '@/services/types.js';
 export interface StacSearch {
   /** Box to search, west below east. It may run past 180 or -180. */
   readonly box: Bbox;
-  readonly catalog: SourceFacts['catalog'];
+  readonly catalog: Exclude<SourceFacts['catalog'], 'noaa'>;
   readonly collections: readonly string[];
   /** Properties and assets to return, as paths such as `properties.gsd`. ID, collection, box, and geometry always come. */
   readonly fields: readonly string[];

@@ -4,6 +4,7 @@
  */
 
 import type { Context } from '@cyanheads/mcp-ts-core';
+import type { McpError } from '@cyanheads/mcp-ts-core/errors';
 import {
   type Lists,
   type SideSearch,
@@ -15,6 +16,7 @@ import {
   type BothSides,
   namedDays,
   onBoth,
+  SIDES,
   type SideName,
 } from '@/mcp-server/tools/compare-dates/sides.js';
 import { timeToPick } from '@/mcp-server/tools/get-image/find-picture.js';
@@ -30,12 +32,13 @@ import type {
   ChangeKind,
   Pass,
   PickResult,
+  PickRule,
   SceneSource,
   SeenPass,
 } from '@/services/types.js';
 
 /** What to choose a pair for. */
-export interface PairRequest extends SideSearch {
+export interface PairRequest extends SideSearch, Pick<PickRule, 'refusals'> {
   /** What is measured between the passes. */
   readonly change?: ChangeKind | undefined;
   /** Sources to search, the next group only when the one before lacks passes on a side. */
@@ -55,17 +58,20 @@ export interface RunnerUp extends Pick<SeenPass, 'pass'> {
 }
 
 /** The pass of one side, and the others that could take its place. */
-export interface PickedSide extends Pick<PickResult, 'check' | 'notChecked' | 'pass' | 'status'> {
+export interface PickedSide extends PickResult {
+  readonly failedReads: readonly SeenPass[];
   /** Nearest first. */
   readonly runnersUp: readonly RunnerUp[];
 }
 
 /** Why disaster releases that exist on both sides were not used. `no_answer`: it is unknown whether there are any. */
-export type ReleasesPassedOver = 'cover' | 'cloud' | 'time' | 'no_answer';
+export type ReleasesPassedOver =
+  'cover' | 'cloud' | 'time' | 'no_answer' | 'read_failed' | BothSides<readonly SeenPass[]>;
 
 /** Both sides, and what the notice says about how they were found. */
 export interface PickedPair extends BothSides<PickedSide> {
   readonly completeBackTo?: Lists['completeBackTo'];
+  readonly failed?: readonly SceneSource[] | undefined;
   /** True when radar passes exist on both sides and none share an orbit. */
   readonly lacksSharedOrbit?: boolean;
   readonly releasesPassedOver?: ReleasesPassedOver | undefined;
@@ -85,7 +91,7 @@ export async function pickPair(
   if (!request.prefersReleases) return await pickFromGroups(request, budget, ctx);
   using regular = startBeside(budget, (own) => pickFromGroups(request, own, ctx));
   const releases = await lookForReleases(request, budget, ctx);
-  if (typeof releases === 'object') return releases;
+  if (typeof releases === 'object' && 'searched' in releases) return releases;
   const outcome = await regular.end();
   if ('failure' in outcome) throw outcome.failure;
   return { ...outcome.value, releasesPassedOver: releases };
@@ -113,7 +119,7 @@ async function pickFromGroups(
   }
   if (!best) throw new Error('A comparison needs a source to search.');
   const { group, lists } = best;
-  const found = { completeBackTo: lists.completeBackTo, searched };
+  const found = { completeBackTo: lists.completeBackTo, searched, failed: lists.failed };
   if (group.includes('sentinel-1')) {
     return { ...found, ...(await pickOnOrbit(lists, request, budget, ctx)) };
   }
@@ -132,23 +138,28 @@ async function lookForReleases(
   // The image before can be years old. The one after has to be as near as one of another source.
   const reachOf = (source: SceneSource, name: SideName) =>
     name === 'before' ? reachDays(source, request.searchDays) : request.searchDays;
+  let reading = false;
   try {
     const lists = await searchSides(PUBLISHERS, request, reachOf, budget, ctx);
-    if (sidesFilled(lists) < 2) return;
+    if (sidesFilled(lists) < 2) return lists.failed?.length ? 'no_answer' : undefined;
     const likely = onBoth((name) =>
       lists[name].filter((pass) => isLikelyToCover(pass, request.area)),
     );
-    if (sidesFilled(likely) < 2) return 'cover';
+    if (sidesFilled(likely) < 2) return lists.failed?.length ? 'no_answer' : 'cover';
+    reading = true;
     const pair = await pickReleases(likely, request, budget, ctx);
     const poor = [pair.before, pair.after].filter((side) => !isAccepted(side));
-    if (poor.length === 0) return { ...pair, searched: PUBLISHERS };
+    if (poor.length === 0) return { ...pair, searched: PUBLISHERS, failed: lists.failed };
+    if (poor.some((side) => side.failedReads.length))
+      return onBoth((name) => pair[name].failedReads);
+    if (lists.failed?.length) return 'no_answer';
     if (poor.some(({ status }) => status === 'not_finished')) return 'time';
     return poor.every(({ check }) => check && check.covers >= THRESHOLDS.usableCoverPercent)
       ? 'cloud'
       : 'cover';
   } catch (failure) {
     if (failureReason(failure) !== 'source_unavailable') throw failure;
-    return 'no_answer';
+    return reading ? 'read_failed' : 'no_answer';
   }
 }
 
@@ -159,15 +170,16 @@ async function pickReleases(
   budget: CallBudget,
   ctx: Context,
 ): Promise<BothSides<PickedSide>> {
+  const shared = { ...request, refusals: new Map<Pass, McpError>() };
   const sharp = onBoth((name) =>
     lists[name].filter(({ nativeM }) => nativeM <= THRESHOLDS.houseLevelM),
   );
-  if (sidesFilled(sharp) === 2) {
-    const pair = await pickByPublisher(sharp, request, budget, ctx);
+  if (sidesFilled(sharp) === 2 && SIDES.some((name) => sharp[name].length !== lists[name].length)) {
+    const pair = await pickByPublisher(sharp, shared, budget, ctx);
     if (isAccepted(pair.before) && isAccepted(pair.after)) return pair;
   }
   // Checks are kept, so passes read above are not read again.
-  return await pickByPublisher(lists, request, budget, ctx);
+  return await pickByPublisher(lists, shared, budget, ctx);
 }
 
 /** Two passes of one publisher when both meet the limits, the publisher with the nearest pass after first. Else the best of all publishers for each side. */
@@ -181,6 +193,7 @@ async function pickByPublisher(
   for (const publisher of publishers) {
     const own = onBoth((name) => lists[name].filter(({ source }) => source === publisher));
     if (sidesFilled(own) < 2) continue;
+    if (SIDES.every((name) => own[name].length === lists[name].length)) break;
     const pair = await pickEach(own, request, budget, ctx);
     if (isAccepted(pair.before) && isAccepted(pair.after)) return pair;
   }
@@ -190,7 +203,7 @@ async function pickByPublisher(
 /** The best pass of each side, whatever the other side has. */
 async function pickEach(
   lists: BothSides<readonly Pass[]>,
-  { area, change, maxAreaCloud, sides }: PairRequest,
+  { area, change, maxAreaCloud, refusals, sides, view }: PairRequest,
   budget: CallBudget,
   ctx: Context,
   atOnce: number = LIMITS.checksAtOnce,
@@ -198,7 +211,8 @@ async function pickEach(
   const pickSide = async (name: SideName): Promise<PickedSide> => {
     const rule = {
       atOnce,
-      judgesHaze: change !== undefined,
+      judgesHaze: change !== undefined || view === 'temperature',
+      refusals,
       maxAreaCloud,
       maxChecks: LIMITS.compareChecksPerSide,
       stopAfterMs: timeToPick(budget, LIMITS.comparePickMs),
@@ -214,11 +228,18 @@ async function pickEach(
     );
     const runnersUp = seen
       .flatMap(({ check, pass, rejected }): RunnerUp[] => {
-        const isOther = pass.sceneId !== picked.pass?.sceneId && rejected !== 'damaged';
+        const isOther =
+          pass.sceneId !== picked.pass?.sceneId &&
+          rejected !== 'damaged' &&
+          rejected !== 'read_failed';
         return isOther && check && check.covers > 0 ? [{ check, covers: check.covers, pass }] : [];
       })
       .slice(0, LIMITS.maxRunnersUp);
-    return { ...picked, runnersUp };
+    const inconclusive = picked.status === 'none' || picked.status === 'best_available';
+    const failedReads = seen.filter(
+      (other) => other.uncertain && (inconclusive || other.uncertain === 'noaa_tile_limit'),
+    );
+    return { ...picked, seen, runnersUp, failedReads };
   };
   const [before, after] = await Promise.all([pickSide('before'), pickSide('after')]);
   return { before, after };
@@ -234,12 +255,32 @@ async function pickOnOrbit(
   ctx: Context,
 ): Promise<BothSides<PickedSide> & Pick<PickedPair, 'lacksSharedOrbit'>> {
   // Nearly every pass covers the area, so one is read at a time.
-  const pickNearest = (from: BothSides<readonly Pass[]>) => pickEach(from, request, budget, ctx, 1);
+  const failed = onBoth(() => new Map<string, SeenPass>());
+  const pickNearest = async (from: BothSides<readonly Pass[]>) => {
+    const pair = await pickEach(from, request, budget, ctx, 1);
+    for (const name of SIDES) {
+      for (const seen of pair[name].seen) {
+        if (seen.rejected === 'read_failed') failed[name].set(seen.pass.sceneId, seen);
+      }
+    }
+    return pair;
+  };
   const withOthers = (pair: BothSides<PickedSide>) =>
-    onBoth((name): PickedSide => ({ ...pair[name], runnersUp: otherOrbits(name, pair[name]) }));
+    onBoth(
+      (name): PickedSide => ({
+        ...pair[name],
+        failedReads: isAccepted(pair[name])
+          ? []
+          : [...failed[name].values()].filter((seen) => seen.uncertain),
+        runnersUp: otherOrbits(name, pair[name]),
+      }),
+    );
   const otherOrbits = (name: SideName, { pass }: PickedSide): RunnerUp[] =>
     lists[name]
-      .filter(({ relativeOrbit }) => relativeOrbit !== pass?.relativeOrbit)
+      .filter(
+        ({ relativeOrbit, sceneId }) =>
+          relativeOrbit !== pass?.relativeOrbit && !failed[name].has(sceneId),
+      )
       .map((other) => ({ covers: coverByOutline(other, request.area), pass: other }))
       .filter(({ covers }) => covers > 0)
       .slice(0, LIMITS.maxRunnersUp);

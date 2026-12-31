@@ -5,7 +5,7 @@
 
 import type { AnyToolDefinition } from '@cyanheads/mcp-ts-core';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { allToolDefinitions } from '@/mcp-server/tools/definitions/index.js';
+import { allToolDefinitions, readOnlyTools } from '@/mcp-server/tools/definitions/index.js';
 import { disposeServices, initServices } from '@/services/init-services.js';
 import { FakeNetwork } from '../helpers/fake-network.js';
 import { useFreshClock } from '../helpers/fresh-clock.js';
@@ -14,7 +14,7 @@ import { serveNothing } from '../helpers/nothing-found.js';
 import { callTool } from '../helpers/tool-call.js';
 import type { FieldSchema } from '../helpers/tool-input.js';
 
-const definitions: readonly AnyToolDefinition[] = allToolDefinitions;
+const definitions: readonly AnyToolDefinition[] = readOnlyTools;
 
 /** What a client can leave out, by tool, with the value it gets then. */
 const DEFAULTS: Readonly<Record<string, Readonly<Record<string, unknown>>>> = {
@@ -33,7 +33,7 @@ const DEFAULTS: Readonly<Record<string, Readonly<Record<string, unknown>>>> = {
     size_px: 1024,
   },
   imagery_measure_area: { every: 'month', min_clear_percent: 80, source: 'auto', max_points: 6 },
-  imagery_get_land_cover: { years: [2017, 2023], include_map: false, size_px: 1024 },
+  imagery_get_land_cover: { years: [2017, 2025], include_map: false, size_px: 1024 },
   imagery_find_scenes: { sort: 'newest', include_files: false, limit: 10 },
   imagery_find_disasters: { limit: 10 },
   imagery_list_reference: {},
@@ -58,7 +58,7 @@ function partsOfType(
 describe('the list of tools', () => {
   let listed: ListedTool[];
   beforeAll(async () => {
-    listed = await listedTools(definitions);
+    listed = await listedTools(allToolDefinitions);
   });
   const tool = (name: string) => {
     const found = listed.find((one) => one.name === name);

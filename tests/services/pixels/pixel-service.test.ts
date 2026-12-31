@@ -230,7 +230,7 @@ describe('a check', () => {
     const found = await check(passOf('planet', [over('planetSouth'), over('planetNorth')]));
     expect(found.covers).toBe(100);
     expect(found).not.toHaveProperty('cloud');
-    expect(network.sent.map((request) => cropIn(request).assets)).toEqual([['visual']]);
+    expect(network.sent.map((request) => cropIn(request).assets)).toEqual([['visual'], ['visual']]);
   });
 
   it('names the records that supply pixels, in the order of their tiles', async () => {
@@ -473,8 +473,13 @@ const GRID = pictureGrid(AREA, 64, 10);
 
 const readLayers = (pass: Pass, ...layers: LayerName[]) =>
   finish((budget) => pixels.readLayers(pass, checked(pass), GRID, layers, budget, ctx));
-const render = (pass: Pass, view: View = 'natural', grid = GRID) =>
-  finish((budget) => pixels.render(pass, checked(pass), grid, view, budget, ctx));
+async function render(pass: Pass, view: Exclude<View, 'temperature'> = 'natural', grid = GRID) {
+  const image = await finish((budget) =>
+    pixels.render(pass, checked(pass), grid, view, budget, ctx),
+  );
+  if (!('jpeg' in image)) throw new Error(`Expected a JPEG for ${view}.`);
+  return image;
+}
 
 describe('values', () => {
   it('come without the offset of their record, held at 0', async () => {
@@ -517,17 +522,24 @@ describe('a picture', () => {
     expect(new Set(network.sent.map(({ url }) => url.href)).size).toBe(4);
   });
 
-  it('of several items from HOT is one file too', async () => {
+  it('of several items from HOT merges their pixels and links to each picture', async () => {
     network.on(
       HOT_CROPS,
-      renderer(() => undefined),
+      renderer(({ item }, longitude) =>
+        item.includes('073121') ? (isWest(longitude) ? [200, 40, 40] : undefined) : [40, 40, 200],
+      ),
     );
     const picture = await render(passOf('planet', [over('planetSouth'), over('planetNorth')]));
-    expect(picture.jpeg).toEqual(PICTURE);
-    expect(cropIn(network.sent[0]!).items).toEqual([
+    const decoded = decodeJpeg(picture.jpeg);
+    expect(pixelAt(decoded, 8, 32)[0]).toBeGreaterThan(180);
+    expect(pixelAt(decoded, 56, 32)[2]).toBeGreaterThan(180);
+    expect(network.sent.flatMap((request) => cropIn(request).items)).toEqual([
       '20261218_073121_81_25a8',
       '20261218_073124_18_25a8',
     ]);
+    expect(picture.sourceUrls).toEqual(
+      network.sent.map(({ url }) => url.href.replace('.npy?', '.jpg?')),
+    );
   });
 
   it('of two tiles is merged here, and names the picture of each tile', async () => {

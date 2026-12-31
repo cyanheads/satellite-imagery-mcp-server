@@ -7,9 +7,11 @@ import { inflateSync } from 'node:zlib';
 import type { Context } from '@cyanheads/mcp-ts-core';
 import { McpError, serviceUnavailable } from '@cyanheads/mcp-ts-core/errors';
 import { BaseDecoder, GeoTIFF, type GeoTIFFImage } from 'geotiff';
+import { decodeLzw } from '@/services/earth-search/tiff-lzw.js';
 import type { TileGround } from '@/services/earth-search/utm-lattice.js';
 import type { CallBudget } from '@/services/shared/call-budget.js';
 import { getBytes, type ReadKind, upstreamFor } from '@/services/shared/http.js';
+import type { Bbox } from '@/services/types.js';
 
 /** Read when a file is opened. The directories of every level of a Sentinel-2 file take under 5 KB. */
 const HEAD_BYTES = 16_384;
@@ -19,28 +21,41 @@ const GAP_BYTES = 65_536;
 const RANGE_BYTES = 4_194_304;
 /** TIFF's number for deflate, which every Sentinel-2 file of both collections is packed with. */
 const DEFLATE = 8;
+const LZW = 5;
 /** Most images in one file: the full one and its overviews. The files of Sentinel-2 have four or five, and 10,980 pixels halve to a single one in 14 steps. */
 const MAX_IMAGES = 16;
 
 /** One resolution of a file: the full image, or an overview of it. */
-export interface CogLevel {
+interface Level {
   readonly heightPx: number;
   readonly image: GeoTIFFImage;
+  readonly widthPx: number;
+}
+/** A resolution in a projected image. */
+export interface CogLevel extends Level {
   /** Side of a pixel in meters. */
   readonly pixelM: number;
-  readonly widthPx: number;
 }
 
 /** An open file. */
-export interface Cog {
+interface FileLayout {
   /** 8 for `visual` and the class layer, 16 for a reflectance band. */
   readonly bitsPerSample: 8 | 16;
-  readonly ground: TileGround;
-  /** From the full image to the coarsest overview. */
-  readonly levels: readonly CogLevel[];
-  /** 3 for `visual`, else 1. */
+  /** 4 for RGBA, 3 for visual, else 1. */
   readonly samples: number;
   readonly url: string;
+}
+
+/** A projected image and its overviews. */
+export interface Cog extends FileLayout {
+  readonly ground: TileGround;
+  readonly levels: readonly CogLevel[];
+}
+
+/** An unrotated WGS84 image with an alpha channel. */
+export interface GeographicCog extends FileLayout {
+  readonly bbox: Bbox;
+  readonly levels: readonly Level[];
 }
 
 /** The pixels of one tile of a level. */
@@ -68,6 +83,51 @@ export interface ReadScope {
 }
 
 type ReadRange = (offset: number, length: number) => Promise<Uint8Array>;
+
+/** Opens an EPSG:4326 NOAA tile. Every overview spans the full image's exact bounds. */
+export function openGeographicCog(url: string, scope: ReadScope): Promise<GeographicCog> {
+  return asSource(url, scope, async () => {
+    const images = await imagesOf(
+      await GeoTIFF.fromSource(new HeadSource(rangeReader(url, 'check', scope))),
+    );
+    const [full] = images;
+    const [west, south, east, north] = full.getBoundingBox();
+    const [dx, dy] = full.getResolution();
+    const fields = full.getFileDirectory();
+    const bits = await fields.loadValue('BitsPerSample');
+    const alpha = await fields.loadValue('ExtraSamples');
+    if (
+      full.getGeoKeys()?.GeographicTypeGeoKey !== 4326 ||
+      full.getGeoKeys()?.ProjectedCSTypeGeoKey ||
+      !dx ||
+      !dy ||
+      dx < 0 ||
+      dy > 0 ||
+      west === undefined ||
+      south === undefined ||
+      east === undefined ||
+      north === undefined ||
+      !(west < east && south < north) ||
+      alpha?.[0] !== 2 ||
+      !bits ||
+      bits.length !== 4 ||
+      bits.some((bit) => bit !== 8) ||
+      images.some((image) => image.getSamplesPerPixel() !== 4)
+    )
+      throw new Error('Expected geographic RGBA imagery.');
+    return {
+      url,
+      bitsPerSample: 8,
+      samples: 4,
+      bbox: [west, south, east, north],
+      levels: images.map((image) => ({
+        image,
+        widthPx: image.getWidth(),
+        heightPx: image.getHeight(),
+      })),
+    };
+  });
+}
 
 /**
  * Opens a file with one request.
@@ -129,11 +189,11 @@ async function imagesOf(file: GeoTIFF): Promise<[GeoTIFFImage, ...GeoTIFFImage[]
  * @throws what `getBytes` throws, and `source_unavailable` when a tile can't be decoded
  */
 export async function readTiles(
-  { bitsPerSample, samples, url }: Cog,
-  { heightPx, image, widthPx }: CogLevel,
+  { bitsPerSample, samples, url }: FileLayout,
+  { heightPx, image, widthPx }: Level,
   indices: readonly number[],
   scope: ReadScope,
-  use: (tile: CogTile) => Promise<void>,
+  use: (tile: CogTile) => Promise<void> | void,
 ): Promise<void> {
   const stridePx = image.getTileWidth();
   const rowsPx = image.getTileHeight();
@@ -263,13 +323,20 @@ function rangesOf(tiles: readonly FileTile[]): FileTile[][] {
 /** Unpacks tiles up to the bytes their pixels take, in place of the library's own decoder. */
 class TileDecoder extends BaseDecoder {
   readonly #tileBytes: number;
+  readonly #compression: number;
 
-  constructor(parameters: ConstructorParameters<typeof BaseDecoder>[0], tileBytes: number) {
+  constructor(
+    parameters: ConstructorParameters<typeof BaseDecoder>[0],
+    tileBytes: number,
+    compression: number,
+  ) {
     super(parameters);
     this.#tileBytes = tileBytes;
+    this.#compression = compression;
   }
 
   override decodeBlock(packed: ArrayBuffer): ArrayBufferLike {
+    if (this.#compression === LZW) return decodeLzw(packed, this.#tileBytes);
     // A copy, because the bytes can share a buffer with others.
     return new Uint8Array(inflateSync(packed, { maxOutputLength: this.#tileBytes })).buffer;
   }
@@ -283,8 +350,13 @@ async function decoderOf(image: GeoTIFFImage, tileBytes: number): Promise<TileDe
     directory.loadValue('BitsPerSample'),
     directory.loadValue('PlanarConfiguration'),
   ]);
-  if (compression !== DEFLATE) throw new Error(`The file is packed in form ${compression}.`);
+  if (compression !== DEFLATE && compression !== LZW)
+    throw new Error(`The file is packed in form ${compression}.`);
   if (tileBytes > RANGE_BYTES) throw new Error(`The pixels of a tile take ${tileBytes} bytes.`);
+  // An annual map's offsets can span hundreds of KB. Loading each table once
+  // avoids a separate range for each offset and length outside the file header.
+  if (compression === LZW)
+    await Promise.all([directory.loadValue('TileOffsets'), directory.loadValue('TileByteCounts')]);
   return new TileDecoder(
     {
       tileWidth: image.getTileWidth(),
@@ -294,6 +366,7 @@ async function decoderOf(image: GeoTIFFImage, tileBytes: number): Promise<TileDe
       planarConfiguration: planarConfiguration ?? 1,
     },
     tileBytes,
+    compression,
   );
 }
 

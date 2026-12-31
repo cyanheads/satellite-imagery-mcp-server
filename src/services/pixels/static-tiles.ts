@@ -6,6 +6,7 @@
 import type { Context } from '@cyanheads/mcp-ts-core';
 import { boxOf, outlineOf, searchBoxes } from '@/services/geo/footprint.js';
 import type { Grid } from '@/services/geo/grid.js';
+import { Supercells } from '@/services/land-cover/supercells.js';
 import { fetchCrop, forEachAtOnce } from '@/services/pixels/crop-reader.js';
 import {
   areaOfGrid,
@@ -29,8 +30,6 @@ interface StaticFile {
   readonly collection: string;
   /** Set when the file has a value on all of its tile's box. The upstream mask is not used then: it can be 0 where the value is 0, which here is a finding. */
   readonly fillsBox?: true;
-  /** Value that means no data and that the file does not declare. */
-  readonly nodata?: number;
   readonly reproject?: 'bilinear';
   readonly type: 'byte' | 'float';
   /** Map year, for a collection with one tile per place and year. */
@@ -42,8 +41,6 @@ interface StaticTile {
   readonly bbox: Bbox;
   readonly collection: string;
   readonly id: string;
-  /** Year the tile starts in. */
-  readonly year?: number;
 }
 
 /** What the layers of the surface water record share. They store 0 for ground that never held water. */
@@ -68,6 +65,7 @@ const FILES: Readonly<Record<Exclude<StaticLayer, object>, StaticFile>> = {
 
 /** Reads undated layers. The list of tiles is kept for a day. Equal reads at the same time share their crops, and no crop is kept. */
 export class StaticTiles {
+  readonly #cover = new Supercells();
   readonly #reads = new SharedCache<LayerStack>({ maxAgeMs: 0, maxEntries: 0 });
   readonly #searches = new SharedCache<readonly StaticTile[]>({
     maxAgeMs: DAY_MS,
@@ -100,6 +98,7 @@ export class StaticTiles {
     ctx: Context,
   ): Promise<LayerStack> {
     const files = layers.map(fileOf);
+    if (files.length === 1) return this.#readFiles(files, grid, budget, ctx);
     // Files of one tile come in one crop.
     const groups = Map.groupBy(files, ({ collection, year }) => `${collection} ${year}`);
     const read = await Promise.all(
@@ -128,6 +127,7 @@ export class StaticTiles {
   ): Promise<LayerStack> {
     const [file] = files;
     if (!file) throw new Error('A static read needs a layer.');
+    if (file.year !== undefined) return this.#cover.read(file.year, grid, budget, ctx);
     const tiles = await this.#tilesOf(file, grid, budget, ctx);
     const crops = tiles.flatMap((tile, rank) =>
       windowsOver(grid, tile.bbox).map((window) => ({ rank, tile, window })),
@@ -152,20 +152,17 @@ export class StaticTiles {
     return mosaic.stack();
   }
 
-  /** Tiles that touch the grid, sorted by ID. One search finds those of every year. */
+  /** Tiles that touch the grid, sorted by ID. */
   async #tilesOf(
-    { collection, year }: StaticFile,
+    { collection }: StaticFile,
     grid: Grid,
     budget: CallBudget,
     ctx: Context,
-  ): Promise<StaticTile[]> {
+  ): Promise<readonly StaticTile[]> {
     const boxes = searchBoxes(areaOfGrid(grid));
-    const tiles = await this.#searches.getOrLoad(
-      JSON.stringify([collection, boxes]),
-      budget,
-      (shared) => findTiles(collection, boxes, shared, ctx),
+    return await this.#searches.getOrLoad(JSON.stringify([collection, boxes]), budget, (shared) =>
+      findTiles(collection, boxes, shared, ctx),
     );
-    return tiles.filter((tile) => year === undefined || tile.year === year);
   }
 }
 
@@ -193,6 +190,7 @@ async function findTiles(
   const search = {
     catalog: 'planetary_computer',
     collections: [collection],
+    // Planetary Computer omits the required properties object unless a field is selected, even on undated DEM tiles.
     fields: ['properties.start_datetime'],
     maxItems: LIMITS.searchRecords,
   } as const;
@@ -200,11 +198,10 @@ async function findTiles(
     boxes.map((box) => searchStac({ ...search, box }, budget, ctx)),
   );
   const tiles = new Map<string, StaticTile>();
-  for (const { bbox, geometry, id, properties } of answers.flatMap(({ items }) => items)) {
+  for (const { bbox, geometry, id } of answers.flatMap(({ items }) => items)) {
     const outline = outlineOf({ bbox, geometry });
     if (!outline) continue;
-    const year = Number(properties.start_datetime?.slice(0, 4));
-    tiles.set(id, { id, collection, bbox: boxOf(outline, bbox), ...(year && { year }) });
+    tiles.set(id, { id, collection, bbox: boxOf(outline, bbox) });
   }
   return [...tiles.values()].sort((a, b) => compareText(a.id, b.id));
 }
@@ -213,8 +210,7 @@ function fileOf(layer: StaticLayer): StaticFile {
   if (typeof layer === 'string') return FILES[layer];
   return {
     collection: STATIC_COLLECTIONS.landCover,
-    asset: 'data',
-    nodata: 0,
+    asset: 'supercell',
     type: 'byte',
     year: layer.landCoverYear,
   };

@@ -85,6 +85,10 @@ export function unpackCrop(
   }
   const bands = files.flatMap(({ count, layer, start }) => {
     const own = crop.bands.slice(start, start + count);
+    if (layer === 'lwir' || layer === 'lwir11') {
+      // A zero is fill even when the combined crop mask marks the QA band valid.
+      for (let pixel = 0; pixel < valid.length; pixel++) if (!own[0]?.[pixel]) valid[pixel] = 0;
+    }
     if (layer !== 'class') return own;
     // Only these three sources have a file for the role, which `assetOf` has checked.
     const source = choice.source as ClassSource;

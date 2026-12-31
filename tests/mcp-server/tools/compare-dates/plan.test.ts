@@ -24,7 +24,7 @@ const plan = (
     firstDay,
   );
 
-const RELEASES = ['vantor', 'maxar', 'planet'];
+const RELEASES = ['vantor', 'maxar', 'planet', 'noaa'];
 
 describe('the plan', () => {
   it('of two dates puts disaster releases before Sentinel-2, and Landsat last', () => {
@@ -44,6 +44,7 @@ describe('the plan', () => {
     ['a change', { change: 'vegetation' }, [['sentinel-2'], ['landsat']], 'natural'],
     ['another view', { view: 'infrared' }, [['sentinel-2'], ['landsat']], 'infrared'],
     ['the radar view', { view: 'radar' }, [['sentinel-1']], 'radar'],
+    ['the temperature view', { view: 'temperature' }, [['landsat']], 'temperature'],
     ['a named source', { choice: 'naip' }, [['naip']], 'natural'],
     ['named radar', { choice: 'sentinel-1' }, [['sentinel-1']], 'radar'],
     ['named releases', { choice: 'disaster_release' }, [RELEASES], 'natural'],

@@ -88,47 +88,32 @@ describe('the crops of a read', () => {
       record('sentinel2Tile31', { bbox: [20, 0, 30, 10] }),
       record('sentinel2Tile31', { bbox: east }),
     ];
-    const crops = planCrops(records, GRID, { layers: ['red'], source: 'sentinel-2' });
+    const crops = planCrops(records, GRID);
     expect(crops.map(({ rank, window }) => [rank, window.column, window.width])).toEqual([
       [0, 0, 5],
       [2, 5, 5],
     ]);
   });
 
-  it('are one for all records from HOT, which merges them', () => {
-    const records = [...many(60, west, 'west'), ...many(40, east, 'east')];
-    const crops = planCrops(records, GRID, { layers: ['visual'], source: 'maxar' });
-    expect(crops).toHaveLength(1);
-    expect(crops[0]).toMatchObject({ rank: 0, window: { width: 10, height: 10 } });
-    expect(crops[0]?.records).toHaveLength(100);
+  it.each([100, 120])('keep each of %i HOT records in its own window', (count) => {
+    const records = [...many(60, west, 'west'), ...many(count - 60, east, 'east')];
+    const crops = planCrops(records, GRID);
+    expect(crops.map(({ record }) => record)).toEqual(records);
+    expect(crops.map(({ rank, window }) => [rank, window.bbox])).toEqual(
+      records.map(({ bbox }, index) => [index, bbox]),
+    );
   });
 
   it('are none where no record from HOT touches the grid', () => {
     const records = many(2, [20, 20, 21, 21]);
-    expect(planCrops(records, GRID, { layers: ['visual'], source: 'maxar' })).toEqual([]);
+    expect(planCrops(records, GRID)).toEqual([]);
   });
 
-  it('are cut smaller over ground with more than 100 items', () => {
-    const records = [...many(60, west, 'west'), ...many(60, east, 'east')];
-    // A square is cut into north and south first. That changes no count, and the second cut parts west from east.
-    const crops = planCrops(records, GRID, { layers: ['visual'], source: 'maxar' });
-    expect(
-      crops.map(({ records: own, window }) => [own.length, window.column, window.row]),
-    ).toEqual([
-      [60, 0, 0],
-      [60, 5, 0],
-      [60, 0, 5],
-      [60, 5, 5],
-    ]);
-  });
-
-  it('stop at single cells where every cell has more than 100', () => {
+  it('keep each item even when more than 100 share each cell', () => {
     const pair: Grid = { ...GRID, width: 2, height: 1, parts: [{ ...GRID.parts[0]!, width: 2 }] };
-    const crops = planCrops(many(101, GRID.bbox), pair, { layers: ['visual'], source: 'maxar' });
-    expect(crops.map(({ records, window }) => [records.length, window.width])).toEqual([
-      [101, 1],
-      [101, 1],
-    ]);
+    const crops = planCrops(many(101, GRID.bbox), pair);
+    expect(crops).toHaveLength(101);
+    expect(crops.every(({ window }) => window.width === 2)).toBe(true);
   });
 
   it("are one per record for Planet's class layer, whose files hide each other", () => {
@@ -136,10 +121,7 @@ describe('the crops of a read', () => {
       record('planetSouth', { bbox: GRID.bbox }),
       record('planetNorth', { bbox: GRID.bbox }),
     ];
-    const read = (layers: ['class'] | ['visual']) =>
-      planCrops(records, GRID, { layers, source: 'planet' }).map(({ records: own }) => own.length);
-    expect(read(['class'])).toEqual([1, 1]);
-    expect(read(['visual'])).toEqual([2]);
+    expect(planCrops(records, GRID).map(({ record }) => record)).toEqual(records);
   });
 });
 
@@ -177,8 +159,8 @@ describe('the address of a crop', () => {
     height: 200,
     bbox: [-0.43, 39.4100000004, -0.4, 39.44],
   };
-  const address = (records: CatalogRecord[], content: CropContent, pixelM = 10) =>
-    new URL(cropUrl({ records, window }, { ...GRID, pixelM }, content));
+  const address = ([record]: [CatalogRecord], content: CropContent, pixelM = 10) =>
+    new URL(cropUrl({ record, window }, { ...GRID, pixelM }, content));
   const queryOf = (url: URL) => Array.from(url.searchParams, ([name, value]) => `${name}=${value}`);
   const HOT_PATH = 'https://api.imagery.hotosm.org/raster/collections';
 
@@ -287,42 +269,34 @@ describe('the address of a crop', () => {
     ]);
   });
 
-  it('at HOT names up to 25 items, and the time range of more', () => {
+  it('at HOT encodes one item in the path for every crop', () => {
     const content = {
       format: 'jpg',
       layers: ['visual'],
       source: 'maxar',
       view: 'natural',
     } as const;
-    const records = many(26, GRID.bbox).map((one, index) => ({
-      ...one,
-      takenAt: `2024-10-31T10:22:${String(59 - index)}.5Z`,
-    }));
-    const named = address(records.slice(0, 25), content);
+    const named = address([record('maxar', { id: 'some #tile?' })], content);
     expect(named.origin + named.pathname).toBe(
-      `${HOT_PATH}/maxar-opendata/bbox/-0.43,39.41,-0.4,39.44/256x200.jpg`,
+      `${HOT_PATH}/maxar-opendata/items/some%20%23tile%3F/bbox/-0.43,39.41,-0.4,39.44/256x200.jpg`,
     );
-    expect(named.searchParams.get('ids')?.split(',')).toHaveLength(25);
-    expect(queryOf(address(records, content))).toEqual([
-      'assets=visual',
-      'datetime=2024-10-31T10:22:34.5Z/2024-10-31T10:22:59.5Z',
-      'reproject=bilinear',
-    ]);
+    expect(queryOf(named)).toEqual(['assets=visual', 'reproject=bilinear']);
   });
 
-  it('at HOT ends the range with the end of a record that has one', () => {
-    const [first, ...others] = many(26, GRID.bbox);
-    const records = [{ ...first!, takenUntil: '2024-11-02T00:00:00Z' }, ...others];
-    const content = { format: 'npy', layers: ['visual'], source: 'maxar' } as const;
-    expect(address(records, content).searchParams.get('datetime')).toBe(
-      '2024-10-31T10:22:24Z/2024-11-02T00:00:00Z',
-    );
+  it('at HOT reads Planet classes from the same item without smoothing', () => {
+    const classes = address([record('planetSouth')], {
+      format: 'npy',
+      layers: ['class'],
+      source: 'planet',
+    });
+    expect(classes.pathname).toContain('/items/20261218_');
+    expect(queryOf(classes)).toEqual(['assets=udm2']);
   });
 
   it('writes tiny numbers without an exponent', () => {
     const tiny = { ...window, bbox: [-0.0000001, 0, 0.0000002, 100] as const };
     const content = { format: 'npy', layers: ['red'], source: 'landsat' } as const;
-    expect(cropUrl({ records: [record('landsat')], window: tiny }, GRID, content)).toContain(
+    expect(cropUrl({ record: record('landsat'), window: tiny }, GRID, content)).toContain(
       '/bbox/-0.0000001,0,0.0000002,100/',
     );
   });

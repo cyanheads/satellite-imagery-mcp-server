@@ -50,7 +50,9 @@ export const FileSchema = z
     tile: z
       .string()
       .describe("Tile or item the file belongs to, under the publisher's own file ID."),
-    taken_at: z.string().describe('UTC time of that tile, ISO 8601.'),
+    taken_at: z
+      .string()
+      .describe('UTC time of that tile, ISO 8601. NOAA reports the flight day only.'),
     open_with: z
       .string()
       .optional()

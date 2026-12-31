@@ -40,6 +40,8 @@ export interface Gap {
   coversBbox?: Bbox;
   /** What the source threw, with `read_failed`. */
   failure?: McpError;
+  /** A period with some evidence but an inconclusive search. */
+  incomplete?: true;
   kind: 'gap';
   reason: (typeof GAP_REASONS)[number];
 }
@@ -154,9 +156,22 @@ async function clearestSound(
 }
 
 /** Why no pass was usable, judged by the clearest one. */
-function gapAfter(read: readonly Candidate[], [failure]: readonly McpError[]): Gap {
-  const best = read.toSorted(clearestFirst)[0];
-  if (!best) return { kind: 'gap', reason: 'read_failed', ...(failure && { failure }) };
+function gapAfter(read: readonly Candidate[], failures: readonly McpError[]): Gap {
+  const ordered = read.toSorted(clearestFirst);
+  const best = ordered.find((candidate) => !candidate.failure);
+  const failed = [...failures, ...ordered.flatMap(({ failure }) => failure ?? [])];
+  if (!best) {
+    const failure = failed.find((error) => failureReason(error) !== 'image_not_found') ?? failed[0];
+    return {
+      kind: 'gap',
+      reason: 'read_failed',
+      ...(failure && { failure }),
+      ...(ordered[0] && { bestClear: ordered[0].clear }),
+    };
+  }
+  if (failed.length > 0 && best.check.covers === 0) {
+    return { kind: 'gap', reason: 'read_failed', incomplete: true, bestClear: best.clear };
+  }
   const isPartial = best.check.covers < THRESHOLDS.usableCoverPercent;
   const reason = best.rejected ?? (isPartial ? 'partial_cover' : 'too_cloudy');
   const { coversBbox } = best.check;
@@ -165,7 +180,7 @@ function gapAfter(read: readonly Candidate[], [failure]: readonly McpError[]): G
     reason,
     bestClear: best.clear,
     ...(reason === 'partial_cover' && coversBbox && { coversBbox }),
-    ...(best.failure && { failure: best.failure }),
+    ...(failed.length > 0 && { incomplete: true }),
   };
 }
 

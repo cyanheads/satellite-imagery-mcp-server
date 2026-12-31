@@ -27,6 +27,7 @@ export const SCENE_SOURCES = [
   'vantor',
   'maxar',
   'planet',
+  'noaa',
   'openaerialmap',
 ] as const;
 
@@ -34,27 +35,32 @@ export const SCENE_SOURCES = [
 export const SOURCE_CHOICES = ['auto', ...SCENE_SOURCES, 'disaster_release'] as const;
 
 /** Publishers of disaster releases. `disaster_release` stands for these sources together. */
-export const PUBLISHERS = ['vantor', 'maxar', 'planet'] as const;
+export const PUBLISHERS = ['vantor', 'maxar', 'planet', 'noaa'] as const;
 
 /** True when a source is one of the disaster release publishers. */
 export function isPublisher(source: SceneSource): source is (typeof PUBLISHERS)[number] {
   return (PUBLISHERS as readonly string[]).includes(source);
 }
 
-/** How much of a disaster event's imagery is searchable in the OpenAerialMap copy. */
+/** How much of a disaster event's imagery is searchable by the image tools. */
 export const IMAGES_SEARCHABLE = ['all', 'some', 'none', 'unknown'] as const;
 
 /** Band combinations a picture can show. */
-export const VIEWS = ['natural', 'infrared', 'shortwave', 'radar'] as const;
+export const VIEWS = ['natural', 'infrared', 'shortwave', 'radar', 'temperature'] as const;
 
 /** Services pixels can come from. */
-export const SERVED_BY = ['planetary_computer', 'hot_openaerialmap', 'earth_search'] as const;
+export const SERVED_BY = [
+  'planetary_computer',
+  'hot_openaerialmap',
+  'earth_search',
+  'noaa',
+] as const;
 
 /** What `change` can measure between two dates. */
 export const CHANGE_KINDS = ['burned_area', 'vegetation', 'open_water', 'new_water_radar'] as const;
 
 /** What `imagery_measure_area` can measure on one date. */
-export const MEASURES = ['vegetation', 'open_water', 'snow'] as const;
+export const MEASURES = ['vegetation', 'open_water', 'snow', 'surface_temperature'] as const;
 
 /** Why a pass was passed over. */
 export const SKIP_REASONS = [
@@ -118,6 +124,8 @@ export const LAYER_NAMES = [
   'nir_narrow',
   'swir16',
   'swir22',
+  'lwir',
+  'lwir11',
   'class',
   'vv',
   'vh',
@@ -147,6 +155,9 @@ export const VIEW_ALIASES: ReadonlyMap<string, View> = new Map<string, View>([
 
 /** Base URLs and catalog documents of the upstream services. The geocoder's address is configuration. */
 export const API_URLS = {
+  impactSearch: 'https://api.impactobservatory.com/stac-aws/search',
+  impactFiles: 'https://io-10m-annual-lulc.s3.us-west-2.amazonaws.com',
+  noaaFiles: 'https://noaa-eri-pds.s3.amazonaws.com',
   planetaryComputerSearch: 'https://planetarycomputer.microsoft.com/api/stac/v1/search',
   planetaryComputerData: 'https://planetarycomputer.microsoft.com/api/data/v1',
   /** Shown to the user with `?href=` and a URL-encoded file address. The server never requests it. */
@@ -165,9 +176,9 @@ export const EARTH_SEARCH_FILE_HOSTS = [
   'sentinel-cogs.s3.us-west-2.amazonaws.com',
 ] as const;
 
-/** Collections on Planetary Computer that carry no pass: one layer per place, or per place and year. */
+/** Collections that carry no pass: one layer per place, or per place and year. */
 export const STATIC_COLLECTIONS = {
-  landCover: 'io-lulc-annual-v02',
+  landCover: 'io-10m-annual-lulc',
   waterRecord: 'jrc-gsw',
   elevation: 'cop-dem-glo-30',
 } as const;
@@ -201,7 +212,7 @@ export interface SourceFacts {
   readonly views: readonly View[];
 }
 
-/** The eight sources. */
+/** The sources of dated imagery. */
 export const SOURCES: Readonly<Record<SceneSource, SourceFacts>> = {
   'sentinel-2': {
     kind: 'regular',
@@ -217,11 +228,11 @@ export const SOURCES: Readonly<Record<SceneSource, SourceFacts>> = {
   landsat: {
     kind: 'regular',
     description:
-      'Optical satellite pictures from Landsat 4 to 9, the longest archive of surface reflectance.',
+      'Optical satellite pictures from Landsat 4 to 9, plus surface temperature on L2SP products. Tier T2 images may be offset.',
     catalog: 'planetary_computer',
     collection: 'landsat-c2-l2',
     pixelM: [30, 30],
-    views: ['natural', 'infrared', 'shortwave'],
+    views: ['natural', 'infrared', 'shortwave', 'temperature'],
     from: '1982-08',
     coverage:
       'Land and coast worldwide, every 8 to 16 days; Landsat 7 has striped gaps after 2003-05-31',
@@ -285,6 +296,19 @@ export const SOURCES: Readonly<Record<SceneSource, SourceFacts>> = {
     coverage: 'Places hit by disasters the publisher chose',
     cloud: 'Counted over the area from the usable data mask, where the scene has one',
   },
+  noaa: {
+    kind: 'occasional',
+    description:
+      'Emergency response aerial photographs from NOAA National Geodetic Survey. Search by flight from 2021. Earlier events have catalog links only.',
+    catalog: 'noaa',
+    collection: 'noaa-eri-pds',
+    pixelM: [0.075, 0.3],
+    views: ['natural'],
+    from: '2021-08',
+    coverage:
+      'Areas photographed after selected storms, floods and fires, including outside the United States',
+    cloud: 'Not reported',
+  },
   openaerialmap: {
     kind: 'occasional',
     description: 'Drone, aerial, and satellite pictures uploaded by the community. A few are gray.',
@@ -308,14 +332,14 @@ export const DATES = {
   /** Landsat 7 images taken after this day have striped gaps. */
   landsat7StripesAfter: '2003-05-31',
   landCoverFirstYear: 2017,
-  landCoverLastYear: 2023,
+  landCoverLastYear: 2025,
   waterRecordFrom: '1984-03',
   waterRecordTo: '2020-12',
 } as const;
 
 // --- Layers, views, and stretch ---
 
-/** Asset that plays each role in Planetary Computer and HOT. NAIP's `image` holds red, green, blue, and near infrared. */
+/** Asset that plays each role in the image catalogs. NAIP's `image` holds red, green, blue, and near infrared. */
 export const LAYER_ASSETS: Readonly<
   Record<SceneSource, Readonly<Partial<Record<LayerName, string>>>>
 > = {
@@ -339,12 +363,15 @@ export const LAYER_ASSETS: Readonly<
     swir16: 'swir16',
     swir22: 'swir22',
     class: 'qa_pixel',
+    lwir: 'lwir',
+    lwir11: 'lwir11',
   },
   'sentinel-1': { vv: 'vv', vh: 'vh' },
   naip: { visual: 'image' },
   vantor: { visual: 'visual' },
   maxar: { visual: 'visual' },
   planet: { visual: 'visual', class: 'udm2' },
+  noaa: { visual: 'visual' },
   openaerialmap: { visual: 'visual' },
 };
 
@@ -359,24 +386,25 @@ export interface ViewChannel {
  * Channels of each view in red, green, blue order. Limits are surface reflectance, and decibels for `radar`, which is one gray channel.
  * Sentinel-2's natural view is its own 8-bit `visual` asset, made with the same limits, and is shown unchanged.
  */
-export const VIEW_CHANNELS: Readonly<Record<View, readonly ViewChannel[]>> = {
-  natural: [
-    { layer: 'red', lo: 0, hi: 0.3558 },
-    { layer: 'green', lo: 0, hi: 0.3558 },
-    { layer: 'blue', lo: 0, hi: 0.3558 },
-  ],
-  infrared: [
-    { layer: 'nir', lo: 0, hi: 0.5 },
-    { layer: 'red', lo: 0, hi: 0.3 },
-    { layer: 'green', lo: 0, hi: 0.3 },
-  ],
-  shortwave: [
-    { layer: 'swir22', lo: 0, hi: 0.4 },
-    { layer: 'nir_narrow', lo: 0, hi: 0.5 },
-    { layer: 'red', lo: 0, hi: 0.3 },
-  ],
-  radar: [{ layer: 'vv', lo: -22, hi: 0 }],
-};
+export const VIEW_CHANNELS: Readonly<Record<Exclude<View, 'temperature'>, readonly ViewChannel[]>> =
+  {
+    natural: [
+      { layer: 'red', lo: 0, hi: 0.3558 },
+      { layer: 'green', lo: 0, hi: 0.3558 },
+      { layer: 'blue', lo: 0, hi: 0.3558 },
+    ],
+    infrared: [
+      { layer: 'nir', lo: 0, hi: 0.5 },
+      { layer: 'red', lo: 0, hi: 0.3 },
+      { layer: 'green', lo: 0, hi: 0.3 },
+    ],
+    shortwave: [
+      { layer: 'swir22', lo: 0, hi: 0.4 },
+      { layer: 'nir_narrow', lo: 0, hi: 0.5 },
+      { layer: 'red', lo: 0, hi: 0.3 },
+    ],
+    radar: [{ layer: 'vv', lo: -22, hi: 0 }],
+  };
 
 /** Bands of NAIP's `image` asset shown as red, green, and blue, counted from 1. The values are shown unchanged. */
 export const NAIP_VIEW_BANDS = { natural: [1, 2, 3], infrared: [4, 1, 2] } as const;
@@ -386,6 +414,26 @@ export const REFLECTANCE_ENCODING = {
   'sentinel-2': { add: 0, scale: 0.0001 },
   landsat: { add: 0.2, scale: 0.0000275 },
 } as const;
+
+/** Landsat Collection 2 Level 2 surface temperatures. Zero is fill. */
+export const TEMPERATURE_ENCODING = { scale: 0.00341802, offsetK: 149, freezingK: 273.15 } as const;
+
+/** Fixed Celsius thresholds so every pair uses the same colors. */
+export const TEMPERATURE_COLORS = [
+  { belowC: -20, color: '#313695' },
+  { belowC: 0, color: '#4575b4' },
+  { belowC: 10, color: '#74add1' },
+  { belowC: 20, color: '#abd9e9' },
+  { belowC: 30, color: '#ffffbf' },
+  { belowC: 40, color: '#fdae61' },
+  { belowC: 50, color: '#f46d43' },
+  { belowC: 60, color: '#d73027' },
+  { belowC: Infinity, color: '#a50026' },
+] as const;
+
+/** Geometric uncertainty of a comparison involving any Landsat Tier 2 record. */
+export const TIER_WARNING =
+  'Landsat Tier 2 images may be offset. Narrow bands of change along edges may be alignment artifacts.';
 
 /** Sentinel-2 values carry this offset from the given processing baseline on, and none before it. `visual` never does. */
 export const SENTINEL_2_OFFSET = { fromBaseline: '04.00', value: 1000 } as const;
@@ -540,6 +588,22 @@ const OPEN_WATER_UNDATED =
 
 /** Methods of `imagery_measure_area`. */
 export const MEASURE_METHODS: Readonly<Record<Measure, MethodFacts>> = {
+  surface_temperature: {
+    description: 'Ground surface temperature at overpass time in °C. Air temperature can differ.',
+    formula: `°C = value × ${TEMPERATURE_ENCODING.scale} + ${TEMPERATURE_ENCODING.offsetK} − ${TEMPERATURE_ENCODING.freezingK}`,
+    counted:
+      'Clear pixels with valid temperatures, excluding zero fill. Mean, median, 10th and 90th percentile.',
+    caveat:
+      'Thermal sensors resolve 60–120 m on a 30 m grid. Vegetation changes since the 2000–2008 emissivity baseline can bias temperatures.',
+    inputs: {
+      landsat: {
+        bands:
+          'L2SP lwir11 (Landsat 8–9) or lwir (4–7), with qa_pixel for clouds. The separate qa file estimates temperature uncertainty.',
+        layers: ['lwir11', 'class'],
+        pixelM: 30,
+      },
+    },
+  },
   vegetation: {
     description: 'Greenness of the ground as NDVI, from -1 to 1. Dense green plants are near 0.8.',
     formula: 'NDVI = (NIR - red) / (NIR + red)',
@@ -743,6 +807,20 @@ export const CHANGE_EXCLUSIONS: Readonly<Record<ChangeKind, readonly ExclusionRe
 /** Color of pixels without data in every map. In photographs they are black. */
 export const MAP_NO_DATA_COLOR = '#282828';
 
+/** Color key for temperature maps, including masked pixels. */
+export const TEMPERATURE_LEGEND = [
+  ...TEMPERATURE_COLORS.map(({ belowC, color }, index) => {
+    const previous = TEMPERATURE_COLORS[index - 1];
+    const label = !previous
+      ? `below ${belowC} °C`
+      : Number.isFinite(belowC)
+        ? `${previous.belowC} to under ${belowC} °C`
+        : `${previous.belowC} °C and above`;
+    return { color, label };
+  }),
+  { color: MAP_NO_DATA_COLOR, label: 'Cloud, haze, shadow or no data' },
+];
+
 /** Gray range of a change map's backdrop, the after date's near infrared or radar band. It is drawn in shades a `step` apart, because fewer shades make a smaller file. */
 export const BACKDROP_GRAY = { darkest: 60, lightest: 200, step: 5 } as const;
 
@@ -828,6 +906,7 @@ export const SOURCE_LICENSES: Readonly<Record<SceneSource, string>> = {
   vantor: 'CC-BY-NC-4.0',
   maxar: 'CC-BY-NC-4.0',
   planet: 'CC-BY-NC-4.0',
+  noaa: 'NOAA open data',
   openaerialmap: 'not stated',
 };
 
@@ -842,6 +921,7 @@ export const SOURCE_TERMS: Readonly<Record<SceneSource, string>> = {
   vantor: 'CC BY-NC 4.0: credit required, no commercial use.',
   maxar: 'CC BY-NC 4.0: credit required, no commercial use.',
   planet: 'CC BY-NC 4.0: credit required, no commercial use.',
+  noaa: 'NOAA requests attribution. Do not imply endorsement or present derived images as unaltered originals.',
   openaerialmap: 'Declared per image by the uploader. Read the license of each image.',
 };
 
@@ -875,6 +955,8 @@ export function sceneCredit(source: SceneSource, facts: CreditFacts): string {
       return `© ${year} Maxar, Maxar Open Data Program, CC BY-NC 4.0`;
     case 'planet':
       return `© ${year} Planet Labs PBC, CC BY-NC 4.0`;
+    case 'noaa':
+      return `Derived from NOAA National Geodetic Survey Emergency Response Imagery, ${year}`;
     case 'openaerialmap': {
       const license = facts.license ?? SOURCE_LICENSES.openaerialmap;
       return facts.producer
@@ -912,6 +994,9 @@ export function isNonCommercial(license: string): boolean {
 
 /** Every cap and default of the server. Lengths are kilometers or pixels and times are milliseconds, as the names say. */
 export const LIMITS = {
+  /** All nine annual maps in one response, with room for a comparison. */
+  recentPictures: 16,
+  noaaTiles: 64,
   minSideKm: 0.1,
   maxSideKm: 110,
   /** Side of a square around a point when `size_km` is left out. */
@@ -980,13 +1065,13 @@ export const LIMITS = {
   maxSceneIds: 50,
   /** Asset names accepted in one `assets` filter on `imagery_find_scenes`. */
   maxAssets: 50,
-  /** A box of a disaster event with a longer side is a placeholder and no image footprint: the largest image of the three publishers covers 250 km. */
+  /** A box of a disaster event with a longer side is a placeholder, not a photographed area. */
   eventBoxKm: 1000,
   /** Parts that the boxes of one event are cut into to fit `maxSideKm`. The event with the most images has 238 boxes. */
   eventParts: 2000,
   maxEventsPerPage: 100,
   defaultEventsPerPage: 10,
-  maxSharper: 5,
+  maxSharper: SCENE_SOURCES.filter((source) => SOURCES[source].kind === 'occasional').length,
   maxRunnersUp: 5,
 
   /** Records one catalog search returns, over all its pages. */

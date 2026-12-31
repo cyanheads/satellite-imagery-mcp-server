@@ -1,6 +1,6 @@
 # satellite-imagery-mcp-server - Directory Structure
 
-Generated on: 2026-12-25 04:09:36
+Generated on: 2026-12-31 05:02:24
 
 ```text
 satellite-imagery-mcp-server/
@@ -129,11 +129,11 @@ satellite-imagery-mcp-server/
 │   ├── clean-mcpb.ts
 │   ├── clean.ts
 │   ├── devcheck.ts
+│   ├── index-noaa.ts
 │   ├── install-otel.ts
 │   ├── lint-mcp.ts
 │   ├── lint-packaging.ts
 │   ├── list-skills.ts
-│   ├── prune-musl-packages.ts
 │   ├── release-github.ts
 │   └── tree.ts
 ├── skills/
@@ -163,7 +163,8 @@ satellite-imagery-mcp-server/
 │   │   │   │   ├── get-land-cover.tool.ts
 │   │   │   │   ├── index.ts
 │   │   │   │   ├── list-reference.tool.ts
-│   │   │   │   └── measure-area.tool.ts
+│   │   │   │   ├── measure-area.tool.ts
+│   │   │   │   └── save-picture.tool.ts
 │   │   │   ├── find-scenes/
 │   │   │   │   ├── find-passes.ts
 │   │   │   │   ├── list-notices.ts
@@ -202,6 +203,7 @@ satellite-imagery-mcp-server/
 │   │   │       ├── paging.ts
 │   │   │       ├── picture-notices.ts
 │   │   │       ├── picture.ts
+│   │   │       ├── temperature-notice.ts
 │   │   │       ├── terrain.ts
 │   │   │       └── years-text.ts
 │   │   └── server-instructions.ts
@@ -224,6 +226,7 @@ satellite-imagery-mcp-server/
 │   │   │   ├── earth-search-provider.ts
 │   │   │   ├── earth-search-records.ts
 │   │   │   ├── record-reader.ts
+│   │   │   ├── tiff-lzw.ts
 │   │   │   ├── utm-lattice.ts
 │   │   │   └── utm.ts
 │   │   ├── geo/
@@ -235,7 +238,15 @@ satellite-imagery-mcp-server/
 │   │   │   ├── polygon-mask.ts
 │   │   │   └── ring-edges.ts
 │   │   ├── land-cover/
-│   │   │   └── land-cover-service.ts
+│   │   │   ├── land-cover-service.ts
+│   │   │   └── supercells.ts
+│   │   ├── noaa/
+│   │   │   ├── flight-catalog.ts
+│   │   │   ├── flight-index.ts
+│   │   │   ├── flight-reader.ts
+│   │   │   └── flights.json
+│   │   ├── pictures/
+│   │   │   └── recent-pictures.ts
 │   │   ├── pixels/
 │   │   │   ├── area-check.ts
 │   │   │   ├── class-detail.ts
@@ -266,7 +277,8 @@ satellite-imagery-mcp-server/
 │   │   │   ├── reflectance.ts
 │   │   │   ├── slope.ts
 │   │   │   ├── stretch.ts
-│   │   │   └── sunlight.ts
+│   │   │   ├── sunlight.ts
+│   │   │   └── temperature.ts
 │   │   ├── reference/
 │   │   │   └── reference-tables.ts
 │   │   ├── selection/
@@ -374,10 +386,12 @@ satellite-imagery-mcp-server/
 │   │       │   ├── find-scenes.tool.test.ts
 │   │       │   ├── get-image.tool.test.ts
 │   │       │   ├── get-land-cover.tool.test.ts
+│   │       │   ├── landsat.tool.test.ts
 │   │       │   ├── list-reference.tool.test.ts
 │   │       │   ├── measure-area.figures.test.ts
 │   │       │   ├── measure-area.terrain.test.ts
-│   │       │   └── measure-area.tool.test.ts
+│   │       │   ├── measure-area.tool.test.ts
+│   │       │   └── save-picture.tool.test.ts
 │   │       ├── find-scenes/
 │   │       │   ├── list-notices.test.ts
 │   │       │   ├── list-request.test.ts
@@ -414,6 +428,7 @@ satellite-imagery-mcp-server/
 │   │   ├── catalog/
 │   │   │   ├── catalog-records.test.ts
 │   │   │   ├── catalog-service.test.ts
+│   │   │   ├── landsat.test.ts
 │   │   │   ├── oam-copies.test.ts
 │   │   │   ├── pass-grouping.test.ts
 │   │   │   ├── record-weight.test.ts
@@ -428,6 +443,7 @@ satellite-imagery-mcp-server/
 │   │   │   ├── earth-search-provider.test.ts
 │   │   │   ├── earth-search-records.test.ts
 │   │   │   ├── record-reader.test.ts
+│   │   │   ├── tiff-lzw.test.ts
 │   │   │   ├── utm-lattice.test.ts
 │   │   │   └── utm.test.ts
 │   │   ├── geo/
@@ -436,7 +452,11 @@ satellite-imagery-mcp-server/
 │   │   │   ├── grid.test.ts
 │   │   │   └── polygon-mask.test.ts
 │   │   ├── land-cover/
-│   │   │   └── land-cover-service.test.ts
+│   │   │   ├── land-cover-service.test.ts
+│   │   │   └── year-range.test.ts
+│   │   ├── noaa/
+│   │   │   ├── flight-catalog.test.ts
+│   │   │   └── flight-id.test.ts
 │   │   ├── pixels/
 │   │   │   ├── area-check.test.ts
 │   │   │   ├── class-detail.test.ts
@@ -463,7 +483,8 @@ satellite-imagery-mcp-server/
 │   │   │   ├── reflectance.test.ts
 │   │   │   ├── slope.test.ts
 │   │   │   ├── stretch.test.ts
-│   │   │   └── sunlight.test.ts
+│   │   │   ├── sunlight.test.ts
+│   │   │   └── temperature.test.ts
 │   │   ├── reference/
 │   │   │   └── reference-tables.test.ts
 │   │   ├── selection/

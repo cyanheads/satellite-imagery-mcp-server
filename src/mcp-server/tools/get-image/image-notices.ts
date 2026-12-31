@@ -16,6 +16,7 @@ import {
   listed,
   missingReleasesNotice,
   neverHereNotice,
+  noReleaseNotice,
   outOfRangeNotice,
   radarAdvice,
   SCATTERED_GAPS,
@@ -89,11 +90,11 @@ export function nothingNotices(
   if (searched.some(isPublisher)) {
     const scope = isLatest ? 'of this area' : `of this area near ${date}`;
     return [
-      `The searched OpenAerialMap catalog holds no ${listed(searched, 'disjunction')} image ${scope}.`,
+      noReleaseNotice(searched, scope),
       missingReleasesNotice(missingReleases),
       outOfRange,
       ...copiesNotices(copies),
-      `Call imagery_find_scenes with sources set to ${names} for the dates in the searched copy, or set source to auto.`,
+      `Call imagery_find_scenes with sources set to ${names} for the dates in the searched ${searched.includes('noaa') ? 'catalogs' : 'copy'}, or set source to auto.`,
     ];
   }
   const [has, it] = searched.length > 1 ? ['have', 'they have'] : ['has', 'it has'];
@@ -150,6 +151,9 @@ function cloudNotice(
   rejected: Found['rejected'],
   { choice, maxAreaCloud, requested, searchDays }: Asked,
 ): string | undefined {
+  if (pass.thermal && check.clear !== undefined && 100 - check.clear > maxAreaCloud) {
+    return `This Landsat pass has ${roundPercent(100 - check.clear)}% cloud, haze or shadow over valid temperature pixels. Choose another date for a clearer map.`;
+  }
   const cloudPercent = check.cloud ?? pass.sceneCloudPercent ?? 0;
   if (!isCloudJudged(pass.source) || cloudPercent <= maxAreaCloud) return;
   const cloud = cloudInWords(check, pass);
@@ -157,9 +161,11 @@ function cloudNotice(
 
   const isEveryCloudy =
     check.cloud !== undefined && rejected.every((other) => other.rejected === 'area_cloud');
-  const finding = isEveryCloudy
-    ? `Every pass checked had more than ${maxAreaCloud}% cloud over the area; this is the clearest.`
-    : `No pass that covers the area had ${maxAreaCloud}% cloud or less. This one has the most clear ground, with ${cloud}.`;
+  const finding = rejected.some((other) => other.uncertain)
+    ? `This pass has ${cloud}.`
+    : isEveryCloudy
+      ? `Every pass checked had more than ${maxAreaCloud}% cloud over the area; this is the clearest.`
+      : `No pass that covers the area had ${maxAreaCloud}% cloud or less. This one has the most clear ground, with ${cloud}.`;
   const canWiden = SOURCES[pass.source].kind === 'regular' && searchDays < LIMITS.maxSearchDays;
   return [finding, adviceOf([canWiden && 'raise search_days', radarAdvice(choice, requested.to)])]
     .filter(Boolean)
@@ -173,7 +179,9 @@ function coverNotice(
 ): string | undefined {
   const least = THRESHOLDS.usableCoverPercent;
   if (covers >= least) return;
-  const isRarelyCovered = rejected.every((other) => (other.check?.covers ?? 0) < least);
+  const isRarelyCovered = rejected.every(
+    (other) => !other.uncertain && (other.check?.covers ?? 0) < least,
+  );
   const finding =
     requested && isRarelyCovered
       ? `No pass covers ${least}% of the area; this one covers ${roundPercent(covers)}%.`

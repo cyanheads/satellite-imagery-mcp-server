@@ -9,6 +9,7 @@
       "MCP_TRANSPORT_TYPE": "stdio"
     },
     "env_vars": [
+      "IMAGERY_SAVE_DIR",
       "IMAGERY_GEOCODER_URL",
       "IMAGERY_CLAMP_LIMITS"
     ]

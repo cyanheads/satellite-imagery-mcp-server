@@ -11,6 +11,7 @@ beforeEach(() => {
   vi.resetModules();
   vi.stubEnv('IMAGERY_GEOCODER_URL', undefined);
   vi.stubEnv('IMAGERY_CLAMP_LIMITS', undefined);
+  vi.stubEnv('IMAGERY_SAVE_DIR', undefined);
 });
 
 afterEach(() => {
@@ -31,7 +32,7 @@ describe('getServerConfig', () => {
   });
 
   it('reads a blank value as not set', async () => {
-    const blank = { IMAGERY_GEOCODER_URL: '', IMAGERY_CLAMP_LIMITS: '' };
+    const blank = { IMAGERY_GEOCODER_URL: '', IMAGERY_CLAMP_LIMITS: '', IMAGERY_SAVE_DIR: '' };
     await expect(readConfig(blank)).resolves.toEqual(defaults);
   });
 
@@ -68,6 +69,13 @@ describe('getServerConfig', () => {
     expect(error).toMatchObject({
       code: JsonRpcErrorCode.ConfigurationError,
       message: expect.stringContaining(name),
+    });
+  });
+
+  it('keeps the configured picture directory, including spaces in its name', async () => {
+    await expect(readConfig({ IMAGERY_SAVE_DIR: 'My maps' })).resolves.toEqual({
+      ...defaults,
+      saveDir: 'My maps',
     });
   });
 

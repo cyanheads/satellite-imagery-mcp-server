@@ -39,7 +39,7 @@ export interface CropReading extends Omit<CropContent, 'format'> {
 /** Merged layers and the records they came from. */
 export interface MergedCrops {
   readonly stack: LayerStack;
-  /** Records that supply at least one pixel, in tile order. Where the service merged them itself, all that touch the grid. */
+  /** Records that supply at least one pixel, in tile order. */
   readonly suppliers: readonly CatalogRecord[];
 }
 
@@ -55,7 +55,8 @@ export async function readCrops(
   ctx: Context,
 ): Promise<MergedCrops> {
   const detail = classDetail(reading, grid, reading.classReads ?? 1);
-  const crops = planCrops(inTileOrder(records), grid, reading).flatMap((planned) =>
+  const ordered = inTileOrder(records);
+  const crops = planCrops(ordered, grid).flatMap((planned) =>
     blocksWithin(planned.window, Math.floor(LIMITS.maxPicturePx / detail)).map(
       (window): PlannedCrop => ({ ...planned, window }),
     ),
@@ -65,17 +66,16 @@ export async function readCrops(
     const { rank, window } = planned;
     const crop = await fetchPlanned(planned, grid, reading, detail, shared, ctx);
     if (!crop) return;
-    const offset = reading.asStored ? 0 : (planned.records[0]?.offset ?? 0);
+    const offset = reading.asStored ? 0 : (planned.record.offset ?? 0);
     mosaic.add({ ...unpackCrop(reading, crop, offset), rank, window });
   });
   const ranks = new Set(mosaic.suppliers());
-  const used = crops.filter(({ rank }) => ranks.has(rank)).flatMap((planned) => planned.records);
-  return { stack: mosaic.stack(), suppliers: [...new Set(used)] };
+  return { stack: mosaic.stack(), suppliers: ordered.filter((_, rank) => ranks.has(rank)) };
 }
 
 /** The layers of one planned crop, with the class layer read `detail` times as fine and brought back to the window. */
 async function fetchPlanned(
-  { records, window }: PlannedCrop,
+  { record, window }: PlannedCrop,
   grid: Grid,
   reading: CropReading,
   detail: number,
@@ -86,7 +86,7 @@ async function fetchPlanned(
   const fetchLayers = async (part: readonly LayerName[], times: number) => {
     const size = { ...window, height: window.height * times, width: window.width * times };
     const content = { ...reading, format: 'npy', layers: part } as const;
-    const url = cropUrl({ records, window: size }, grid, content);
+    const url = cropUrl({ record, window: size }, grid, content);
     // The files of releases and uploads differ in their bands, and the catalog does not say how.
     const isPhotograph =
       SOURCES[source].catalog === 'hot_openaerialmap' && part.every((layer) => layer === 'visual');

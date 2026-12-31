@@ -21,6 +21,7 @@ export function sourceGroups(
   if (choice === 'disaster_release') return [PUBLISHERS];
   if (choice !== 'auto') return [[choice]];
   if (view === 'radar') return [['sentinel-1']];
+  if (view === 'temperature') return [['landsat']];
   return earliestDay >= DATES.autoSentinel2From ? [['sentinel-2'], ['landsat']] : [['landsat']];
 }
 

@@ -20,7 +20,7 @@ import { roundPercent } from '@/mcp-server/tools/shared/outputs.js';
 import { neverHereNotice, SCATTERED_GAPS } from '@/mcp-server/tools/shared/picture-notices.js';
 import { unreadNotices } from '@/mcp-server/tools/shared/terrain.js';
 import { roundBox } from '@/services/geo/box.js';
-import { DATES, THRESHOLDS } from '@/services/reference/reference-tables.js';
+import { DATES, THRESHOLDS, TIER_WARNING } from '@/services/reference/reference-tables.js';
 import type { Measure, Pass, SceneSource } from '@/services/types.js';
 
 /** What the notice is written from. */
@@ -74,6 +74,7 @@ export function seriesNotice(facts: NoticeFacts): string[] {
     recordFragment(facts, rows),
     comparisonFragment(facts, rows),
     sensorFragment(rows),
+    rows.some(({ pass }) => pass.tier) && TIER_WARNING,
   ].filter((fragment) => typeof fragment === 'string');
 }
 
@@ -89,9 +90,12 @@ function nextFragment({
   if (!nextStart || !first || !last) return;
   const covered = first === last ? first : `${first} to ${last}`;
   // `auto` goes by the year of `start`, so a later start can stand for another satellite.
-  const keep = isAutoSource && autoSource(nextStart) !== source ? ` and source ${source}` : '';
+  const keep =
+    isAutoSource && measure !== 'surface_temperature' && autoSource(nextStart) !== source
+      ? ` and source ${source}`
+      : '';
   const whole =
-    measure === 'snow'
+    measure === 'snow' || measure === 'surface_temperature'
       ? ''
       : ` For the change over the whole series, pass its first and last scene_id to imagery_compare_dates as before and after, with change ${measure}.`;
   const reach = change ? ` first_to_last covers this call alone.${whole}` : '';
@@ -100,6 +104,7 @@ function nextFragment({
 
 function noRowsFragment({
   every,
+  measure,
   minClear,
   newest,
   result: { finished },
@@ -108,11 +113,14 @@ function noRowsFragment({
   source,
 }: NoticeFacts): string | undefined {
   const orLandsat = source === 'sentinel-2' ? ', or set source to landsat' : '';
+  if (finished.some(({ outcome }) => outcome.kind === 'gap' && outcome.incomplete)) return;
   // Failed reads, and a source that began later, have a fragment of their own.
   const reasons = finished.flatMap(({ outcome }) =>
     outcome.kind === 'gap' && outcome.reason !== 'read_failed' ? [outcome.reason] : [],
   );
   if (reasons.length === 0 && (finished.length > 0 || sourceFrom)) return;
+  if (measure === 'surface_temperature')
+    return 'No Landsat pass provided enough clear ground with valid surface temperatures. Try other dates or a smaller area. L2SR records lack the temperature band.';
   if (reasons.every((reason) => reason === 'no_pass')) {
     if (newest && !newest.has(source)) {
       const [other] = SERIES_SOURCES.filter((one) => newest.has(one));
@@ -144,12 +152,17 @@ function failedFragment({ result: { finished }, source }: NoticeFacts): string |
   // Two passes of one day have the same label.
   const labels = new Set(
     finished.flatMap(({ entry, outcome }) =>
-      outcome.kind === 'gap' && outcome.reason === 'read_failed' ? [entry.label] : [],
+      outcome.kind === 'gap' && (outcome.reason === 'read_failed' || outcome.incomplete)
+        ? [entry.label]
+        : [],
     ),
   );
   const [first] = labels;
   if (!first) return;
-  return `The images of ${[...labels].join(', ')} could not be read. Call again with source ${source} and start and end set to ${labels.size === 1 ? first : 'one of them'} to try once more.`;
+  const subject = finished.some(({ outcome }) => outcome.kind === 'gap' && outcome.incomplete)
+    ? 'Some images'
+    : 'The images';
+  return `${subject} of ${[...labels].join(', ')} could not be read. Call again with source ${source} and start and end set to ${labels.size === 1 ? first : 'one of them'} to try once more.`;
 }
 
 function startFragment({
@@ -235,7 +248,12 @@ function withinSeasonNotice(
   const earliest = placed[0];
   const latest = placed.at(-1);
   if (!earliest || !latest || latest.day - earliest.day <= SAME_WEEKS_DAYS) return;
-  const subject = measure === 'snow' ? 'Snow cover' : 'Greenness';
+  const subject =
+    measure === 'snow'
+      ? 'Snow cover'
+      : measure === 'surface_temperature'
+        ? 'Surface temperature'
+        : 'Greenness';
   return `Within the season the passes lie up to ${latest.day - earliest.day} days apart, from ${earliest.date} to ${latest.date}. ${subject} changes in that time, so narrow season to compare like with like.`;
 }
 

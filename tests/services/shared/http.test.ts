@@ -3,6 +3,7 @@
  * @module tests/services/shared/http.test
  */
 
+import { gzipSync } from 'node:zlib';
 import { z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode, McpError } from '@cyanheads/mcp-ts-core/errors';
 import { createMockContext } from '@cyanheads/mcp-ts-core/testing';
@@ -34,6 +35,7 @@ import {
   stallAfter,
   status,
 } from '../../helpers/fake-network.js';
+import { runWithFiles } from '../../helpers/file-clock.js';
 import { npyFile, npyWithHeader } from '../../helpers/npy.js';
 
 const SEARCH = 'planetarycomputer.microsoft.com/api/stac/v1/search';
@@ -211,6 +213,15 @@ describe('getJson', () => {
     expect(startsOf(SEARCH)).toEqual([0, 4000]);
   });
 
+  it('preserves an explicit zero wait after the final failed attempt', async () => {
+    network.on(SEARCH, status(429, { 'Retry-After': '0' }));
+    const { error } = await runToEnd(() => search());
+    expect(network.sent).toHaveLength(3);
+    expect(error).toMatchObject({
+      data: { reason: 'source_unavailable', status: 429, retryAfter: 0 },
+    });
+  });
+
   it.each([
     ['seconds', '40'],
     ['a date', 'Wed, 23 Dec 2026 12:00:40 GMT'],
@@ -239,7 +250,24 @@ describe('getJson', () => {
     expect(startsOf(SEARCH)).toEqual([0, 4000, 4000]);
   });
 
-  it.each([400, 401, 403, 404, 422])(
+  it.each([401, 403])('reports HTTP %i from imagery as unavailable without retry', async (code) => {
+    network.on(SEARCH, status(code));
+    network.on(CROP, status(code));
+    for (const work of [() => search(), () => read({ kind: 'check' }), () => read()]) {
+      const { error } = await runToEnd(async () => await work());
+      expect(error).toMatchObject({
+        code: JsonRpcErrorCode.ServiceUnavailable,
+        data: {
+          host: 'planetarycomputer.microsoft.com',
+          status: code,
+          reason: 'source_unavailable',
+        },
+      });
+    }
+    expect(network.sent).toHaveLength(3);
+  });
+
+  it.each([400, 404, 422])(
     'reports HTTP %i as a fault of this server and does not ask again',
     async (code) => {
       network.on(SEARCH, status(code));
@@ -550,18 +578,40 @@ describe('the length of a body', () => {
   });
 
   it('is counted unpacked: the length stated for a packed body is another one', async () => {
-    const headers = { 'Content-Encoding': 'br', 'Content-Length': '60000000' };
-    const start = new TextEncoder().encode('{"count": 4}');
-    network.on(SEARCH, longBody(1000, { headers, start }).reply);
+    const headers = { 'Content-Encoding': 'gzip', 'Content-Length': '60000000' };
+    const answer = '{"count": 4}';
+    // Node's fetch returns decoded bytes. On Bun the framework asks for the wire bytes.
+    network.on(
+      SEARCH,
+      ({ headers: sent }) =>
+        new Response(sent.has('accept-encoding') ? gzipSync(answer) : answer, { headers }),
+    );
     await expect(search()).resolves.toEqual({ count: 4 });
 
+    // Count bytes pulled at the decoded boundary. A compressor can read ahead by megabytes.
     const long = longBody(60_000_000, {
-      headers: { 'Content-Encoding': 'br', 'Content-Length': '9000' },
+      headers: { 'Content-Encoding': 'identity', 'Content-Length': '9000' },
     });
     network.on(SEARCH, long.reply);
     const { error } = await runToEnd(() => search());
     expect(error).toMatchObject(failed);
     expect(long.taken()).toBeLessThanOrEqual(50_000_000 + AHEAD);
+  });
+
+  it('refuses a compressed range that expands past the requested bytes', async () => {
+    const expanded = new Uint8Array(101);
+    const packed = gzipSync(expanded);
+    network.on(
+      CROP,
+      ({ headers }) =>
+        new Response(headers.has('accept-encoding') ? packed : expanded, {
+          status: 206,
+          headers: { 'Content-Encoding': 'gzip', 'Content-Length': String(packed.length) },
+        }),
+    );
+    const { error } = await runWithFiles(() => read({ headers: { Range: 'bytes=50-149' } }));
+    expect(error).toMatchObject(failed);
+    expect(network.sent).toHaveLength(1);
   });
 
   it('of the geocoder has the same bound and the reason of a lookup', async () => {

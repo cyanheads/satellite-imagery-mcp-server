@@ -1,5 +1,5 @@
 /**
- * @fileoverview The `imagery_measure_area` tool: vegetation, open water, or snow over an area through time, one real pass per row.
+ * @fileoverview The `imagery_measure_area` tool: vegetation, open water, snow or surface temperature through time, one real pass per row.
  * @module mcp-server/tools/definitions/measure-area.tool
  */
 
@@ -44,6 +44,7 @@ import {
   roundPercent,
   roundPixelM,
   SHARED_ERRORS,
+  TierSchema,
 } from '@/mcp-server/tools/shared/outputs.js';
 import { yearsText } from '@/mcp-server/tools/shared/years-text.js';
 import { measureGrid } from '@/services/geo/grid.js';
@@ -64,6 +65,11 @@ import { startCallBudget } from '@/services/shared/call-budget.js';
 import type { WaterRecord } from '@/services/types.js';
 
 const RowSchema = z.object({
+  tier: TierSchema,
+  mean_c: z.number().optional().describe('Mean surface temperature in °C.'),
+  median_c: z.number().optional().describe('Median surface temperature in °C.'),
+  p10_c: z.number().optional().describe('10th percentile of surface temperature in °C.'),
+  p90_c: z.number().optional().describe('90th percentile of surface temperature in °C.'),
   period: z.string().describe('The pass date, month, or year.'),
   date: z.string().describe('UTC date of the pass measured.'),
   scene_id: z
@@ -99,7 +105,7 @@ const GapSchema = z.object({
   reason: z
     .enum(GAP_REASONS)
     .describe(
-      `Why it has no row. no_pass: no pass over the area. too_cloudy: the clearest pass read was clear over less of the area than min_clear_percent; a month or a year has up to ${LIMITS.periodChecks} passes read, those with the least cloud by the provider's figure. partial_cover: the best pass covers under ${THRESHOLDS.usableCoverPercent}% of the area. damaged: the file holds no usable values. read_failed: the image service did not deliver it.`,
+      `Why it has no row. no_pass: no pass with the required bands over the area. too_cloudy: clear, valid pixels fell short of min_clear_percent. Up to ${LIMITS.periodChecks} passes are checked per month or year, starting with the least cloud by the provider's figure. partial_cover: the best pass covers under ${THRESHOLDS.usableCoverPercent}% of the area. damaged: the file holds no usable values. read_failed: the image service did not deliver it.`,
     ),
   best_clear_percent: z
     .number()
@@ -109,6 +115,12 @@ const GapSchema = z.object({
 
 const FirstToLastSchema = z.object({
   from: z.string().describe('Date of the first row.'),
+  median_change_c: z
+    .number()
+    .optional()
+    .describe(
+      'Last median surface temperature minus first in °C on pixels valid and clear in both passes.',
+    ),
   to: z.string().describe('Date of the last row.'),
   common_clear_percent: z
     .number()
@@ -156,7 +168,7 @@ const WaterRecordSchema = z.object({
 /** Measures vegetation, open water, or snow through time. */
 export const measureAreaTool = tool('imagery_measure_area', {
   description:
-    'Measure vegetation, open water, or snow over an area through time, one row per satellite pass, month, or year. Each row is one real pass with its date, how much of the area was clear, and the measured value; cloudy periods are listed as gaps. Set every to year with a season such as 7-8 to compare the same months across years, back to 1982. For open_water the result also carries the 1984 to 2020 surface water record of the same area.',
+    'Measure vegetation, open water, snow or surface temperature over time. Each row gives one pass, its date, the clear share of the area and its measured values. Cloudy periods appear as gaps. Set every to year with a season such as 7-8 to compare the same months across years, back to 1982. For open_water the result includes the 1984 to 2020 surface water record.',
   annotations: { readOnlyHint: true, openWorldHint: true },
   auth: ['tool:imagery_measure_area:read'],
   input: z.object({
@@ -164,7 +176,7 @@ export const measureAreaTool = tool('imagery_measure_area', {
     measure: z
       .enum(MEASURES)
       .describe(
-        'vegetation: greenness index (NDVI). open_water: square kilometers of open water. snow: square kilometers of snow and ice.',
+        'vegetation gives NDVI. open_water and snow give square kilometers. surface_temperature gives Landsat ground surface temperatures at overpass time in °C, which can differ from air temperatures.',
       ),
     start: DateTextSchema.describe(
       'First day (YYYY-MM-DD), month (YYYY-MM), or year (YYYY). With every: year only its year counts.',
@@ -182,7 +194,7 @@ export const measureAreaTool = tool('imagery_measure_area', {
       z.number().min(1).max(100).default(LIMITS.defaultMinClearPercent),
     ).describe('Least clear share of the area for a row, in percent.'),
     source: blank(z.enum(['auto', ...SERIES_SOURCES]).default('auto'), SOURCE_ALIASES).describe(
-      `auto (default) uses Landsat for the whole series when it starts before ${DATES.landsatSeriesBeforeYear}, otherwise Sentinel-2.`,
+      `auto (default) uses Landsat for surface_temperature and series starting before ${DATES.landsatSeriesBeforeYear}, otherwise Sentinel-2. Only Landsat supports surface_temperature.`,
     ),
     max_points: blank(z.number().int().min(1).default(LIMITS.defaultPoints)).describe(
       `Periods to work through in this call, oldest first. Default ${LIMITS.defaultPoints}; a larger value than ${LIMITS.maxPoints} is lowered to ${LIMITS.maxPoints} and says so. next_start continues the series.`,
@@ -239,8 +251,15 @@ export const measureAreaTool = tool('imagery_measure_area', {
     },
     SHARED_ERRORS.over_limit,
     {
+      reason: 'measure_not_available',
+      code: JsonRpcErrorCode.ValidationError,
+      when: 'surface_temperature was requested from sentinel-2.',
+      recovery: 'Set source to landsat or auto for surface_temperature.',
+    },
+    {
       ...SHARED_ERRORS.source_unavailable,
-      recovery: 'Retry shortly, or set source to landsat or sentinel-2, whichever was not used.',
+      recovery:
+        'Retry shortly. For measures other than surface_temperature, set source to landsat or sentinel-2, whichever was not used.',
     },
     SHARED_ERRORS.deadline_exceeded,
     SHARED_ERRORS.server_busy,
@@ -265,12 +284,22 @@ export const measureAreaTool = tool('imagery_measure_area', {
     }
     const window = seriesWindow(input.start, input.end);
     const points = applyCap('max_points', input.max_points, LIMITS.maxPoints);
-    const source = input.source === 'auto' ? autoSource(window.from) : input.source;
+    const thermal = measure === 'surface_temperature';
+    if (thermal && input.source === 'sentinel-2')
+      throw ctx.fail(
+        'measure_not_available',
+        'sentinel-2 has no thermal band. Use landsat for surface_temperature.',
+      );
+    const source = thermal
+      ? 'landsat'
+      : input.source === 'auto'
+        ? autoSource(window.from)
+        : input.source;
     const { bands, pixelM } = measureInput(measure, source);
 
     const work = await unlessTimeIsUp(budget, async () => {
       const area = await getServices().areas.resolve(input, budget, ctx);
-      const wanted = { area, every, most: points.value, season, source, window };
+      const wanted = { area, every, most: points.value, season, source, window, thermal };
       const series = await findSeries(wanted, budget, ctx);
       const measured = measuredArea(area, measureGrid(area, pixelM));
       const minClear = input.min_clear_percent;
@@ -278,7 +307,7 @@ export const measureAreaTool = tool('imagery_measure_area', {
       const result = await measureSeries(series.entries, request, budget, ctx);
       // Without any pass, the advice depends on whether the area has one at another date.
       const isEmpty = series.entries.every(({ passes }) => passes.length === 0);
-      const newest = isEmpty ? await newestPasses(area, budget, ctx) : undefined;
+      const newest = isEmpty && !thermal ? await newestPasses(area, budget, ctx) : undefined;
       ctx.signal.throwIfAborted();
       return { area, measured, newest, result, series };
     });
@@ -298,7 +327,10 @@ export const measureAreaTool = tool('imagery_measure_area', {
       result.unfinished !== undefined ||
       (measure === 'open_water' && !waterRecord) ||
       (terrain !== undefined && terrain.missing.length > 0) ||
-      finished.some(({ outcome }) => outcome.kind === 'gap' && outcome.reason === 'read_failed');
+      finished.some(
+        ({ outcome }) =>
+          outcome.kind === 'gap' && (outcome.reason === 'read_failed' || outcome.incomplete),
+      );
     if (isMissingPart) ctx.enrich({ complete: false });
 
     const isAutoSource = input.source === 'auto';
@@ -338,7 +370,9 @@ export const measureAreaTool = tool('imagery_measure_area', {
         ...(method.threshold && { threshold: method.threshold }),
         pixel_m: roundPixelM(measured.grid.pixelM),
         scene_ids: rows.map(({ pass }) => pass.sceneId),
-        caveat: method.caveat,
+        caveat: thermal
+          ? `${method.description} ${method.counted} ${method.caveat}`
+          : method.caveat,
         credits: [
           ...new Set([
             ...(credit ? [credit] : []),
@@ -411,7 +445,15 @@ function seriesWindow(start: string, end: string | undefined): Days {
 function rowOutput({ entry, outcome }: FinishedEntry): z.infer<typeof RowSchema>[] {
   if (outcome.kind !== 'row') return [];
   const { date, figures, pass } = outcome;
-  return [{ period: entry.label, date, scene_id: pass.sceneId, ...figures }];
+  return [
+    {
+      period: entry.label,
+      date,
+      scene_id: pass.sceneId,
+      ...(pass.tier && { tier: pass.tier }),
+      ...figures,
+    },
+  ];
 }
 
 function gapOutput({ entry, outcome }: FinishedEntry): z.infer<typeof GapSchema>[] {
@@ -468,6 +510,7 @@ function changeText(change: FirstToLast | undefined): string[] {
       to,
       common_clear_percent,
       ...(median_change !== undefined && { median_change }),
+      ...(change.median_change_c !== undefined && { median_change_c: change.median_change_c }),
       ...(change_km2 !== undefined && { from_km2, to_km2, change_km2 }),
     }),
   ];

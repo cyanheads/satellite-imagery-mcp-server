@@ -13,11 +13,12 @@ import {
   LIMITS,
   SCENE_SOURCES,
   SOURCES,
+  THRESHOLDS,
 } from '@/services/reference/reference-tables.js';
 import { getServices } from '@/services/registry.js';
 import { coverByOutline, nearestFirst, partReached } from '@/services/selection/pass-order.js';
 import type { CallBudget } from '@/services/shared/call-budget.js';
-import type { PassSearch, ResolvedArea, SceneSource } from '@/services/types.js';
+import type { Pass, PassSearch, ResolvedArea, SceneSource, SeenPass } from '@/services/types.js';
 
 /** What the lookup found: passes nearest the date first, and the sources that did not answer. */
 export type SharperLookup = Pick<PassSearch, 'failed' | 'passes'>;
@@ -50,22 +51,42 @@ export function missingSharperNotice(lookup: SharperLookup | undefined): string 
   const missing = lookup?.failed ?? SHARP_SOURCES;
   if (missing.length === 0) return;
   const names = listed(missing, 'conjunction');
+  if (lookup && missing.includes('noaa'))
+    return `The sharper image search of ${names} was incomplete. Call imagery_find_scenes with sources set to ${names} to retry.`;
   return `Sharper images from ${names} are not listed, because the lookup did not finish. Call imagery_find_scenes with sources set to ${names} for them.`;
 }
 
-/** The nearest image of each source whose pixels are finer than the size given in meters, with the part of the area its outline reaches. */
-export function sharperThan(pixelM: number, { passes }: SharperLookup, area: ResolvedArea) {
-  const finer = passes.filter(({ nativeM }) => nativeM < pixelM);
-  return SHARP_SOURCES.flatMap((source) => finer.find((pass) => pass.source === source) ?? [])
+/** Passes are nearest first. Stop weighing a source once a finer pass covers enough. */
+export function sharperThan(
+  pixelM: number,
+  { passes }: SharperLookup,
+  area: ResolvedArea,
+  rejected: readonly SeenPass[] = [],
+) {
+  const emptyFlights = new Set(
+    rejected
+      .filter(({ pass, check }) => pass.source === 'noaa' && check?.covers === 0)
+      .map(({ pass }) => pass.sceneId),
+  );
+  const best = new Map<SceneSource, { pass: Pass; cover: number }>();
+  for (const pass of passes) {
+    if (pass.nativeM >= pixelM || emptyFlights.has(pass.sceneId)) continue;
+    const previous = best.get(pass.source);
+    if (previous && previous.cover >= THRESHOLDS.usableCoverPercent) continue;
+    const cover = coverByOutline(pass, area);
+    if (roundPercent(cover) > 0 && (!previous || cover > previous.cover))
+      best.set(pass.source, { pass, cover });
+  }
+  return SHARP_SOURCES.flatMap((source) => best.get(source) ?? [])
     .slice(0, LIMITS.maxSharper)
-    .map((pass) => {
+    .map(({ pass, cover }) => {
       const { license, nativeM, sceneId, takenAt } = pass;
-      const part = partReached(pass, area);
+      const part = pass.source !== 'noaa' && partReached(pass, area);
       return {
         scene_id: sceneId,
         date: utcDay(takenAt),
         m_per_px: roundPixelM(nativeM),
-        covers_area_percent: roundPercent(coverByOutline(pass, area)),
+        covers_area_percent: roundPercent(cover),
         ...(part && { covers_bbox: [...part] }),
         license,
         non_commercial: isNonCommercial(license),

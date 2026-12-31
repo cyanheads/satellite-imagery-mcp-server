@@ -13,7 +13,7 @@ import {
   pageNotices,
   sourcesAfter,
 } from '@/mcp-server/tools/find-scenes/list-notices.js';
-import { readListRequest } from '@/mcp-server/tools/find-scenes/list-request.js';
+import { type ListRequest, readListRequest } from '@/mcp-server/tools/find-scenes/list-request.js';
 import { nearestCall } from '@/mcp-server/tools/find-scenes/nearest-call.js';
 import { clearestFirst, readPage } from '@/mcp-server/tools/find-scenes/read-page.js';
 import {
@@ -63,6 +63,7 @@ import { getServices } from '@/services/registry.js';
 import { settledLookup, startBeside } from '@/services/selection/beside.js';
 import { partReached } from '@/services/selection/pass-order.js';
 import { startCallBudget } from '@/services/shared/call-budget.js';
+import { failureReason } from '@/services/shared/http.js';
 import type { Publisher, SceneFile, SceneSource } from '@/services/types.js';
 
 /** Lists the passes over one area. */
@@ -80,7 +81,7 @@ export const findScenesTool = tool('imagery_find_scenes', {
     sources: blank(
       z.array(blank(SceneSourceSchema, SOURCE_ALIASES)).max(SCENE_SOURCES.length).optional(),
     ).describe(
-      'Sources to list: sentinel-2, landsat, sentinel-1, naip, vantor, maxar, planet, openaerialmap. Default all but sentinel-1. For disaster images, name vantor, maxar, and planet.',
+      'Sources to list include sentinel-2, landsat, sentinel-1, naip, openaerialmap and the disaster publishers vantor, maxar, planet and noaa. Default all but sentinel-1.',
     ),
     max_area_cloud: blank(z.number().min(0).max(100).optional()).describe(
       'Leave out passes with more cloud than this over the area, in percent. Passes without a measured figure stay in and say so.',
@@ -135,7 +136,7 @@ export const findScenesTool = tool('imagery_find_scenes', {
           area_checked: z
             .boolean()
             .describe(
-              'False when this pass was not read over the area, because the time ran out or the image service failed.',
+              `False when the read ran out of time, the service failed, or a NOAA flight needed more than ${LIMITS.noaaTiles} tiles.`,
             ),
           files: z
             .array(FileSchema)
@@ -202,7 +203,7 @@ export const findScenesTool = tool('imagery_find_scenes', {
     const showFiles = input.include_files || assetFilter !== undefined;
     const sceneIds = [...new Set(input.scene_ids?.map((id) => id.trim()))];
     // Named passes replace everything a list is made from.
-    const request = sceneIds.length === 0 ? readListRequest(input) : undefined;
+    let request = sceneIds.length === 0 ? readListRequest(input) : undefined;
     const limit = request
       ? applyCap('limit', input.limit, LIMITS.maxScenesPerPage)
       : { value: sceneIds.length };
@@ -210,14 +211,16 @@ export const findScenesTool = tool('imagery_find_scenes', {
     try {
       const area = await areas.resolve(input, budget, ctx);
       using newest = startBeside(budget, (own) => catalog.latestBySource(area, own, ctx));
+      const search = (selection: ListRequest) =>
+        findInPeriod(selection, { cursor, limit: limit.value, maxAreaCloud }, area, budget, ctx);
       const found = request
-        ? await findInPeriod(
-            request,
-            { cursor, limit: limit.value, maxAreaCloud },
-            area,
-            budget,
-            ctx,
-          )
+        ? await search(request).catch((error: unknown) => {
+            if (!cursor || input.sources || failureReason(error) !== 'cursor_mismatch') throw error;
+            // A list started before NOAA joined the defaults must finish with its original sources.
+            const sources = SCENE_SOURCES.filter((id) => id !== 'sentinel-1' && id !== 'noaa');
+            request = readListRequest({ ...input, sources });
+            return search(request);
+          })
         : await findByName(sceneIds, area, budget, ctx);
       if (!request && found.total === 0) {
         throw ctx.fail(
@@ -250,7 +253,7 @@ export const findScenesTool = tool('imagery_find_scenes', {
         emptyPeriod &&
           nearestCall(
             sourcesAfter(emptyPeriod, emptySources, latest),
-            emptyPeriod.to,
+            emptyPeriod,
             area,
             budget,
             ctx,
@@ -260,7 +263,7 @@ export const findScenesTool = tool('imagery_find_scenes', {
       const availableBySource = new Map<SceneSource, Map<string, string>>();
       const scenes = orderedRows.map(({ check, pass }) => {
         // An image of one street leaves no pixel on the grid of a city, so its outline tells where it is.
-        const part = check?.covers === 0 && partReached(pass, area);
+        const part = check?.covers === 0 && pass.source !== 'noaa' && partReached(pass, area);
         const rawFiles = showFiles ? catalog.files(pass) : undefined;
         if (rawFiles && assetFilter)
           recordAvailableAssets(availableBySource, pass.source, rawFiles);
@@ -274,9 +277,10 @@ export const findScenesTool = tool('imagery_find_scenes', {
       const notices = [
         limit.notice,
         cutPlaceNotice(area),
-        emptyPeriod
-          ? emptyNotice(emptyPeriod, emptySources, latest, next, missingReleases)
+        emptyPeriod && emptySources.length > 0
+          ? emptyNotice(emptyPeriod, emptySources, latest, next, missingReleases, maxAreaCloud)
           : undefined,
+        emptyPeriod && cursor ? 'Leave out cursor when changing the search.' : undefined,
         ...foundNotices(found, sources),
         ...pageNotices(page, {
           hasNextPage,

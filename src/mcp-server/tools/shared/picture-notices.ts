@@ -14,6 +14,7 @@ import type {
   Pass,
   ResolvedArea,
   SceneSource,
+  SeenPass,
   ServedBy,
   SourceChoice,
   View,
@@ -21,6 +22,35 @@ import type {
 
 /** Parts of a notice. The ones that do not apply are `undefined`. */
 export type Fragments = (string | undefined)[];
+
+/** Count attempted reads only. A file known to be missing has a conclusive answer. */
+export function failedReadNotice(
+  failed: readonly SeenPass[],
+  side?: 'before' | 'after',
+  disaster = false,
+): string | undefined {
+  if (!failed.length) return;
+  const where = side ? ` for ${side}` : '';
+  const what = disaster ? 'disaster ' : '';
+  const limit = failed.filter((pass) => pass.uncertain === 'noaa_tile_limit').length;
+  const count = failed.length - limit;
+  return [
+    count &&
+      `${count} ${what}${count === 1 ? 'pass' : 'passes'}${where} could not be checked. Retry to include ${count === 1 ? 'it' : 'them'}.`,
+    limit &&
+      `${limit} NOAA ${limit === 1 ? 'flight' : 'flights'}${where} needed more than ${LIMITS.noaaTiles} tiles. Pass a smaller bbox.`,
+  ]
+    .filter(Boolean)
+    .join(' ');
+}
+
+/** A catalog can return some flights even when a refresh fails. */
+export function incompleteSearchNotice(
+  failed: readonly SceneSource[] | undefined,
+): string | undefined {
+  if (!failed?.length) return;
+  return `The search of ${listed(failed, 'conjunction')} was incomplete. Retry to check for more passes.`;
+}
 
 /** A picture this many times coarser than the sensor hides detail that a smaller area would show. */
 const COARSE_TIMES = 4;
@@ -63,6 +93,8 @@ export function cutPlaceNotice({ adjusted }: Pick<ResolvedArea, 'adjusted'>): st
 
 /** Data of the failure for a named pass without pixels on the grid of an area. An upload of one street is lost in the area of a city, so its own box is the way to see it. Empty for a pass whose outline runs over the whole area. */
 export function reachedPartHint(pass: Pass, area: ResolvedArea): { recovery?: { hint: string } } {
+  // A NOAA tile can be transparent throughout its intersection with the area.
+  if (pass.source === 'noaa') return {};
   const part = partReached(pass, area);
   if (!part) return {};
   const hint = `The outline of this image reaches only a part of the area. Pass bbox as [${part.join(', ')}], without the other area fields, to see that part, or take another scene_id from imagery_find_scenes.`;
@@ -176,7 +208,19 @@ export function missingReleasesNotice(missing: readonly MissingRelease[]): strin
   return `${heading}: ${shown.join(', ')}${more}.`;
 }
 
-/** Says that sources have no image of an area, and where they do have some. Non-publishers keep "at any date"; disaster publishers scope the statement to the searched OpenAerialMap catalog. */
+/** Scope a publisher miss to the archive searched. NOAA's own flights are independent of the OpenAerialMap copy. */
+export function noReleaseNotice(sources: readonly SceneSource[], scope: string): string {
+  const copied = sources.filter((source) => SOURCES[source].catalog === 'hot_openaerialmap');
+  return [
+    copied.length &&
+      `The searched OpenAerialMap catalog holds no ${listed(copied, 'disjunction')} image ${scope}.`,
+    sources.includes('noaa') && `The NOAA flight index lists no image ${scope}.`,
+  ]
+    .filter(Boolean)
+    .join(' ');
+}
+
+/** Says that sources have no image of an area, and where they do have some. */
 export function neverHereNotice(
   sources: readonly SceneSource[],
   missingReleases: readonly MissingRelease[] = [],
@@ -193,7 +237,7 @@ export function neverHereNotice(
   if (publishers.length > 0) {
     const missing = missingReleasesNotice(missingReleases);
     parts.push(
-      `The searched OpenAerialMap catalog holds no ${listed(publishers, 'disjunction')} image of this area. ${coverageSentence(publishers)}${missing ? ` ${missing}` : ''}`,
+      `${noReleaseNotice(publishers, 'of this area')} ${coverageSentence(publishers)}${missing ? ` ${missing}` : ''}`,
     );
   }
   return parts.join(' ');

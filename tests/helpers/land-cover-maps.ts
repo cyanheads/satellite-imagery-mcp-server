@@ -13,10 +13,14 @@
  * @module tests/helpers/land-cover-maps
  */
 
+import { utmForward } from '@/services/earth-search/utm.js';
 import type { Bbox } from '@/services/types.js';
-import { catalogOf, type Item, PLANETARY } from './catalog.js';
+import { catalogOf, type Item } from './catalog.js';
+import { cogFile, openFile } from './cog.js';
 import type { FakeNetwork, Reply } from './fake-network.js';
-import { type AskedCrop, cropIn, PLANETARY_CROPS, renderer } from './renderer.js';
+
+export const IMPACT = 'api.impactobservatory.com/stac-aws/search';
+export const MAP_FILES = 'io-10m-annual-lulc.s3.us-west-2.amazonaws.com/*';
 
 /** A box on the shore of the Albufera, Spain: 4.00 km by 0.25 km, 400 by 25 cells of 10 m, 1.00 square kilometer. One percent of its length is 4 columns and 0.01 square kilometers. */
 export const SHORE: Bbox = [-0.36, 39.34, -0.3136, 39.342252];
@@ -45,7 +49,12 @@ const ZONE_30S = [-6.31955, 31.96459, 0.31955, 40.03866];
 export function mapTile(zone: string, year: number, bbox: readonly number[] = ZONE_30S): Item {
   return {
     id: `${zone}-${year}`,
-    collection: 'io-lulc-annual-v02',
+    collection: 'io-10m-annual-lulc',
+    assets: {
+      supercell: {
+        href: `https://${year < 2023 ? 's3.us-west-2.amazonaws.com/io-10m-annual-lulc' : MAP_FILES.slice(0, -2)}/${zone}_${year}.tif`,
+      },
+    },
     bbox: [...bbox],
     properties: {
       start_datetime: `${year}-01-01T00:00:00Z`,
@@ -58,29 +67,62 @@ export function mapTile(zone: string, year: number, bbox: readonly number[] = ZO
 export function serveMaps(
   network: FakeNetwork,
   years: Readonly<Record<number, Strips | Reply>>,
-  [west, , east]: Bbox = SHORE,
+  bbox: Bbox = SHORE,
 ): void {
   const maps = new Map(Object.entries(years));
-  network.on(PLANETARY, catalogOf([...maps.keys()].map((year) => mapTile('30S', Number(year)))));
-  const brush = renderer(({ item }, longitude) => {
-    const map = maps.get(yearOf(item));
-    return typeof map === 'object'
-      ? codeAt(map, (100 * (longitude - west)) / (east - west))
-      : undefined;
-  });
-  network.on(PLANETARY_CROPS, (request) => {
-    const map = maps.get(yearOf(cropIn(request).items[0]));
-    return (typeof map === 'function' ? map : brush)(request);
-  });
+  network.on(IMPACT, catalogOf([...maps.keys()].map((year) => mapTile('30S', Number(year)))));
+  for (const [year, map] of maps) {
+    network.on(
+      `${MAP_FILES.slice(0, -1)}30S_${year}.tif`,
+      typeof map === 'function' ? map : mapFile(bbox, 30, (along) => codeAt(map, 100 * along) ?? 0),
+    );
+  }
 }
 
-/** The crops asked for so far. */
-export function mapsAsked(network: FakeNetwork): AskedCrop[] {
-  return network.sentTo(PLANETARY_CROPS).map(cropIn);
+/** The files opened so far. */
+export function mapsAsked(network: FakeNetwork) {
+  return network
+    .sentTo(MAP_FILES)
+    .filter((r) => r.headers.get('Range')?.startsWith('bytes=0-'))
+    .map(({ url }) => url.pathname.slice(1, -4).replaceAll('_', '-'));
 }
 
-function yearOf(item = ''): string {
-  return item.slice(-4);
+/** Paint a small UTM square by fraction across and down a box using a local tangent plane. */
+export function mapFile(
+  [west, south, east, north]: Bbox,
+  zone: number,
+  paint: (along: number, down: number) => number,
+): Reply {
+  const projection = { number: zone, south: south < 0 };
+  const [x, y] = utmForward(west, north, projection);
+  const [right, bottom] = utmForward(east, north, projection);
+  const [lowerX, lowerY] = utmForward(west, south, projection);
+  const dx = right - x,
+    dy = bottom - y,
+    hx = lowerX - x,
+    hy = lowerY - y;
+  const determinant = dx * hy - hx * dy;
+  const pixelM = Math.max(Math.abs(dx), Math.abs(hy)) / 960;
+  const origin = [x + (dx + hx) * 0.5 - 640 * pixelM, y + (dy + hy) * 0.5 + 640 * pixelM] as const;
+  const sizePx = 1280;
+  return openFile(
+    cogFile({
+      origin,
+      epsg: (south < 0 ? 32700 : 32600) + zone,
+      bits: 8,
+      tilePx: 256,
+      sizePx,
+      pixelM,
+      value(col, row) {
+        const eastM = origin[0] + (col + 0.5) * pixelM - x,
+          northM = origin[1] - (row + 0.5) * pixelM - y;
+        return paint(
+          (eastM * hy - northM * hx) / determinant,
+          (northM * dx - eastM * dy) / determinant,
+        );
+      },
+    }),
+  );
 }
 
 /** The code of a strip. The service sends no data as an empty cell. */

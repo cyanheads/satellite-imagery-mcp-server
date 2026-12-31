@@ -10,9 +10,10 @@ import { getImageTool } from '@/mcp-server/tools/definitions/get-image.tool.js';
 import { getLandCoverTool } from '@/mcp-server/tools/definitions/get-land-cover.tool.js';
 import { listReferenceTool } from '@/mcp-server/tools/definitions/list-reference.tool.js';
 import { measureAreaTool } from '@/mcp-server/tools/definitions/measure-area.tool.js';
+import { savePictureTool } from '@/mcp-server/tools/definitions/save-picture.tool.js';
 
-/** Every tool, in the order `tools/list` returns them. */
-export const allToolDefinitions = [
+/** The tools shared by all deployments, in listing order. */
+export const readOnlyTools = [
   getImageTool,
   compareDatesTool,
   measureAreaTool,
@@ -21,3 +22,6 @@ export const allToolDefinitions = [
   findDisastersTool,
   listReferenceTool,
 ];
+
+/** The framework omits disabled tools from MCP registration. */
+export const allToolDefinitions = [...readOnlyTools, savePictureTool];

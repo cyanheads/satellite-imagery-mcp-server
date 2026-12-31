@@ -34,6 +34,7 @@ describe('the sources', () => {
       'vantor',
       'maxar',
       'planet',
+      'noaa',
       'openaerialmap',
     ]);
   });

@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getLandCoverTool } from '@/mcp-server/tools/definitions/get-land-cover.tool.js';
 import { disposeServices, initServices } from '@/services/init-services.js';
 import type { Bbox } from '@/services/types.js';
-import { catalogOf, PLANETARY } from '../../../helpers/catalog.js';
+import { catalogOf } from '../../../helpers/catalog.js';
 import { runToEnd } from '../../../helpers/clock.js';
 import { delayed, FakeNetwork, json, silent, status } from '../../../helpers/fake-network.js';
 import { useFreshClock } from '../../../helpers/fresh-clock.js';
@@ -17,6 +17,9 @@ import { GEOCODER, match, recordedPlace } from '../../../helpers/geocoder.js';
 import { pixelAt } from '../../../helpers/jpeg.js';
 import {
   CODE,
+  IMPACT,
+  MAP_FILES,
+  mapFile,
   mapsAsked,
   mapTile,
   SHORE,
@@ -24,7 +27,6 @@ import {
   serveMaps,
 } from '../../../helpers/land-cover-maps.js';
 import { decodePng } from '../../../helpers/png.js';
-import { PLANETARY_CROPS, renderer } from '../../../helpers/renderer.js';
 import {
   fillRasterSlots,
   SHARED_REASONS,
@@ -90,7 +92,7 @@ describe('a plain call', () => {
         [builtArea, 20],
       ],
       2020: [[trees, 100]],
-      2023: [
+      2025: [
         [water, 44],
         [crops, 25],
         [builtArea, 31],
@@ -105,10 +107,10 @@ describe('a plain call', () => {
         formula: 'Ground area of the map pixels of each class',
         pixel_m: 10,
         scene_ids: [],
-        credits: ['Annual land cover 2017, 2023 by Impact Observatory and Esri, CC BY 4.0'],
+        credits: ['Annual land cover 2017, 2025 by Impact Observatory and Esri, CC BY 4.0'],
       },
       license: 'CC-BY-4.0',
-      credit: 'Annual land cover 2017, 2023 by Impact Observatory and Esri, CC BY 4.0',
+      credit: 'Annual land cover 2017, 2025 by Impact Observatory and Esri, CC BY 4.0',
       complete: true,
       notice: NOISE,
     });
@@ -128,7 +130,7 @@ describe('a plain call', () => {
           { class: 'rangeland', km2: 0, percent: 0 },
         ],
       },
-      expect.objectContaining({ year: 2023, mapped_percent: 100 }),
+      expect.objectContaining({ year: 2025, mapped_percent: 100 }),
     ]);
     expect(result.years.map(km2Of)[1]).toEqual({ water: 0.44, built_area: 0.31, crops: 0.25 });
     expect(result.change).toHaveLength(8);
@@ -139,12 +141,8 @@ describe('a plain call', () => {
     });
     expect(pictures).toEqual([]);
     expect(notInText({ result, text })).toEqual([]);
-    expect(text).toContain('### Change from 2017 to 2023, on ground mapped in both');
-    expect(
-      mapsAsked(network)
-        .map(({ items }) => items)
-        .sort(),
-    ).toEqual([['30S-2017'], ['30S-2023']]);
+    expect(text).toContain('### Change from 2017 to 2025, on ground mapped in both');
+    expect(mapsAsked(network).sort()).toEqual(['30S-2017', '30S-2025']);
   });
 
   it('knows each class by its code in the maps, and lists the largest first', async () => {
@@ -163,14 +161,14 @@ describe('a plain call', () => {
   });
 
   it('takes the blank fields of a form as left out', async () => {
-    serveMaps(network, { 2017: [[water, 100]], 2023: [[water, 100]] });
+    serveMaps(network, { 2017: [[water, 100]], 2025: [[water, 100]] });
     const { pictures, result } = await cover({
       place: ' ',
       bbox: '-0.36, 39.34, -0.3136, 39.342252',
       include_map: '',
     });
     expect(result.area.bbox).toEqual([...SHORE]);
-    expect(result.years.map(({ year }) => year)).toEqual([2017, 2023]);
+    expect(result.years.map(({ year }) => year)).toEqual([2017, 2025]);
     expect(pictures).toEqual([]);
   });
 });
@@ -210,7 +208,7 @@ describe('ground without a class', () => {
         [water, 40],
         [crops, 40],
       ],
-      2023: [
+      2025: [
         [water, 50],
         [builtArea, 30],
         [noData, 20],
@@ -233,7 +231,7 @@ describe('ground without a class', () => {
   it('that no other year shares with it gives no change', async () => {
     serveMaps(network, {
       2017: [[water, 50]],
-      2023: [
+      2025: [
         [cloud, 50],
         [water, 50],
       ],
@@ -275,7 +273,7 @@ describe('years', () => {
 
   it.each([
     ['before the first map', [2016]],
-    ['after the last map', [2017, 2024]],
+    ['after the last map', [2017, 2026]],
     ['between two years', [2019.5]],
     ['in words that name none', 'the last two'],
   ])('%s are refused, and the message names the field', async (_, years) => {
@@ -339,7 +337,7 @@ describe('an area the maps do not cover', () => {
       status: 'not_mapped',
       years: [
         { year: 2017, ...none },
-        { year: 2023, ...none },
+        { year: 2025, ...none },
       ],
       change: [],
       missing_years: [],
@@ -355,7 +353,7 @@ describe('an area the maps do not cover', () => {
   });
 
   it('in some years only is measured in the others', async () => {
-    serveMaps(network, { 2017: [[noData, 100]], 2023: [[water, 100]] });
+    serveMaps(network, { 2017: [[noData, 100]], 2025: [[water, 100]] });
     const { pictures, result } = await cover({ include_map: true });
     expect(result).toMatchObject({ status: 'ok', change: [], complete: true });
     expect(result.years[0]).toEqual({ year: 2017, mapped_percent: 0, classes: [] });
@@ -388,7 +386,7 @@ describe('include_map', () => {
         [crops, 30],
         [cloud, 20],
       ],
-      2023: [
+      2025: [
         [water, 25],
         [builtArea, 75],
       ],
@@ -446,7 +444,7 @@ describe('include_map', () => {
             [crops, 2],
           ] as const,
       ).flat();
-      serveMaps(network, { 2017: [...channels, [water, 1]], 2023: [[trees, 100]] });
+      serveMaps(network, { 2017: [...channels, [water, 1]], 2025: [[trees, 100]] });
       const { pictures, result } = await cover({ include_map: true, size_px });
       const { height, rgb, width } = decodePng(pictures[0] ?? new Uint8Array());
       const shown = new Set(
@@ -511,7 +509,7 @@ describe('include_map', () => {
         [crops, 30],
         [cloud, 20],
       ],
-      2023: [
+      2025: [
         [water, 25],
         [builtArea, 75],
       ],
@@ -540,7 +538,7 @@ describe('include_map', () => {
     });
     expect(small.pictures[0]?.byteLength).toBeLessThan(full.pictures[0]?.byteLength ?? 0);
     expect(notInText({ result: small.result, text: small.text })).toEqual([]);
-    // Zero extra upstream requests beyond the cached STAC search + 2 .npy reads.
+    // Changing map size never needs more byte ranges.
     expect(network.sent.length - askedBefore).toBeLessThanOrEqual(askedBefore);
 
     // Enlargement caps at min(size_px, 1024): 500 -> 1x (400x25); 2048 -> 2x (800x50, same as 1024).
@@ -642,7 +640,7 @@ describe('a geometry', () => {
         [trees, 50],
         [crops, 50],
       ],
-      2023: [
+      2025: [
         [builtArea, 50],
         [crops, 20],
         [builtArea, 30],
@@ -692,10 +690,11 @@ describe('a place', () => {
   it('over 110 km on a side is measured around its center, and the notice says so', async () => {
     network.on(GEOCODER, recordedPlace('jamaica'));
     // A map of 0.02 by 0.02 degrees inside the 40 km around the middle of the island.
-    network.on(PLANETARY, catalogOf([mapTile('18Q', 2020, [-77.32, 18.14, -77.3, 18.16])]));
+    const forest: Bbox = [-77.32, 18.14, -77.3, 18.16];
+    network.on(IMPACT, catalogOf([mapTile('18Q', 2020, forest)]));
     network.on(
-      PLANETARY_CROPS,
-      renderer(() => trees),
+      MAP_FILES,
+      mapFile(forest, 18, (x, y) => (x >= 0 && x < 1 && y >= 0 && y < 1 ? trees : 0)),
     );
     const { result, text } = await cover({ bbox: undefined, place: 'Jamaica', years: [2020] });
     expect(result.area).toMatchObject({
@@ -752,14 +751,17 @@ describe('an area across the 180° meridian', () => {
     'Along the 180° meridian the maps have gaps and show some land as water. Compare mapped_percent between years, and check the area with imagery_get_image.';
 
   it('is measured on both sides, with a word on the maps there', async () => {
-    network.on(PLANETARY, catalogOf(zones(2020)));
+    network.on(IMPACT, catalogOf(zones(2020)));
     // Zone 60K holds the ground west of the meridian, and 01K half of the ground east of it.
     network.on(
-      PLANETARY_CROPS,
-      renderer(({ item }, longitude) => {
-        if (item.startsWith('60K')) return longitude > 0 ? trees : undefined;
-        return longitude < 0 && longitude < -179.995308 ? water : undefined;
-      }),
+      `${MAP_FILES.slice(0, -1)}60K*`,
+      mapFile([TAVEUNI[0], TAVEUNI[1], 180, TAVEUNI[3]], 60, (x) => (x < 1 ? trees : 0)),
+    );
+    network.on(
+      `${MAP_FILES.slice(0, -1)}01K*`,
+      mapFile([-180, TAVEUNI[1], TAVEUNI[2], TAVEUNI[3]], 1, (x) =>
+        x >= 0 && x < 0.5 ? water : 0,
+      ),
     );
     const { pictures, result, text } = await cover({
       bbox: TAVEUNI,
@@ -782,7 +784,7 @@ describe('an area across the 180° meridian', () => {
   });
 
   it('that no map covers gets no word on them', async () => {
-    network.on(PLANETARY, catalogOf([]));
+    network.on(IMPACT, catalogOf([]));
     const { result } = await cover({ bbox: TAVEUNI });
     expect(result.status).toBe('not_mapped');
     expect(result.notice).not.toContain('meridian');
@@ -821,14 +823,20 @@ describe('the time of a call', () => {
   });
 
   it('is up before any map is read when the lookup, the wait for a slot, the search, and the maps are all slow', async () => {
-    serveMaps(network, { 2017: silent(), 2023: silent() });
+    // The TIFF header arrives after 4 s. The pixel range never answers.
+    const file = mapFile(SHORE, 30, () => water);
+    const slow: typeof file = (request) =>
+      request.headers.get('Range')?.startsWith('bytes=0-')
+        ? delayed(4000, file)(request)
+        : silent()(request);
+    serveMaps(network, { 2017: slow, 2025: slow });
     const town = json([match('El Palmar, Valencia, Spain', SHORE)]);
     // Each answers its second request, after an attempt of 8 s that got nothing.
     network.on(GEOCODER, silent(), delayed(2500, town));
     network.on(
-      PLANETARY,
+      IMPACT,
       silent(),
-      delayed(2500, catalogOf([mapTile('30S', 2017), mapTile('30S', 2023)])),
+      delayed(2500, catalogOf([mapTile('30S', 2017), mapTile('30S', 2025)])),
     );
     const release = fillRasterSlots();
     setTimeout(release, 20_000);
@@ -845,13 +853,13 @@ describe('the time of a call', () => {
 
 describe('a call that fails', () => {
   it('when no year can be read says so, and names the tool that measures without the maps', async () => {
-    serveMaps(network, { 2017: status(503), 2023: status(503) });
+    serveMaps(network, { 2017: status(503), 2025: status(503) });
     const failure = await failing();
     expect(failure).toMatchObject({
       code: JsonRpcErrorCode.ServiceUnavailable,
       data: { reason: 'source_unavailable', retryable: true },
     });
-    expect(failure.message).toContain('planetarycomputer.microsoft.com');
+    expect(failure.message).toContain('io-10m-annual-lulc.s3.us-west-2.amazonaws.com');
     expect(failure.data.recovery).toMatchObject({
       hint: expect.stringContaining('imagery_measure_area'),
     });
@@ -870,7 +878,7 @@ describe('a call that fails', () => {
   });
 
   it('when the search for maps fails is no area without maps', async () => {
-    network.on(PLANETARY, status(503));
+    network.on(IMPACT, status(503));
     expect((await failing()).data.reason).toBe('source_unavailable');
   });
 
@@ -890,7 +898,7 @@ describe('a call that fails', () => {
   });
 
   it('when the caller leaves ends with the reason of the caller', async () => {
-    serveMaps(network, { 2017: [[water, 100]], 2023: silent() });
+    serveMaps(network, { 2017: [[water, 100]], 2025: silent() });
     const caller = new AbortController();
     setTimeout(() => caller.abort(new Error('The client closed the call.')), 500);
     const failure = await failing({}, caller.signal);
@@ -918,7 +926,7 @@ describe('a call that fails', () => {
       expect(failure.data.recovery).toMatchObject({ hint: expect.stringMatching(recovery) });
       expect(failure.text).toMatch(message);
       expect(failure.text).toMatch(recovery);
-      expect(network.sentTo(PLANETARY)).toEqual([]);
+      expect(network.sentTo(IMPACT)).toEqual([]);
     },
   );
 });

@@ -48,6 +48,10 @@ let catalog: StacCatalogService;
 beforeEach(() => {
   useFreshClock('2026-12-23T12:00:00Z');
   network.install();
+  network.on(
+    'noaa-eri-pds.s3.amazonaws.com/',
+    () => new Response('<ListBucketResult><IsTruncated>false</IsTruncated></ListBucketResult>'),
+  );
   network.on(HOT_LICENSE, json({ id: 'openaerialmap', license: 'CC-BY-4.0' }));
   catalog = new StacCatalogService();
 });
@@ -113,6 +117,28 @@ const valencia = () => [
 const AUTUMN = { from: '2024-10-01', to: '2024-11-30' };
 
 describe('a search', () => {
+  it('keeps known NOAA flights on a failed refresh and treats absence as unknown', async () => {
+    serve();
+    network.on('noaa-eri-pds.s3.amazonaws.com/', status(403));
+    const area = areaOf([-85.28, 29.79, -85.27, 29.8], { widthKm: 1, heightKm: 1 });
+    const found = await search(area, {
+      noaa: { from: '2026-10-10', to: '2026-10-10' },
+      maxar: { to: '2026-10-10' },
+    });
+    expect(found.failed).toEqual(['noaa']);
+    expect(idsOf(found.passes)).toContain('noaa/20261010a');
+    const flight = await byId('noaa/20261010a', area);
+    expect(flight?.sceneId).toBe('noaa/20261010a');
+    expect(flight && catalog.files(flight)[0]?.takenAt).toBe('2026-10-10');
+    expect((await failureOf(() => byId('noaa/20261010z', area))).data?.reason).toBe(
+      'source_unavailable',
+    );
+    expect((await failureOf(() => latest(area))).data?.reason).toBe('source_unavailable');
+    expect(network.sentTo(HOT).map((request) => searchIn(request).collections)).not.toContainEqual(
+      expect.arrayContaining(['noaa-eri-pds']),
+    );
+  });
+
   it('lists the passes of every source, newest first', async () => {
     serve(...valencia());
     const found = await search(PAIPORTA, {
@@ -163,6 +189,9 @@ describe('a search', () => {
           'properties.eo:cloud_cover',
           'properties.proj:shape',
           'assets.qa_pixel.href',
+          'assets.lwir11.href',
+          'assets.lwir.href',
+          'assets.qa.href',
         ],
         exclude: ['links'],
       },
@@ -694,6 +723,34 @@ describe('the first pass after a day', () => {
       ...changes,
       properties: { datetime: `${day}T10:37:20Z` },
     });
+
+  it('searches backwards for the last earlier pass that actually touches the area', async () => {
+    serve(
+      landsatOn('2024-09-12'),
+      landsatOn('2024-09-28', {
+        geometry: {
+          type: 'Polygon',
+          coordinates: [
+            [
+              [-1, 39],
+              [-0.9, 39],
+              [-0.9, 39.1],
+              [-1, 39],
+            ],
+          ],
+        },
+      }),
+      landsatOn('2024-10-14'),
+    );
+    const lastBefore = (day: string) =>
+      finish(async () => {
+        using budget = startCallBudget(ctx.signal);
+        return await catalog.lastBefore('landsat', day, PAIPORTA, budget, ctx);
+      });
+    const earlier = await lastBefore('2024-10-14');
+    expect(earlier?.sceneId).toBe('landsat/LC08_198_20240912');
+    expect(await lastBefore('2024-09-12')).toBeUndefined();
+  });
 
   it('is the oldest one, found with one search of 100 records from the oldest on', async () => {
     serve(...['2024-10-30', '2024-10-14', '2024-09-28', '2024-09-12'].map((day) => landsatOn(day)));

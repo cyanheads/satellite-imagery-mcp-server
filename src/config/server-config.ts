@@ -16,6 +16,12 @@ const ServerConfigSchema = z.object({
     .stringbool()
     .default(true)
     .describe('True lowers a count above its cap and says so. False rejects it.'),
+  saveDir: z
+    .string()
+    .trim()
+    .min(1)
+    .optional()
+    .describe('Existing folder for saving pictures over stdio.'),
 });
 
 /** Parsed settings of this server. */
@@ -28,6 +34,7 @@ export function getServerConfig(): ServerConfig {
   parsed ??= parseEnvConfig(ServerConfigSchema, {
     geocoderUrl: 'IMAGERY_GEOCODER_URL',
     clampLimits: 'IMAGERY_CLAMP_LIMITS',
+    saveDir: 'IMAGERY_SAVE_DIR',
   });
   return parsed;
 }

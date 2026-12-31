@@ -424,6 +424,19 @@ describe('Landsat 7 after the scan line corrector failed', () => {
 
 describe('damage', () => {
   const RED = { testDamage: true };
+
+  it('distinguishes an unavailable damage test from a missing image beside an empty pass', async () => {
+    const result = await pick(
+      [
+        sentinel2('20241031', { answerRed: status(400) }),
+        sentinel2('20241026', { answerRed: status(404) }),
+        sentinel2('20241021', { rows: 0 }),
+      ],
+      RED,
+    );
+    expect(result.status).toBe('none');
+    expect(result.seen.map((pass) => pass.uncertain)).toEqual([true, undefined, undefined]);
+  });
   const redAsked = () =>
     network
       .sentTo(PLANETARY_CROPS)

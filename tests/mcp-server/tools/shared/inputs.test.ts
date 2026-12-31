@@ -43,6 +43,7 @@ describe('blank', () => {
         'vantor',
         'maxar',
         'planet',
+        'noaa',
         'openaerialmap',
         'disaster_release',
       ],
@@ -50,7 +51,7 @@ describe('blank', () => {
     expect(properties.view).toMatchObject({
       type: 'string',
       description: 'View.',
-      enum: ['natural', 'infrared', 'shortwave', 'radar'],
+      enum: ['natural', 'infrared', 'shortwave', 'radar', 'temperature'],
     });
     expect(properties.view).not.toHaveProperty('default');
     expect(properties.place).toMatchObject({ type: 'string', maxLength: 20 });
@@ -72,6 +73,7 @@ describe('blank', () => {
     ['SENTINEL-1', 'sentinel-1'],
     ['S1', 'sentinel-1'],
     ['OAM', 'openaerialmap'],
+    [' NOAA ', 'noaa'],
     ['Landsat', 'landsat'],
     ['Auto', 'auto'],
     ['DISASTER_RELEASE', 'disaster_release'],
@@ -86,6 +88,7 @@ describe('blank', () => {
     ['nir', 'infrared'],
     ['Swir', 'shortwave'],
     ['SAR', 'radar'],
+    [' Temperature ', 'temperature'],
   ])('takes the view %j as %s', async (typed, view) => {
     const { input } = await readAs(fields, { view: typed });
     expect(input).toMatchObject({ view });

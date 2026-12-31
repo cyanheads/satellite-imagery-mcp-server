@@ -65,10 +65,10 @@ export function outlineOf({
   return footprintOf(geometry?.coordinates ?? []) ?? (bbox && [ringOfBox(bbox)]);
 }
 
-/** Box of a record, with west above east across the 180° meridian. The outline decides when the catalog's box is missing or spans the globe, as it does for scenes cut at the meridian. */
+/** Keep west above east across the 180° meridian. Use the whole outline for missing, globe-spanning or latitude-inverted boxes. */
 export function boxOf(footprint: MultiPolygonRings, given: Bbox | undefined): Bbox {
   const [west, south, east, north] =
-    given && given[2] - given[0] <= 180 ? given : extentOf(footprint);
+    given && given[1] <= given[3] && given[2] - given[0] <= 180 ? given : extentOf(footprint);
   return [wrap(west), south, wrap(east), north];
 }
 

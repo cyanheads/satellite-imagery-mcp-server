@@ -1,5 +1,5 @@
 /**
- * @fileoverview The disaster releases of Vantor, Maxar, and Planet as one list of events, read from the publishers' catalogs and kept for a day.
+ * @fileoverview Disaster releases from the publishers' catalogs and the NOAA flight index.
  * @module services/disasters/disaster-index
  */
 
@@ -11,6 +11,7 @@ import { eventName } from '@/services/disasters/event-text.js';
 import { photographedAreas } from '@/services/disasters/photographed-areas.js';
 import { roundBox } from '@/services/geo/box.js';
 import { boxPolygon, ringOfBox, touchesArea } from '@/services/geo/footprint.js';
+import { noaaEvents } from '@/services/noaa/flight-catalog.js';
 import {
   API_URLS,
   isNonCommercial,
@@ -150,14 +151,14 @@ const MAXAR_PROBE_FIELDS = [
 ];
 
 const READERS: Readonly<
-  Record<Publisher, (budget: CallBudget, ctx: Context) => Promise<DisasterEvent[]>>
+  Record<Exclude<Publisher, 'noaa'>, (budget: CallBudget, ctx: Context) => Promise<DisasterEvent[]>>
 > = {
   vantor: (budget, ctx) => readCollections('vantor', API_URLS.vantorEvents, 'item', budget, ctx),
   maxar: (budget, ctx) => readCollections('maxar', API_URLS.maxarEvents, 'child', budget, ctx),
   planet: readPlanet,
 };
 
-/** Reads the three catalogs on first use and keeps them for 24 hours. After that the next call gets the old copy and starts a refresh. */
+/** Keeps copies of publisher catalogs for 24 hours. NOAA shares the same index with scene searches. */
 export class PublisherDisasterIndex implements DisasterIndex {
   readonly #copies = new Map<Publisher, { dueAt: number; events: Events }>();
   /** Joins calls that wait for the same first copy. It holds nothing itself, because a copy outlives its due time. */
@@ -225,7 +226,7 @@ export class PublisherDisasterIndex implements DisasterIndex {
     const vantorEvents = events.filter(({ publisher }) => publisher === 'vantor');
     const maxarEvents = events.filter(({ publisher }) => publisher === 'maxar');
     for (const event of events) {
-      if (event.publisher === 'planet') {
+      if (event.publisher === 'planet' || event.publisher === 'noaa') {
         result.set(event.eventId, event.imagesSearchable ?? 'unknown');
       }
     }
@@ -258,7 +259,9 @@ export class PublisherDisasterIndex implements DisasterIndex {
     budget: CallBudget,
     ctx: Context,
   ): Promise<readonly MissingRelease[]> {
-    const checkable = [...new Set(publishers)].filter((publisher) => publisher !== 'planet');
+    const checkable = [...new Set(publishers)].filter(
+      (publisher) => publisher === 'maxar' || publisher === 'vantor',
+    );
     if (checkable.length === 0) return [];
     let listedEvents: Events;
     try {
@@ -304,6 +307,11 @@ export class PublisherDisasterIndex implements DisasterIndex {
     const lists = await Promise.all(
       publishers.map(async (publisher) => {
         try {
+          if (publisher === 'noaa') {
+            const { events, incomplete } = await noaaEvents(budget, ctx);
+            if (incomplete) failures.set(publisher, undefined);
+            return events;
+          }
           return await this.#eventsOf(publisher, budget, ctx);
         } catch (error) {
           budget.signal.throwIfAborted();
@@ -314,7 +322,7 @@ export class PublisherDisasterIndex implements DisasterIndex {
         }
       }),
     );
-    if (failures.size === publishers.length) {
+    if (failures.size && lists.every((list) => !list.length)) {
       const waits = [...failures.values()].flatMap((error) => retryAfterOf(error) ?? []);
       throw serviceUnavailable(
         'None of the disaster catalogs could be read.',
@@ -441,7 +449,11 @@ export class PublisherDisasterIndex implements DisasterIndex {
     }
   }
 
-  async #eventsOf(publisher: Publisher, budget: CallBudget, ctx: Context): Promise<Events> {
+  async #eventsOf(
+    publisher: Exclude<Publisher, 'noaa'>,
+    budget: CallBudget,
+    ctx: Context,
+  ): Promise<Events> {
     const copy = this.#copies.get(publisher);
     if (!copy) {
       return await this.#firstReads.getOrLoad(publisher, budget, async ({ signal }) =>
@@ -457,7 +469,7 @@ export class PublisherDisasterIndex implements DisasterIndex {
   }
 
   /** Runs on after the call that started it, for `PUBLISHER_MS` at most. A failure leaves the old copy in place. */
-  #refresh(publisher: Publisher, ctx: Context): void {
+  #refresh(publisher: Exclude<Publisher, 'noaa'>, ctx: Context): void {
     const { signal } = new AbortController();
     runDetached(() => readPublisher(publisher, signal, ctx)).then(
       (events) => this.#keep(publisher, events),
@@ -499,7 +511,7 @@ export function otherReleases(event: DisasterEvent, events: Events): DisasterEve
 
 /** All events of a publisher. One that lists none counts as unreadable, so that an empty answer never replaces a good copy. */
 async function readPublisher(
-  publisher: Publisher,
+  publisher: Exclude<Publisher, 'noaa'>,
   signal: AbortSignal,
   ctx: Context,
 ): Promise<DisasterEvent[]> {

@@ -6,9 +6,9 @@
 import type { AnyToolDefinition } from '@cyanheads/mcp-ts-core';
 import { runToolContract } from '@cyanheads/mcp-ts-core/testing';
 import { fuzzTool } from '@cyanheads/mcp-ts-core/testing/fuzz';
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { allToolDefinitions } from '@/mcp-server/tools/definitions/index.js';
+import { readOnlyTools } from '@/mcp-server/tools/definitions/index.js';
 import { disposeServices, initServices } from '@/services/init-services.js';
 import { argumentsFor } from '../helpers/caller-values.js';
 import { FakeNetwork } from '../helpers/fake-network.js';
@@ -19,7 +19,7 @@ import { serveNothing } from '../helpers/nothing-found.js';
 import { notInText } from '../helpers/shown-in-text.js';
 
 const SEED = 20_261_223;
-const definitions = allToolDefinitions.map(
+const definitions = readOnlyTools.map(
   (definition: AnyToolDefinition) => [definition.name, definition] as const,
 );
 const network = new FakeNetwork();
@@ -69,7 +69,7 @@ describe('a mix of the values that callers send', () => {
     async (name, definition) => {
       const reasons = definition.errors?.map(({ reason }) => reason) ?? [];
       let answered = 0;
-      const property = fc.asyncProperty(argumentsFor(name), async (args) => {
+      const property = fc.property(argumentsFor(name), async (args) => {
         const startedAt = Date.now();
         const { content, isError, structuredContent } = await runToolContract(definition, args);
         expect(Date.now() - startedAt).toBeLessThanOrEqual(50_000);

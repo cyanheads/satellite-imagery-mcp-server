@@ -27,12 +27,13 @@ describe('the sources searched', () => {
     'for auto with the radar view on %s are Sentinel-1',
     (day) => {
       expect(sourceGroups('auto', 'radar', day)).toEqual([['sentinel-1']]);
+      expect(sourceGroups('auto', 'temperature', day)).toEqual([['landsat']]);
     },
   );
 
-  it('for disaster_release are the three publishers together', () => {
+  it('for disaster_release are the four publishers together', () => {
     expect(sourceGroups('disaster_release', 'natural', '2024-10-01')).toEqual([
-      ['vantor', 'maxar', 'planet'],
+      ['vantor', 'maxar', 'planet', 'noaa'],
     ]);
   });
 
@@ -44,6 +45,7 @@ describe('the sources searched', () => {
     'vantor',
     'maxar',
     'planet',
+    'noaa',
     'openaerialmap',
   ])('for %s are that one alone, on any day', (source) => {
     expect(sourceGroups(source, 'natural', '1990-01-01')).toEqual([[source]]);
@@ -60,7 +62,7 @@ describe('the days searched around a date', () => {
     },
   );
 
-  it.each<SceneSource>(['naip', 'vantor', 'maxar', 'planet', 'openaerialmap'])(
+  it.each<SceneSource>(['naip', 'vantor', 'maxar', 'planet', 'noaa', 'openaerialmap'])(
     'for %s are 1,100, because it holds a few images of a place',
     (source) => {
       expect(reachDays(source, 30)).toBe(1100);
@@ -77,15 +79,16 @@ describe('the view', () => {
 
   it.each<[SceneSource, View[]]>([
     ['sentinel-2', ['natural', 'infrared', 'shortwave']],
-    ['landsat', ['natural', 'infrared', 'shortwave']],
+    ['landsat', ['natural', 'infrared', 'shortwave', 'temperature']],
     ['sentinel-1', ['radar']],
     ['naip', ['natural', 'infrared']],
     ['vantor', ['natural']],
     ['maxar', ['natural']],
     ['planet', ['natural']],
+    ['noaa', ['natural']],
     ['openaerialmap', ['natural']],
   ])('of %s can be %j', (source, expected) => {
-    const views: View[] = ['natural', 'infrared', 'shortwave', 'radar'];
+    const views: View[] = ['natural', 'infrared', 'shortwave', 'radar', 'temperature'];
     expect(views.filter((view) => hasView(source, view))).toEqual(expected);
   });
 });

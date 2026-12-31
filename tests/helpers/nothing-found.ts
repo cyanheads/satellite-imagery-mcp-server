@@ -23,6 +23,11 @@ export function serveNothing(network: FakeNetwork): void {
   const scenes = scenesOf(catalogs);
   network.on(GEOCODER, json([]));
   network.on(PLANETARY, none);
+  network.on('api.impactobservatory.com/stac-aws/search', none);
+  network.on(
+    'noaa-eri-pds.s3.amazonaws.com/',
+    () => new Response('<ListBucketResult><IsTruncated>false</IsTruncated></ListBucketResult>'),
+  );
   network.on(EARTH_SEARCH, none);
   // The disaster index lists all scenes of Planet. Every search over an area or CQL2 availability probe finds nothing.
   network.on(HOT, (request) =>

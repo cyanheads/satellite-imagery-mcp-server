@@ -41,13 +41,14 @@ const TOPICS: [topic: string, ids: string[]][] = [
       'vantor',
       'maxar',
       'planet',
+      'noaa',
       'openaerialmap',
       'auto',
       'disaster_release',
     ],
   ],
-  ['views', ['natural', 'infrared', 'shortwave', 'radar']],
-  ['measures', ['vegetation', 'open_water', 'snow']],
+  ['views', ['natural', 'infrared', 'shortwave', 'radar', 'temperature']],
+  ['measures', ['vegetation', 'open_water', 'snow', 'surface_temperature']],
   ['change_methods', ['burned_area', 'vegetation', 'open_water', 'new_water_radar']],
   [
     'land_cover_classes',
@@ -72,6 +73,7 @@ const TOPICS: [topic: string, ids: string[]][] = [
       'vantor',
       'maxar',
       'planet',
+      'noaa',
       'openaerialmap',
       'land_cover',
       'surface_water_record',
@@ -130,7 +132,15 @@ describe('imagery_list_reference', () => {
     );
   });
 
-  it.each(['weather', 'Sources', '', undefined])(
+  it.each(['Sources', '  SOURCES  '])('reads %j as the sources table', async (topic) => {
+    const { isError, returned, text, fact } = await lookUp(topic);
+    expect(isError).toBeFalsy();
+    expect(returned).toBe('sources');
+    expect(fact('sentinel-2', 'pixel size')).toBe('10 m');
+    expect(plainText(text)).toContain('## sources\n\n### sentinel-2');
+  });
+
+  it.each(['weather', 'source', '', undefined])(
     'refuses the topic %j, and lists the seven',
     async (topic) => {
       const { isError, structuredContent, text } = await lookUp(topic as string);
@@ -164,7 +174,7 @@ describe('imagery_list_reference', () => {
   it('gives the bands and the fixed limits of a view', async () => {
     const { fact } = await lookUp('views');
     expect(fact('natural', 'sources')).toBe(
-      'sentinel-2, landsat, naip, vantor, maxar, planet, openaerialmap',
+      'sentinel-2, landsat, naip, vantor, maxar, planet, noaa, openaerialmap',
     );
     expect(fact('natural', 'sentinel-2 bands')).toBe('visual');
     expect(fact('natural', 'landsat bands')).toBe('red, green, blue');
@@ -177,6 +187,9 @@ describe('imagery_list_reference', () => {
     expect(fact('shortwave', 'sentinel-2 bands')).toBe('B12, B8A, B04');
     expect(fact('shortwave', 'landsat bands')).toBe('swir22, nir08, red');
     expect(fact('radar', 'sources')).toBe('sentinel-1');
+    expect(fact('temperature', 'sources')).toBe('landsat');
+    expect(fact('temperature', 'landsat bands')).toContain('lwir11');
+    expect(fact('temperature', 'legend')).toContain('°C');
     expect(fact('radar', 'black to white')).toMatch(/^vv -22 to 0 \(dB\)/);
   });
 
@@ -207,6 +220,8 @@ describe('imagery_list_reference', () => {
     );
     expect(measures.fact('open_water', 'long record')).toMatch(/1984-03 to 2020-12/);
     expect(measures.fact('snow', 'landsat')).toBe('qa_pixel bit 5; pixels of 30 m or coarser');
+    expect(measures.fact('surface_temperature', 'landsat')).toContain('qa_pixel');
+    expect(measures.fact('surface_temperature', 'formula')).toContain('0.00341802');
   });
 
   it('names the undated layers a method goes by, and what each is used for', async () => {
@@ -241,6 +256,8 @@ describe('imagery_list_reference', () => {
       'Landsat {number} image courtesy of the U.S. Geological Survey, {year}',
     );
     expect(fact('openaerialmap', 'credit')).toBe('{producer}, via OpenAerialMap, {license}');
+    expect(fact('noaa', 'credit')).toContain('NOAA National Geodetic Survey');
+    expect(fact('noaa', 'non_commercial')).toBe('false');
     expect(fact('openaerialmap', 'license')).toBe('The uploader\'s, or "not stated"');
     expect(fact('land_cover', 'credit')).toBe(
       'Annual land cover {years} by Impact Observatory and Esri, CC BY 4.0',
@@ -256,7 +273,7 @@ describe('imagery_list_reference', () => {
     const { fact } = await lookUp('land_cover_classes');
     expect(fact('rangeland', 'code in the map files')).toBe('11');
     expect(fact('built_area', 'color')).toBe('#C4281B');
-    expect(fact('water', 'years')).toBe('2017 to 2023');
+    expect(fact('water', 'years')).toBe('2017 to 2025');
   });
 
   it('gives every limit with its unit', async () => {

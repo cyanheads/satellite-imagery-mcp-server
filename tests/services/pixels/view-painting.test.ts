@@ -16,13 +16,17 @@ const stackOf = (...bands: BandValues[]) => {
 };
 
 /** The painted pixels as red, green, and blue. */
-function paint(source: SceneSource, view: View, ...bands: BandValues[]): number[][] {
+function paint(
+  source: SceneSource,
+  view: Exclude<View, 'temperature'>,
+  ...bands: BandValues[]
+): number[][] {
   const rgb = [...paintView(source, view, stackOf(...bands))];
   return Array.from({ length: rgb.length / 3 }, (_, pixel) => rgb.slice(3 * pixel, 3 * pixel + 3));
 }
 
 describe('the layers of a view', () => {
-  it.each<[SceneSource, View, LayerName[]]>([
+  it.each<[SceneSource, Exclude<View, 'temperature'>, LayerName[]]>([
     ['sentinel-2', 'natural', ['visual']],
     ['sentinel-2', 'infrared', ['nir', 'red', 'green']],
     ['sentinel-2', 'shortwave', ['swir22', 'nir_narrow', 'red']],

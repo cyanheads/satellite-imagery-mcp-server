@@ -32,7 +32,7 @@ import type {
 interface Candidate {
   readonly check?: AreaCheck;
   /** What the failed read threw. */
-  readonly failure?: McpError;
+  failure?: McpError;
   /** Place in the order the caller gave. */
   readonly index: number;
   readonly pass: Pass;
@@ -95,7 +95,11 @@ export class AreaScenePicker implements ScenePicker {
     if (ordered.length > 0 && !read.some(isChecked)) {
       if (!isDown && isOver(clock)) return resultOf('not_finished', undefined, read, ordered);
       // A pass the service does not have is no reason to fail. Any other failure would pass for an empty archive.
-      const failed = read.find(({ failure }) => failureReason(failure) !== 'image_not_found');
+      const failed = read.find(
+        ({ failure }) =>
+          failureReason(failure) !== 'image_not_found' &&
+          failureReason(failure) !== 'noaa_tile_limit',
+      );
       if (failed) throw failed.failure;
     }
     return resultOf('none', undefined, read, ordered);
@@ -105,8 +109,10 @@ export class AreaScenePicker implements ScenePicker {
 /** Reads the area of a candidate. `undefined` when the time ran out first. */
 async function readCandidate(
   candidate: Candidate,
-  { area, budget, clock, ctx }: Pick,
+  { area, budget, clock, ctx, rule }: Pick,
 ): Promise<Candidate | undefined> {
+  const refusal = rule.refusals?.get(candidate.pass);
+  if (refusal) return { ...candidate, failure: refusal, rejected: 'read_failed' };
   try {
     const check = await getServices().pixels.check(candidate.pass, area, clock, ctx);
     return { ...candidate, check, pass: passAsRead(candidate.pass, check) };
@@ -114,6 +120,8 @@ async function readCandidate(
     throwIfCancelled(budget);
     if (isOver(clock)) return;
     if (!(failure instanceof McpError)) throw failure;
+    if (failure.data?.status === 401 || failure.data?.status === 403)
+      rule.refusals?.set(candidate.pass, failure);
     return { ...candidate, failure, rejected: 'read_failed' };
   }
 }
@@ -161,6 +169,7 @@ async function isSound(
     throwIfCancelled(budget);
     if (isOver(clock)) return true;
     if (!(failure instanceof McpError)) throw failure;
+    candidate.failure = failure;
     candidate.rejected = 'read_failed';
   }
   return false;
@@ -204,10 +213,14 @@ function resultOf(
   const seen = read
     .toSorted((a, b) => a.index - b.index)
     .map(
-      ({ check, pass, rejected }): SeenPass => ({
+      ({ check, pass, rejected, failure }): SeenPass => ({
         pass,
         ...(check && { check }),
         ...(rejected && { rejected }),
+        ...(failure &&
+          failureReason(failure) !== 'image_not_found' && {
+            uncertain: failureReason(failure) === 'noaa_tile_limit' ? 'noaa_tile_limit' : true,
+          }),
       }),
     );
   return {

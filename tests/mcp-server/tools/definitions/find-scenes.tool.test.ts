@@ -590,6 +590,27 @@ describe('a walk through the pages', () => {
   const five = () => DAYS.map((day) => landsatOn(day));
   const LANDSAT = { sources: ['landsat'] };
 
+  it('finishes a default list started before NOAA without changing its source set', async () => {
+    serveScenes(network, everySource());
+    // Last row of the first three passes returned by 0.2.1 for this area and date.
+    const cursor =
+      'eyJhZnRlciI6WzE5LC0xNzk3NzYzODY5MDAwLCJzZW50aW5lbC0yL1MyQl8yMDI2MTIyMFQxMDUxMDlfUjA1MSJdLCJsYXN0RGF5IjoiMjAyNi0xMi0yMyIsIm9mZnNldCI6MywibGltaXQiOjMsImxpc3QiOiJtYVVlcTF1N3BLc25SVlkxIn0';
+    const args = { near_date: '2026-12-01', cursor, limit: 2 };
+    const { result } = await list(args);
+    expect(idsOf(result)).toEqual(['vantor/B110001101732410', 'maxar/10300101074E6F00']);
+    expect(result.next_cursor).toBeDefined();
+    const last = await list({ ...args, cursor: result.next_cursor });
+    expect(idsOf(last.result)).toEqual(['openaerialmap/67556e969da8040001df9950', 'naip/2023']);
+    expect(last.result.next_cursor).toBeUndefined();
+    for (const changed of [
+      { sources: ['landsat'] },
+      { near_date: '2026-12-02' },
+      { max_area_cloud: 5 },
+    ]) {
+      expect((await fails({ ...args, ...changed })).data.reason).toBe('cursor_mismatch');
+    }
+  });
+
   it('gives each pass once, also when limit changes, and ends without a cursor', async () => {
     serveScenes(network, five());
     const seen: string[] = [];
@@ -753,6 +774,16 @@ describe('an empty list', () => {
     expect(idsOf(wider.result)).toEqual([landsat('2024-10-30')]);
   });
 
+  it('reports an unverified NOAA search on both surfaces without claiming no imagery', async () => {
+    serveScenes(network, []);
+    network.on('noaa-eri-pds.s3.amazonaws.com/', status(403));
+    const { result, text } = await list({ sources: ['noaa'] });
+    expect(result).toMatchObject({ complete: false, total_passes: 0 });
+    expect(result.notice).toContain('search of noaa was incomplete');
+    expect(result.notice).not.toContain('no image');
+    expect(text).toContain(result.notice);
+  });
+
   it('before the newest pass points to the passes nearest to its period', async () => {
     serveScenes(network, [landsatOn('2024-07-10'), landsatOn('2024-10-30')]);
     const { result } = await list({ sources: ['landsat'], start: '2024-06-10', end: '2024-06-14' });
@@ -762,6 +793,107 @@ describe('an empty list', () => {
     const near = await list({ sources: ['landsat'], near_date: '2024-06-14' });
     expect(idsOf(near.result)).toEqual([landsat('2024-07-10')]);
   });
+
+  it.each([
+    ['2024-01-02', '2024-04-10', 'last landsat pass here before', '2024-01-01'],
+    ['2024-04-01', '2024-08-23', 'first sentinel-2 pass here after', '2024-11-01'],
+    ['2024-03-11', '2024-08-23', 'first sentinel-2 pass here after', '2024-11-01'],
+  ])('compares both ends of a gap from %s to %s', async (start, end, description, day) => {
+    serveScenes(network, [
+      landsatOn('2024-01-01'),
+      landsatOn('2024-12-01'),
+      sentinel2On('2024-11-01'),
+    ]);
+    const sources = ['landsat', 'sentinel-2'];
+    const { result, text } = await list({ sources, start, end });
+    expect(result.notice).toContain(
+      `The ${description} the period is from ${day}. Pass near_date as ${day}, without start and end`,
+    );
+    expect(text).toContain(result.notice);
+    expect((await list({ sources, near_date: day })).result.total_passes).toBeGreaterThan(0);
+  });
+
+  it('drops the cloud filter from gap advice when it would hide the nearest pass', async () => {
+    serveScenes(network, [landsatOn('2024-01-01', { cloud: 100 }), landsatOn('2024-12-01')]);
+    const sources = ['landsat'];
+    const { result, text } = await list({
+      sources,
+      start: '2024-02-01',
+      end: '2024-04-01',
+      max_area_cloud: 0,
+    });
+    expect(result.total_passes).toBe(0);
+    const near = { sources, near_date: '2024-01-01' };
+    expect((await list({ ...near, max_area_cloud: 0 })).result.filtered_out).toBe(1);
+    expect(idsOf((await list(near)).result)).toEqual([landsat('2024-01-01')]);
+    expect(result.notice).toContain(
+      'near_date as 2024-01-01, without start, end or max_area_cloud',
+    );
+    expect(text).toContain(result.notice);
+  });
+
+  it.each([
+    ['start', '2026-01-01'],
+    ['end', '2013-01-01'],
+  ])('removes a cloud filter when widening %s to the newest pass', async (field, start) => {
+    const scenes = [landsatOn('2024-07-01', { cloud: 100 })];
+    serveScenes(network, scenes);
+    const normal = searchOf(scenes);
+    network.on(PLANETARY, (request) => (isOldestFirst(request) ? status(403) : normal)(request));
+    const sources = ['landsat'];
+    const args = { sources, sort: 'clearest', start, end: start };
+    const { result, text } = await list({ ...args, max_area_cloud: 5 });
+    expect(result.total_passes).toBe(0);
+    const wider = { ...args, [field]: '2024-07-01' };
+    expect((await list({ ...wider, max_area_cloud: 5 })).result.filtered_out).toBe(1);
+    expect(idsOf((await list(wider)).result)).toEqual([landsat('2024-07-01')]);
+    expect(result.notice).toContain(`set ${field} to 2024-07-01`);
+    expect(result.notice).toContain('Leave out max_area_cloud');
+    expect(text).toContain(result.notice);
+  });
+
+  it('skips earlier searches up to and including the first day of each archive', async () => {
+    const scenes = [sentinel2On('2024-11-01'), landsatOn('2024-12-01')];
+    serveScenes(network, scenes);
+    await list({ sources: ['landsat', 'sentinel-2'], start: '2015-06-01', end: '2015-07-01' });
+    const earlier = network
+      .sentTo(PLANETARY)
+      .map(searchIn)
+      .filter((request) => request.datetime.startsWith('../2015-06-01'));
+    expect(earlier.map((request) => request.collections)).toEqual([['landsat-c2-l2']]);
+  });
+
+  it.each(['failure', 'timeout', 'cancellation'])(
+    'keeps the shared clock during the earlier lookup on %s',
+    async (mode) => {
+      const scenes = [landsatOn('2024-01-01'), landsatOn('2024-11-01')];
+      serveScenes(network, scenes);
+      const normal = searchOf(scenes);
+      const earlier = (request: SentRequest) =>
+        searchIn(request).datetime.startsWith('../2024-02-01');
+      const blocked = mode === 'failure' ? status(403) : silent();
+      network.on(PLANETARY, (request) =>
+        (earlier(request) ? blocked : isOldestFirst(request) ? delayed(5000, normal) : normal)(
+          request,
+        ),
+      );
+      const args = { bbox: PAIPORTA, sources: ['landsat'], start: '2024-02-01', end: '2024-04-01' };
+      if (mode === 'cancellation') {
+        const client = new AbortController();
+        setTimeout(() => client.abort(), 6000);
+        expect((await failingCall(findScenesTool, args, client.signal)).code).toBe(
+          JsonRpcErrorCode.RequestCancelled,
+        );
+      } else {
+        const { result, text, elapsedMs } = await list(args);
+        expect(elapsedMs).toBeLessThanOrEqual(10000);
+        expect(result.complete).toBe(true);
+        expect(result.notice).toContain('set end to 2024-11-01');
+        expect(text).toContain(result.notice);
+      }
+      expect(network.sentTo(PLANETARY).some(earlier)).toBe(true);
+    },
+  );
 
   it('far from any pass names the first one after its period, and that day lists it', async () => {
     serveScenes(network, [
@@ -785,7 +917,7 @@ describe('an empty list', () => {
     const around = await list({ sources: ['sentinel-2'], near_date: '2016-06-14' });
     expect(around.result.total_passes).toBe(0);
     expect(around.result.notice).toBe(
-      'No pass in this period. The first sentinel-2 pass here after the period is from 2026-12-20. Pass near_date as 2026-12-20, without start and end, to list the passes nearest to it. The newest pass of each source here is in latest_by_source.',
+      'No pass in this period. The last sentinel-2 pass here before the period is from 2015-07-16. Pass near_date as 2015-07-16, without start and end, to list the passes nearest to it. The newest pass of each source here is in latest_by_source.',
     );
   });
 
@@ -1378,7 +1510,13 @@ describe('a call that fails', () => {
   });
 
   it('gives deadline_exceeded when the time of the call is up', async () => {
-    for (const address of [PLANETARY, HOT, HOT_LICENSE, EARTH_SEARCH]) {
+    for (const address of [
+      PLANETARY,
+      HOT,
+      HOT_LICENSE,
+      EARTH_SEARCH,
+      'noaa-eri-pds.s3.amazonaws.com/',
+    ]) {
       network.on(address, silent());
     }
     // Each day is a search of its own that is given up after 12 seconds, and four run at once.

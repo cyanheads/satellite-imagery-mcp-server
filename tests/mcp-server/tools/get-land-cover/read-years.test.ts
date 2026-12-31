@@ -10,11 +10,9 @@ import { disposeServices, initServices } from '@/services/init-services.js';
 import { startCallBudget } from '@/services/shared/call-budget.js';
 import { areaOf } from '../../../helpers/areas.js';
 import { runToEnd } from '../../../helpers/clock.js';
-import { body, delayed, FakeNetwork, silent, status } from '../../../helpers/fake-network.js';
+import { delayed, FakeNetwork, type Reply, silent, status } from '../../../helpers/fake-network.js';
 import { useFreshClock } from '../../../helpers/fresh-clock.js';
-import { CODE, SHORE, serveMaps } from '../../../helpers/land-cover-maps.js';
-import { npyFile } from '../../../helpers/npy.js';
-import { PLANETARY_CROPS } from '../../../helpers/renderer.js';
+import { CODE, MAP_FILES, mapFile, SHORE, serveMaps } from '../../../helpers/land-cover-maps.js';
 
 const ctx = createMockContext();
 const network = new FakeNetwork();
@@ -35,16 +33,13 @@ afterEach(() => {
 });
 
 /** A map that holds one code everywhere, after some milliseconds. */
-const plain = (code: number, afterMs = 0) =>
-  delayed(
-    afterMs,
-    body(
-      npyFile(
-        Uint8Array.from({ length: 2 * CELLS }, (_, value) => (value < CELLS ? code : 255)),
-        [2, 25, 400],
-      ),
-    ),
-  );
+function plain(code: number, afterMs = 0): Reply {
+  const file = mapFile(SHORE, 30, () => code);
+  return (request) =>
+    request.headers.get('Range')?.startsWith('bytes=0-')
+      ? delayed(afterMs, file)(request)
+      : file(request);
+}
 
 function read(years: readonly number[], totalMs?: number, signal = new AbortController().signal) {
   return runToEnd(async () => {
@@ -81,9 +76,12 @@ describe('readYears', () => {
     );
     const startedAt = Date.now();
     const { elapsedMs, value } = await read(years);
-    expect(network.sentTo(PLANETARY_CROPS).map(({ atMs }) => atMs - startedAt)).toEqual([
-      0, 0, 0, 0, 400, 1000, 1000,
-    ]);
+    expect(
+      network
+        .sentTo(MAP_FILES)
+        .filter(({ headers }) => headers.get('Range')?.startsWith('bytes=0-'))
+        .map(({ atMs }) => atMs - startedAt),
+    ).toEqual([0, 0, 0, 0, 400, 1000, 1000]);
     expect(elapsedMs).toBe(2000);
     expect(value?.maps).toHaveLength(7);
   });

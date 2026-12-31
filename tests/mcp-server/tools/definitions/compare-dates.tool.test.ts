@@ -40,7 +40,7 @@ import { silent, status } from '../../../helpers/fake-network.js';
 import { GEOCODER, recordedPlace } from '../../../helpers/geocoder.js';
 import { openTiles } from '../../../helpers/open-tiles.js';
 import { painted, pictureOf, SQUARE, STRIP } from '../../../helpers/painted-scenes.js';
-import type { AskedCrop } from '../../../helpers/renderer.js';
+import { type AskedCrop, HOT_CROPS } from '../../../helpers/renderer.js';
 import {
   fillRasterSlots,
   SHARED_REASONS,
@@ -63,6 +63,26 @@ const AROUND = [
 const [, clearBefore = AROUND[0], , clearAfter = AROUND[0]] = AROUND;
 
 describe('two pictures around an event', () => {
+  it.each([0, 40])(
+    'keeps the other side and excludes failed damage checks from runners-up beside %i%% cover',
+    async (covers) => {
+      serve([
+        sentinel2('2024-10-21', { covers }),
+        sentinel2('2024-10-26', { crops: ({ assets }) => assets.includes('B04') && status(400) }),
+        sentinel2('2024-11-10'),
+      ]);
+      const { result, text } = await compare(S2);
+      expect(result).toMatchObject({
+        complete: false,
+        before: { status: covers === 0 ? 'none' : 'best_available', runners_up: [] },
+        after: { status: 'usable', image: { role: 'after' } },
+      });
+      expect(result.notice).toContain('1 pass for before could not be checked');
+      expect(result.notice).not.toContain('No sentinel-2 pass');
+      expect(text).toContain(result.notice);
+    },
+  );
+
   it('are the last usable pass before it and the first after it, on one grid', async () => {
     serve(AROUND);
     const { pictures, result, text } = await compare(S2);
@@ -514,6 +534,45 @@ describe('auto', () => {
     serve([...AROUND, maxar('2024-10-20', M1, { covers: 40 }), maxar('2024-10-30', M2)]);
     expect((await compare()).result.notice).toBe(words);
   });
+
+  it('uses regular passes after a refused disaster crop and honors a named source', async () => {
+    serve([
+      ...AROUND,
+      maxar('2024-10-20', M1, { crops: () => status(403) }),
+      maxar('2024-10-30', M2),
+    ]);
+    const { result, text } = await compare();
+    expect(result).toMatchObject({ complete: false, before: { scene: { source: 'sentinel-2' } } });
+    expect(result.notice).toContain('disaster');
+    expect(result.notice).not.toContain('catalog');
+    expect(text).toContain(result.notice);
+    expect((await refused({ source: 'maxar', event_date: '2024-10-29' })).data.reason).toBe(
+      'source_unavailable',
+    );
+  });
+
+  it.each([false, true])(
+    'keeps mixed disaster reads visible on automatic fallback, counting each pass once (several publishers: %s)',
+    async (several) => {
+      serve([
+        ...AROUND,
+        maxar('2024-10-20', M1, { crops: () => status(403) }),
+        maxar('2024-10-18', '105001003E84F509', { covers: 40 }),
+        maxar('2024-10-30', M2),
+        ...(several ? [planet('2024-10-12', '9152563', 4, { covers: 30 })] : []),
+      ]);
+      const { result, text } = await compare();
+      expect(result).toMatchObject({
+        complete: false,
+        before: { scene: { source: 'sentinel-2' } },
+      });
+      expect(result.notice).toContain('1 disaster pass for before could not be checked');
+      expect(text).toContain(result.notice);
+      expect(network.sentTo(HOT_CROPS).filter(({ url }) => url.pathname.includes(M1))).toHaveLength(
+        1,
+      );
+    },
+  );
 
   it('passes over cloudy releases', async () => {
     const cloudy = maxar('2024-10-30', M2, { properties: { 'tile:clouds_percent': 80 } });

@@ -32,7 +32,7 @@ const HOT_FIELDS = [
   'assets',
 ];
 
-/** Fields to ask for, by source. Sentinel-2 and Landsat return one file address, and the others follow from it. */
+/** Fields to ask for, by source. Reflectance file addresses follow from the visual or pixel QA file. */
 export const SOURCE_FIELDS: Readonly<Record<SceneSource, readonly string[]>> = {
   'sentinel-2': [
     'properties.datetime',
@@ -47,6 +47,9 @@ export const SOURCE_FIELDS: Readonly<Record<SceneSource, readonly string[]>> = {
     'properties.eo:cloud_cover',
     'properties.proj:shape',
     'assets.qa_pixel.href',
+    'assets.lwir11.href',
+    'assets.lwir.href',
+    'assets.qa.href',
   ],
   'sentinel-1': [
     'properties.datetime',
@@ -71,6 +74,7 @@ export const SOURCE_FIELDS: Readonly<Record<SceneSource, readonly string[]>> = {
   vantor: HOT_FIELDS,
   maxar: HOT_FIELDS,
   planet: HOT_FIELDS,
+  noaa: [],
   openaerialmap: HOT_FIELDS,
 };
 
@@ -199,6 +203,8 @@ function recordOf(
       return sentinel1Record(item, common);
     case 'naip':
       return naipRecord(item, common);
+    case 'noaa':
+      return; // Flights are indexed from NOAA's own bucket, never STAC.
     default:
       return releaseRecord(item, common, source, collectionLicense);
   }
@@ -255,6 +261,9 @@ function landsatRecord(
   if (!path || !row) return;
   const processedAt = utcTime(properties.created);
   const quality = assets?.qa_pixel?.href;
+  const thermalAsset = Number(satellite) < 8 ? 'lwir' : 'lwir11';
+  const thermal = id.includes('_L2SP_') && assets?.[thermalAsset]?.href;
+  const uncertainty = id.includes('_L2SP_') && assets?.qa?.href;
   const shape = properties['proj:shape'];
   return {
     ...common,
@@ -263,9 +272,16 @@ function landsatRecord(
     passId: path,
     tile: `${path}${row}`,
     nativeM: SOURCES.landsat.pixelM[0],
+    ...(thermal && quality && { thermalAsset }),
     ...(processedAt && { processedAt }),
     get assets() {
-      return landsatFiles(quality, Number(satellite), shape);
+      const files = landsatFiles(quality, Number(satellite), shape);
+      const facts = { mPerPx: SOURCES.landsat.pixelM[0], ...sizeOf(shape) };
+      if (thermal)
+        files.set(thermalAsset, { url: thermal, title: 'Surface temperature', ...facts });
+      if (uncertainty)
+        files.set('qa', { url: uncertainty, title: 'Surface temperature uncertainty', ...facts });
+      return files;
     },
   };
 }
@@ -376,12 +392,12 @@ function filesBeside(visual: string | undefined): ReadonlyMap<string, CatalogAss
   );
 }
 
-/** Addresses of a Landsat scene's files. They differ from the one of `qa_pixel` in the band alone. */
+/** Reflectance file addresses differ from the one of `qa_pixel` in the band alone. */
 function landsatFiles(
   quality: string | undefined,
   satellite: number,
   shape: StacAsset['proj:shape'],
-): ReadonlyMap<string, CatalogAsset> {
+): Map<string, CatalogAsset> {
   if (!quality) return new Map();
   const facts = { mPerPx: SOURCES.landsat.pixelM[0], ...sizeOf(shape) };
   const stem = /^(.+)_QA_PIXEL\.TIF$/.exec(quality)?.[1];

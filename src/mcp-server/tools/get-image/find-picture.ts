@@ -5,6 +5,7 @@
 
 import type { Context } from '@cyanheads/mcp-ts-core';
 import { type DateSpan, utcDay } from '@/mcp-server/tools/shared/dates.js';
+import { thermalPasses } from '@/services/catalog/pass-grouping.js';
 import { type Grid, pictureGrid } from '@/services/geo/grid.js';
 import { LIMITS, SOURCES } from '@/services/reference/reference-tables.js';
 import { getServices } from '@/services/registry.js';
@@ -36,10 +37,12 @@ export interface ImageSearch {
   readonly groups: readonly SourceGroup[];
   readonly requested: DateSpan;
   readonly searchDays: number;
+  readonly view?: View;
 }
 
 /** Passes to choose from. */
 export interface Candidates extends Pick<PassSearch, 'completeBackTo' | 'copies'> {
+  readonly failed?: readonly SceneSource[];
   /** In the order to read them. */
   readonly passes: readonly Pass[];
   /** Every source searched, in the order they were tried. */
@@ -78,7 +81,7 @@ export interface Found {
  * @throws `source_unavailable`
  */
 export async function findCandidates(
-  { groups, requested, searchDays }: ImageSearch,
+  { groups, requested, searchDays, view }: ImageSearch,
   area: ResolvedArea,
   budget: CallBudget,
   ctx: Context,
@@ -99,9 +102,13 @@ export async function findCandidates(
   const { completeBackTo, copies, passes } = found;
   return {
     copies,
+    failed: found.failed,
     searched,
     window,
-    passes: coveringFirst(inOrder(passes, requested), area),
+    passes: coveringFirst(
+      inOrder(view === 'temperature' ? thermalPasses(passes, area) : passes, requested),
+      area,
+    ),
     ...(completeBackTo && { completeBackTo }),
   };
 }
@@ -145,6 +152,7 @@ export async function findPicture(
       area,
       {
         atOnce: LIMITS.checksAtOnce,
+        judgesHaze: view === 'temperature',
         maxAreaCloud,
         maxChecks: LIMITS.imageChecks,
         stopAfterMs: timeToPick(budget, LIMITS.imagePickMs),

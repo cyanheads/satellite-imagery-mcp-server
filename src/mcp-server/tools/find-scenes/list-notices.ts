@@ -9,12 +9,13 @@ import type { PageRow, ScenePage } from '@/mcp-server/tools/find-scenes/read-pag
 import type { AssetFilter } from '@/mcp-server/tools/find-scenes/scene-files.js';
 import {
   type Fragments,
+  incompleteSearchNotice,
   listed,
   missingReleasesNotice,
   neverHereNotice,
   outOfRangeNotice,
 } from '@/mcp-server/tools/shared/picture-notices.js';
-import { isPublisher, SCENE_SOURCES } from '@/services/reference/reference-tables.js';
+import { isPublisher, LIMITS, SCENE_SOURCES } from '@/services/reference/reference-tables.js';
 import type { DateWindow, MissingRelease, Pass, SceneSource } from '@/services/types.js';
 
 /** What a page was asked to hold, as far as the notice repeats it. */
@@ -38,6 +39,7 @@ export function emptyNotice(
   newest: ReadonlyMap<SceneSource, Pass> | undefined,
   next: NearestCall | undefined,
   missingReleases: readonly MissingRelease[] = [],
+  maxAreaCloud?: number,
 ): string {
   if (newest?.size === 0) {
     if (sources.length > 0 && sources.every(isPublisher)) {
@@ -68,8 +70,10 @@ export function emptyNotice(
     return ['No pass in this period.', advice, missing].filter(Boolean).join(' ');
   }
   const before = days.findLast((day) => from && day < from);
+  const cloudAdvice =
+    maxAreaCloud === undefined ? '' : ' Leave out max_area_cloud to see it regardless of cloud.';
   if (before) {
-    return `No pass in this period. The newest pass of each source here is in latest_by_source; set start to ${before} or earlier to reach it.`;
+    return `No pass in this period. The newest pass of each source here is in latest_by_source; set start to ${before} or earlier to reach it.${cloudAdvice}`;
   }
   const archive = outOfRangeNotice(
     sources.filter((source) => newest.has(source)),
@@ -79,12 +83,13 @@ export function emptyNotice(
   // The newest pass can be years after the period, and the passes nearest to it are the ones wanted.
   const advice = next
     ? [
-        next.firstOf && `The first ${next.firstOf} pass here after the period is from ${next.day}.`,
-        `Pass near_date as ${next.day}, without start and end, to list the passes nearest to it.`,
+        next.side &&
+          `The ${next.side === 'before' ? 'last' : 'first'} ${next.source} pass here ${next.side} the period is from ${next.day}.`,
+        `Pass near_date as ${next.day}, without ${maxAreaCloud === undefined ? 'start and end' : 'start, end or max_area_cloud'}, to list the passes nearest to it.`,
         'The newest pass of each source here is in latest_by_source.',
       ]
     : [
-        `The newest pass of each source here is in latest_by_source; set end to ${days.find((day) => day > to) ?? earliest} or later to reach it.`,
+        `The newest pass of each source here is in latest_by_source; set end to ${days.find((day) => day > to) ?? earliest} or later to reach it.${cloudAdvice}`,
       ];
   return ['No pass in this period.', archive, ...advice].filter(Boolean).join(' ');
 }
@@ -131,9 +136,11 @@ export function foundNotices(
     unanswered.length > 0
       ? `The source of ${listed(unanswered, 'conjunction')} did not answer; call again with ${unanswered.length === 1 ? 'that value' : 'those values'} in scene_ids.`
       : undefined,
-    failed.length > 0
-      ? `${listed(failed, 'conjunction')} did not answer and ${failed.length === 1 ? 'is' : 'are'} missing from this list; call again with sources set to ${failed.length === 1 ? 'it' : 'them'}.`
-      : undefined,
+    failed.includes('noaa')
+      ? incompleteSearchNotice(failed)
+      : failed.length > 0
+        ? `${listed(failed, 'conjunction')} did not answer and ${failed.length === 1 ? 'is' : 'are'} missing from this list; call again with sources set to ${failed.length === 1 ? 'it' : 'them'}.`
+        : undefined,
     completeBackTo === undefined
       ? undefined
       : `The period holds more records than one search returns; total_passes counts back to ${completeBackTo}. Shorten the period for the rest.`,
@@ -155,6 +162,9 @@ export function pageNotices(
       ? `${filteredOut === 1 ? 'The one pass' : `All ${filteredOut} passes`} read had more than ${maxAreaCloud}% cloud over the area. Raise max_area_cloud${sources.includes('sentinel-1') ? '' : ', or add sentinel-1 to sources'}.`
       : undefined,
     isEmptied && hasNextPage ? 'More passes follow on the page of next_cursor.' : undefined,
+    count('noaa_tile_limit') > 0
+      ? `NOAA flights needing more than ${LIMITS.noaaTiles} tiles were not checked. Pass a smaller bbox.`
+      : undefined,
     late > 0
       ? `${late} ${late === 1 ? 'row was' : 'rows were'} not read over the area in time; call again with ${late === 1 ? 'its scene_id' : 'their scene_ids'}.`
       : undefined,

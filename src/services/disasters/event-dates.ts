@@ -7,7 +7,10 @@ import { MONTHS, monthNamed } from '@/services/shared/time.js';
 import type { DisasterEvent } from '@/services/types.js';
 
 /** The dates a publisher gives for an event. */
-type EventDates = Pick<DisasterEvent, 'eventDate' | 'eventId' | 'firstImageDate' | 'lastImageDate'>;
+type EventDates = Pick<
+  DisasterEvent,
+  'eventDate' | 'eventId' | 'firstImageDate' | 'lastImageDate' | 'releaseYear'
+>;
 
 /** A month that a publisher names, with its day when that is published. */
 interface NamedMonth {
@@ -35,6 +38,15 @@ export function dateNames(event: EventDates): string {
  */
 export function eventSpan(event: EventDates): { from?: string; to?: string } {
   const { eventDate, firstImageDate, lastImageDate } = event;
+  if (event.releaseYear !== undefined) {
+    return {
+      from:
+        firstImageDate && firstImageDate.slice(0, 4) === String(event.releaseYear)
+          ? firstImageDate
+          : dayText(event.releaseYear, 1, 1),
+      to: lastImageDate ?? dayText(event.releaseYear, 12, 31),
+    };
+  }
   const named = namedMonth(event);
   const year = named ? undefined : yearInId(event);
   const from =

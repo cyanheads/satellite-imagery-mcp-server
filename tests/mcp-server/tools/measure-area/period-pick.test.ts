@@ -11,6 +11,7 @@ import {
   landsatId,
   type Measured,
   measure,
+  refused,
   s2Id,
   sentinel2,
   serve,
@@ -232,6 +233,42 @@ describe('a damaged Sentinel-2 pass', () => {
 
 describe('a pass that cannot be read', () => {
   const failing = (code: number): PaintedFacts => ({ crops: () => status(code) });
+
+  it.each([
+    [{ covers: 0 }, 'read_failed'],
+    [{ covers: 40 }, 'partial_cover'],
+    [{ cloud: 80 }, 'too_cloudy'],
+  ] as const)('reports an incomplete period with mixed reads beside %o', async (facts, reason) => {
+    serve([july(1, facts), july(2, failing(403))]);
+    const { result, text } = await measure(JULY);
+    expect(result).toMatchObject({ complete: false, gaps: [{ period: '2024-07', reason }] });
+    expect(result.notice).toContain('2024-07');
+    expect(result.notice).not.toContain('No period had');
+    expect(text).toContain(result.notice);
+  });
+
+  it('keeps a failed damage check beside empty ground as an incomplete gap', async () => {
+    serve([
+      sentinel2('2024-07-03', { crops: ({ assets }) => assets.includes('B04') && status(400) }),
+      sentinel2('2024-07-13', { covers: 0 }),
+    ]);
+    const { result, text } = await measure({ ...JULY, source: 'sentinel-2' });
+    expect(result).toMatchObject({
+      complete: false,
+      gaps: [{ period: '2024-07', reason: 'read_failed' }],
+    });
+    expect(text).toContain(result.notice);
+  });
+
+  it('does not let a missing file hide a later outage when no check succeeds', async () => {
+    serve([
+      july(1, { ...failing(404), sceneCloud: 0 }),
+      july(2, { ...failing(503), sceneCloud: 5 }),
+    ]);
+    const { data, text } = await refused(JULY);
+    expect(data.reason).toBe('source_unavailable');
+    expect(text).toContain('source_unavailable');
+  });
 
   it('leaves the choice among the others', async () => {
     serve([july(1, { sceneCloud: 0, ...failing(503) }), july(2, { sceneCloud: 1 })]);

@@ -22,6 +22,12 @@
       "version": "0.2.1",
       "environmentVariables": [
         {
+          "name": "IMAGERY_SAVE_DIR",
+          "description": "Existing folder for saving rendered pictures over stdio. Leave unset to disable saving.",
+          "format": "string",
+          "isRequired": false
+        },
+        {
           "name": "IMAGERY_GEOCODER_URL",
           "description": "Base URL of a Nominatim-compatible geocoder that looks up place names.",
           "format": "string",

@@ -36,6 +36,7 @@ export function formatArea(area: AreaOutput): string {
 export function formatPicture(image: ImageOutput, scene?: SceneOutput): string {
   return [
     `### Image block ${image.block}: ${image.role}`,
+    ...(image.picture_id ? [fieldLine({ picture_id: image.picture_id })] : []),
     ...(scene ? [formatScene(scene)] : []),
     fieldLine({
       view: image.view,
@@ -61,6 +62,7 @@ export function formatScene(scene: SceneOutput): string {
     fieldLine({ scene_id: scene.scene_id }),
     fieldLine({
       source: scene.source,
+      ...(scene.tier && { tier: scene.tier }),
       satellite: scene.satellite,
       served_by: scene.served_by,
       m_per_px_native: scene.m_per_px_native,

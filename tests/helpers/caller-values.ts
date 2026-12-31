@@ -4,7 +4,7 @@
  */
 
 import { ADVERSARIAL_STRINGS } from '@cyanheads/mcp-ts-core/testing/fuzz';
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 
 type Values = fc.Arbitrary<unknown>;
 
@@ -52,8 +52,11 @@ const SOURCE = mixed(
   ['auto', 'S2', 'Landsat', 'landsat', 'sentinel-2'],
   ['s1', 'naip', 'oam', 'disaster_release', 'modis'],
 );
-const LISTED_SOURCE = mixed(['S2', 'Landsat', 's1', 'naip', 'vantor', 'oam'], ['auto', 'modis']);
-const VIEW = mixed(['natural', 'RGB', 'nir', 'swir'], ['radar', 'false_color']);
+const LISTED_SOURCE = mixed(
+  ['S2', 'Landsat', 's1', 'naip', 'vantor', 'oam', 'noaa'],
+  ['auto', 'modis'],
+);
+const VIEW = mixed(['natural', 'RGB', 'nir', 'swir', 'temperature'], ['radar', 'false_color']);
 const COUNT = mixed([1, 6, 50, 5000, Number.MAX_SAFE_INTEGER], [2.5, 1e308, '10']);
 const PIXELS = mixed([64, 100, 1024, 5000], [63, 512.5, '1024']);
 const PERCENT = mixed([1, 20, 99.9, 100], [101, '20', -0.1]);
@@ -179,7 +182,9 @@ const CALLS: Readonly<Record<string, CallParts>> = {
   imagery_measure_area: {
     always: joined(
       AREA,
-      fc.record({ measure: mixed(['vegetation', 'open_water', 'snow'], ['NDVI']) }),
+      fc.record({
+        measure: mixed(['vegetation', 'open_water', 'snow', 'surface_temperature'], ['NDVI']),
+      }),
       fc.record({ start: EARLIER }),
     ),
     others: {
@@ -197,9 +202,9 @@ const CALLS: Readonly<Record<string, CallParts>> = {
       years: fc.oneof(
         {
           weight: 5,
-          arbitrary: fc.array(fc.integer({ min: 2017, max: 2023 }), { minLength: 1, maxLength: 7 }),
+          arbitrary: fc.array(fc.integer({ min: 2017, max: 2025 }), { minLength: 1, maxLength: 9 }),
         },
-        { weight: 1, arbitrary: mixed([[2020]], [[2017, 2024], '2017-2023', 2020, ['2020']]) },
+        { weight: 1, arbitrary: mixed([[2020]], [[2017, 2026], '2017-2023', 2020, ['2020']]) },
       ),
       include_map: FLAG,
       size_px: PIXELS,
@@ -227,7 +232,7 @@ const CALLS: Readonly<Record<string, CallParts>> = {
       query: mixed(['flood', '\u201cSpain\u201d floods', 'Aude 2025', 'hurricane'], ['.*', '%']),
       since: EARLIER,
       until: LATER,
-      publisher: mixed(['vantor', 'Maxar', 'planet'], ['nasa']),
+      publisher: mixed(['vantor', 'Maxar', 'planet', 'noaa'], ['nasa']),
       limit: COUNT,
       cursor: CURSOR,
     },

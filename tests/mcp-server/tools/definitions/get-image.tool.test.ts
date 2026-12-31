@@ -340,6 +340,55 @@ describe('a scene ID', () => {
 });
 
 describe('without a usable pass', () => {
+  it.each([
+    [{ covers: 0 }, 'none'],
+    [{ covers: 40 }, 'best_available'],
+    [{ cloud: 80 }, 'best_available'],
+  ] as const)('qualifies mixed reads beside %o', async (facts, statusExpected) => {
+    serve(
+      landsat('2026-12-19', facts),
+      landsat('2026-12-17', { crops: () => status(403) }),
+      landsat('2026-12-16', { crops: () => status(404) }),
+    );
+    const { result, text, pictures } = await get({ source: 'landsat' });
+    expect(result).toMatchObject({
+      status: statusExpected,
+      complete: false,
+      not_checked: 0,
+      sharper: [],
+    });
+    expect(result.skipped.filter(({ reason }) => reason === 'read_failed')).toHaveLength(2);
+    expect(result.notice).toContain('1 pass could not be checked');
+    expect(result.notice).not.toMatch(/No pass|no image/i);
+    expect(pictures).toHaveLength(statusExpected === 'none' ? 0 : 1);
+    expect(text).toContain(result.notice);
+  });
+
+  it('counts all failed damage tests and does not suggest an empty archive', async () => {
+    serve(
+      ...[17, 19].map((day) =>
+        sentinel2(`2026-12-${day}`, {
+          crops: ({ assets }) => assets.includes('B04') && status(400),
+        }),
+      ),
+    );
+    const { result, text } = await get();
+    expect(result).toMatchObject({ status: 'none', complete: false });
+    expect(result.notice).toContain('2 passes could not be checked');
+    expect(text).toContain(result.notice);
+  });
+
+  it('keeps a confirmed miss conclusive alongside checked empty ground', async () => {
+    serve(
+      landsat('2026-12-19', { covers: 0 }),
+      landsat('2026-12-17', { crops: () => status(404) }),
+    );
+    expect((await get({ source: 'landsat' })).result).toMatchObject({
+      status: 'none',
+      complete: true,
+    });
+  });
+
   it('the clearest of cloudy ones is shown, and both ways named get further', async () => {
     serve(
       sentinel2('2026-12-21', { cloud: 100 }),
@@ -506,7 +555,7 @@ describe('without any pass', () => {
       'naip has no image of this area near 2018-06-01 to 2018-06-30. Call imagery_find_scenes with sources set to naip for every date it has, or set source to auto.',
     );
     expect((await get({ source: 'disaster_release' })).result.notice).toBe(
-      'The searched OpenAerialMap catalog holds no vantor, maxar, or planet image of this area. Their coverage: Places hit by disasters the publisher chose. Set source to naip, which has images here.',
+      'The searched OpenAerialMap catalog holds no vantor, maxar, or planet image of this area. The NOAA flight index lists no image of this area. Their coverage: Places hit by disasters the publisher chose (vantor, maxar, planet); Areas photographed after selected storms, floods and fires, including outside the United States (noaa). Set source to naip, which has images here.',
     );
   });
 
@@ -664,6 +713,42 @@ describe('the size of the picture', () => {
 });
 
 describe('sharper images', () => {
+  it('qualifies NOAA tile coverage without fetching any sharper pixels', async () => {
+    const bbox = [-85.28, 29.79, -85.27, 29.8] as const;
+    serve(painted('landsat', '2026-10-12', { outline: bbox }));
+    network.on('noaa-eri-pds.s3.amazonaws.com/', status(403));
+    const { result, text } = await get({ bbox, source: 'landsat', date: '2026-10-12' });
+    expect(result.sharper?.some((entry) => entry.scene_id.startsWith('noaa/'))).toBe(true);
+    expect(result.complete).toBe(false);
+    expect(result.notice).toContain('transparent');
+    expect(text).toContain(result.notice);
+  });
+
+  it.each([
+    [0.0001, 0.0001, undefined, undefined],
+    [0.0001, 0.015, '2024-10-01', 50],
+    [0.015, 0.015, '2024-10-20', 50],
+    [0.028, 0.03, '2024-10-20', 93.8],
+    [0.015, 0.03, '2024-10-01', 100],
+  ] as const)(
+    'uses the nearest wide outline, else the widest positive one (%s, %s)',
+    async (near, far, day, cover) => {
+      const upload = (date: string, width: number, id: string) =>
+        painted('drone', date, { id, outline: [-0.43, 39.41, -0.43 + width, 39.411] });
+      serve(
+        sentinel2('2024-10-26'),
+        upload('2024-10-20', near, '67556e969da8040001df9950'),
+        upload('2024-10-01', far, '67556e969da8040001df9951'),
+      );
+      const { result, text } = await get({ date: '2024-10-27' });
+      expect(result.sharper).toMatchObject(
+        day ? [{ date: day, covers_area_percent: cover, license: 'CC-BY-4.0' }] : [],
+      );
+      expect(notInText({ result, text })).toEqual([]);
+      expect(network.sentTo(HOT_CROPS)).toEqual([]);
+    },
+  );
+
   const sharp = [
     painted('maxar', '2024-10-31'),
     painted('planetSouth', '2024-11-02'),
@@ -707,7 +792,7 @@ describe('sharper images', () => {
     expect(result).toMatchObject({ status: 'usable', complete: false });
     expect(result).not.toHaveProperty('sharper');
     expect(result.notice).toBe(
-      'Sharper images from naip, vantor, maxar, planet, and openaerialmap are not listed, because the lookup did not finish. Call imagery_find_scenes with sources set to naip, vantor, maxar, planet, and openaerialmap for them.',
+      'Sharper images from naip, vantor, maxar, planet, noaa, and openaerialmap are not listed, because the lookup did not finish. Call imagery_find_scenes with sources set to naip, vantor, maxar, planet, noaa, and openaerialmap for them.',
     );
     expect(text).toContain('sharper: not available');
   });

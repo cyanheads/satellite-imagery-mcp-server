@@ -53,9 +53,13 @@ import { pictureBlocks } from '@/mcp-server/tools/shared/picture.js';
 import {
   cutPlaceNotice,
   cutSearchNotice,
+  failedReadNotice,
+  incompleteSearchNotice,
   reachedPartHint,
   viewProblem,
 } from '@/mcp-server/tools/shared/picture-notices.js';
+import { temperatureNotice } from '@/mcp-server/tools/shared/temperature-notice.js';
+import { thermalPasses } from '@/services/catalog/pass-grouping.js';
 import { passAsRead } from '@/services/pixels/earth-search-copy.js';
 import {
   isPublisher,
@@ -84,7 +88,7 @@ const SharperSchema = z
       .number()
       .optional()
       .describe(
-        'Share of the area inside the outline of the image, an estimate. 0 means under about 1%.',
+        'Estimated share of the area inside the image outline. NOAA tile outlines include transparent areas.',
       ),
     covers_bbox: z
       .array(z.number())
@@ -101,7 +105,7 @@ const SharperSchema = z
 /** Shows one place on one date. */
 export const getImageTool = tool('imagery_get_image', {
   description:
-    'Get a satellite or aerial picture of a place. Returns the most recent usable pass by default, or the usable pass nearest a date, as one JPEG image, north up, with its date, source, cloud over the area, license, and credit line. Free satellite images show fields, coastlines, and city blocks at 10 to 30 m per pixel; sharper images that exist for the place are listed, not substituted. Use imagery_compare_dates for before and after an event.',
+    'Get a satellite or aerial picture of a place. Returns the most recent usable pass by default, or the usable pass nearest a date, as a north-up JPEG photograph or a PNG temperature map, with its date, source, cloud over the area, license, and credit line. Free satellite images show fields, coastlines, and city blocks at 10 to 30 m per pixel; sharper images that exist for the place are listed, not substituted. Use imagery_compare_dates for before and after an event.',
   annotations: { readOnlyHint: true, openWorldHint: true },
   auth: ['tool:imagery_get_image:read'],
   input: z.object({
@@ -116,10 +120,10 @@ export const getImageTool = tool('imagery_get_image', {
       'A pass from imagery_find_scenes or an earlier result. Replaces date, search_days, and source, and is shown whatever its cloud.',
     ),
     view: blank(ViewSchema.optional(), VIEW_ALIASES).describe(
-      'natural (default, but radar with sentinel-1) is true color; infrared shows healthy plants in red; shortwave separates burned ground, bare soil, and water; radar sees through cloud and darkness. sentinel-2 and landsat have all but radar, sentinel-1 has radar alone, naip natural and infrared, and the other sources natural alone. With source auto, radar means sentinel-1.',
+      'natural (default except on sentinel-1) is true color. infrared shows healthy plants in red. shortwave separates burned ground, bare soil and water. sentinel-2 and landsat have all three, naip has natural and infrared, and aerial and disaster releases have natural only. radar sees through cloud and darkness and is the only view of sentinel-1. temperature maps clear Landsat surface pixels in °C. With auto, radar selects sentinel-1 and temperature selects landsat.',
     ),
     source: blank(SourceChoiceSchema.default('auto'), SOURCE_ALIASES).describe(
-      'auto (default) uses Sentinel-2 from July 2015 and Landsat before. Or sentinel-2, landsat, sentinel-1, naip, vantor, maxar, planet, disaster_release (the last three together), or openaerialmap.',
+      'auto (default) uses Sentinel-2 from July 2015 and Landsat before, except for radar and temperature. Or sentinel-2, landsat, sentinel-1, naip, vantor, maxar, planet, noaa, disaster_release (the four publishers together), or openaerialmap.',
     ),
     max_area_cloud: blank(
       z.number().min(0).max(100).default(LIMITS.defaultMaxAreaCloudPercent),
@@ -136,7 +140,7 @@ export const getImageTool = tool('imagery_get_image', {
     status: z
       .enum(['usable', 'best_available', 'cloud_unknown', 'none'])
       .describe(
-        `usable: covers at least ${THRESHOLDS.usableCoverPercent}% of the area and meets max_area_cloud (radar and naip need the cover alone). best_available: no pass met both, and this one has the most clear ground; read covers_area_percent and area_cloud_percent. cloud_unknown: covers the area, and cloud was not measured. none: no picture.`,
+        `usable: covers at least ${THRESHOLDS.usableCoverPercent}% of the area and meets max_area_cloud (radar and naip need the cover alone). best_available: none of the passes checked met both, and this one has the most clear ground. Read covers_area_percent and area_cloud_percent. cloud_unknown: covers the area, and cloud was not measured. none: no picture.`,
       ),
     area: AreaSchema.describe('The area shown.'),
     scene: SceneSchema.optional().describe('The pass shown. Absent when status is none.'),
@@ -153,7 +157,7 @@ export const getImageTool = tool('imagery_get_image', {
       .array(SharperSchema)
       .optional()
       .describe(
-        `The image nearest the requested date from each sharper source, up to ${LIMITS.maxSharper}. Absent when the lookup did not finish.`,
+        `Up to ${LIMITS.maxSharper} finer images, one per source. Nearest to the requested date with at least ${THRESHOLDS.usableCoverPercent}% estimated cover, otherwise greatest estimated cover with the nearer image first on ties. Estimates that round to zero are omitted. Absent when the lookup did not finish.`,
       ),
   }),
   enrichment: resultEnrichment,
@@ -163,6 +167,7 @@ export const getImageTool = tool('imagery_get_image', {
     SHARED_ERRORS.invalid_date,
     SHARED_ERRORS.view_not_available,
     SHARED_ERRORS.unknown_scene,
+    SHARED_ERRORS.noaa_tile_limit,
     SHARED_ERRORS.over_limit,
     SHARED_ERRORS.source_unavailable,
     SHARED_ERRORS.deadline_exceeded,
@@ -181,7 +186,7 @@ export const getImageTool = tool('imagery_get_image', {
 
     try {
       const area = await areas.resolve(input, budget, ctx);
-      const named =
+      let named =
         sceneId === undefined ? undefined : await catalog.byId(sceneId, area, budget, ctx);
       if (sceneId !== undefined && !named) {
         throw ctx.fail(
@@ -193,6 +198,15 @@ export const getImageTool = tool('imagery_get_image', {
       const groups = named ? [[named.source]] : sourceGroups(choice, view, date.from);
       const blind = viewProblem(groups.flat(), view);
       if (blind) throw ctx.fail('view_not_available', blind);
+      if (named && view === 'temperature') {
+        const [thermal] = thermalPasses([named], area);
+        if (!thermal)
+          throw ctx.fail(
+            'view_not_available',
+            `${named.sceneId} has no L2SP surface temperature band with pixel QA here. Choose another Landsat pass with lwir11 or lwir in imagery_find_scenes.`,
+          );
+        named = thermal;
+      }
 
       const requested = named ? undefined : date;
       const day = named && utcDay(named.takenAt);
@@ -201,7 +215,7 @@ export const getImageTool = tool('imagery_get_image', {
       const candidates = named
         ? onlyCandidate(named)
         : await findCandidates(
-            { groups, requested: date, searchDays: days.value },
+            { groups, requested: date, searchDays: days.value, view },
             area,
             budget,
             ctx,
@@ -216,6 +230,12 @@ export const getImageTool = tool('imagery_get_image', {
         );
       }
       if (named && !shown) {
+        if (rejected.some((other) => other.uncertain === 'noaa_tile_limit')) {
+          throw ctx.fail(
+            'noaa_tile_limit',
+            `${named.sceneId} needs more than ${LIMITS.noaaTiles} tiles. Pass a smaller bbox.`,
+          );
+        }
         // The service lists scenes whose file is gone, or holds measured values in place of a picture.
         if (rejected.some(({ rejected: reason }) => reason === 'read_failed')) {
           throw ctx.fail(
@@ -257,20 +277,51 @@ export const getImageTool = tool('imagery_get_image', {
         searchDays: days.value,
         sizePx: size.value,
       };
-      const isUnread =
-        picked.notChecked > 0 && (picked.status === 'none' || picked.status === 'best_available');
+      const inconclusive = picked.status === 'none' || picked.status === 'best_available';
+      const isUnread = picked.notChecked > 0 && inconclusive;
+      const failed = failedReadNotice(
+        rejected.filter(
+          (other) => other.uncertain && (inconclusive || other.uncertain === 'noaa_tile_limit'),
+        ),
+      );
+      const partial = incompleteSearchNotice(candidates.failed);
+      const suggestions =
+        sharper &&
+        sharperThan(
+          shown?.pass.nativeM ?? coarsestOf(candidates.searched),
+          sharper,
+          area,
+          rejected,
+        );
       const notices = [
+        view === 'temperature'
+          ? temperatureNotice(Boolean(shown || failed || partial || isUnread))
+          : undefined,
         size.notice,
         requested && days.notice,
         cutPlaceNotice(area),
         ...(shown
           ? shownNotices(shown, candidates, rejected, asked)
-          : nothingNotices(candidates, asked, newest, missingReleases)),
+          : view === 'temperature' || failed || partial
+            ? []
+            : nothingNotices(candidates, asked, newest, missingReleases)),
+        failed,
+        partial,
         isUnread ? unreadNotice(picked.notChecked) : undefined,
         cutSearchNotice(candidates.completeBackTo),
         missingSharperNotice(sharper),
+        suggestions?.some((entry) => entry.scene_id.startsWith('noaa/'))
+          ? 'The NOAA estimate in sharper includes transparent areas within tile outlines. Call imagery_find_scenes with that scene_id in scene_ids to check the pixels.'
+          : undefined,
       ].filter((fragment) => fragment !== undefined);
-      if (isUnread || candidates.completeBackTo || !sharper || sharper.failed.length > 0) {
+      if (
+        isUnread ||
+        failed ||
+        partial ||
+        candidates.completeBackTo ||
+        !sharper ||
+        sharper.failed.length > 0
+      ) {
         ctx.enrich({ complete: false });
       }
       if (notices.length > 0) ctx.enrich.notice(notices.join(' '));
@@ -285,7 +336,7 @@ export const getImageTool = tool('imagery_get_image', {
             requested: requested?.kind === 'latest' ? undefined : requested,
           }),
           image: add(
-            { jpeg: shown.rendered.jpeg },
+            shown.rendered,
             {
               grid: shown.grid,
               nativeM: shown.pass.nativeM,
@@ -293,17 +344,12 @@ export const getImageTool = tool('imagery_get_image', {
               sourceUrls: shown.rendered.sourceUrls,
               view,
             },
+            { license: shown.pass.license, credits: [shown.pass.credit] },
           ),
         }),
         skipped: rejected.map(skippedOutput),
         not_checked: picked.notChecked,
-        ...(sharper && {
-          sharper: sharperThan(
-            shown?.pass.nativeM ?? coarsestOf(candidates.searched),
-            sharper,
-            area,
-          ),
-        }),
+        ...(suggestions && { sharper: suggestions }),
       };
     } catch (error) {
       if (budget.expired && error === budget.signal.reason) {

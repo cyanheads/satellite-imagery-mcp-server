@@ -10,9 +10,10 @@ import { StaticTiles } from '@/services/pixels/static-tiles.js';
 import { startCallBudget } from '@/services/shared/call-budget.js';
 import { disposeUpstreams } from '@/services/shared/http.js';
 import type { Bbox, StaticLayer } from '@/services/types.js';
-import { catalogOf, type Item, PLANETARY } from '../../helpers/catalog.js';
+import { catalogOf, type Item, PLANETARY, searchIn } from '../../helpers/catalog.js';
 import { runToEnd } from '../../helpers/clock.js';
-import { delayed, FakeNetwork } from '../../helpers/fake-network.js';
+import { delayed, FakeNetwork, json } from '../../helpers/fake-network.js';
+import { IMPACT, mapFile, mapsAsked, mapTile } from '../../helpers/land-cover-maps.js';
 import { cropIn, PLANETARY_CROPS, renderer } from '../../helpers/renderer.js';
 
 const ctx = createMockContext();
@@ -60,13 +61,15 @@ const DEM_WEST = tile(
 );
 const DEM_EAST = tile('cop-dem-glo-30', 'Copernicus_DSM_COG_10_N39_00_E000_00_DEM', [0, 39, 1, 40]);
 /** One map per zone and year. A map covers a year up to the first moment of the next. */
-const coverOf = (year: number): Item => ({
-  ...tile('io-lulc-annual-v02', `30S-${year}`, [-6, 32, 0.5, 40], `${year}-01-01T00:00:00Z`),
-  properties: {
-    start_datetime: `${year}-01-01T00:00:00Z`,
-    end_datetime: `${year + 1}-01-01T00:00:00Z`,
-  },
-});
+const coverOf = (year: number): Item => mapTile('30S', year);
+function serveYears(...years: number[]) {
+  network.on(IMPACT, catalogOf(years.map(coverOf), 1));
+  for (const year of years)
+    network.on(
+      `io-10m-annual-lulc.s3.us-west-2.amazonaws.com/30S_${year}.tif`,
+      mapFile(GRID.bbox, 30, (x) => (x < 0.75 ? year - 2000 : 0)),
+    );
+}
 
 async function read(...layers: StaticLayer[]) {
   const { error, value } = await runToEnd(async () => {
@@ -79,6 +82,30 @@ async function read(...layers: StaticLayer[]) {
 }
 
 const cropsSent = () => network.sentTo(PLANETARY_CROPS).map(cropIn);
+
+it('requests the properties object on both water and elevation catalog items', async () => {
+  network.on(PLANETARY, (request) => {
+    const water = searchIn(request).collections.includes('jrc-gsw');
+    const { id, collection, bbox } = water ? WATER_WEST : DEM_WEST;
+    const properties = water ? { start_datetime: '1984-03-01T00:00:00Z' } : {};
+    // Planetary Computer omits the object entirely unless a property is requested.
+    const projected = JSON.stringify(request.json).includes('"properties.start_datetime"');
+    const item = { id, collection, bbox, ...(projected && { properties }) };
+    return json({ features: [item] })(request);
+  });
+  network.on(
+    PLANETARY_CROPS,
+    renderer(({ asset }) => (asset === 'data' ? 125 : 52)),
+  );
+  expect(await read('water_occurrence', 'elevation')).toEqual({
+    bands: [
+      [52, 52, 0, 0],
+      [125, 125, 0, 0],
+    ],
+    valid: [1, 1, 0, 0],
+  });
+  expect(cropsSent()).toHaveLength(2);
+});
 
 describe('the surface water record', () => {
   it('counts 0 as a finding inside its tiles, although the service masks it', async () => {
@@ -134,18 +161,18 @@ describe('elevation', () => {
 
 describe('land cover', () => {
   it('reads the map that starts in the year, not the one that ends in it', async () => {
-    network.on(PLANETARY, catalogOf([2019, 2020, 2021].map(coverOf)));
-    network.on(
-      PLANETARY_CROPS,
-      renderer(({ item }) => Number(item.slice(-2))),
-    );
+    serveYears(2019, 2020, 2021);
     expect((await read({ landCoverYear: 2020 })).bands).toEqual([[20, 20, 20, 0]]);
-    expect(cropsSent().map(({ items }) => items)).toEqual([['30S-2020']]);
-    expect(cropsSent()[0]?.parameters.get('nodata')).toBe('0');
+    expect(mapsAsked(network)).toEqual(['30S-2020']);
+    expect(network.sentTo(IMPACT).map((r) => r.url.searchParams.get('token'))).toEqual([
+      null,
+      '1',
+      '2',
+    ]);
   });
 
   it('of a year without a map has no data, and asks for no crop', async () => {
-    network.on(PLANETARY, catalogOf([coverOf(2019)]));
+    network.on(IMPACT, catalogOf([coverOf(2019)]));
     expect(await read({ landCoverYear: 2020 })).toEqual({
       bands: [[0, 0, 0, 0]],
       valid: [0, 0, 0, 0],
@@ -154,14 +181,11 @@ describe('land cover', () => {
   });
 
   it('of two years takes one search', async () => {
-    network.on(PLANETARY, catalogOf([coverOf(2019), coverOf(2020)]));
-    network.on(
-      PLANETARY_CROPS,
-      renderer(({ item }) => Number(item.slice(-2))),
-    );
+    serveYears(2019, 2020);
+    network.on(IMPACT, catalogOf([coverOf(2019), coverOf(2020)]));
     const { bands } = await read({ landCoverYear: 2020 }, { landCoverYear: 2019 });
     expect(bands.map(([first]) => first)).toEqual([20, 19]);
-    expect(network.sentTo(PLANETARY)).toHaveLength(1);
+    expect(network.sentTo(IMPACT)).toHaveLength(1);
   });
 });
 

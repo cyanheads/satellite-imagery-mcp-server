@@ -7,6 +7,7 @@ import { createHash } from 'node:crypto';
 import type { Context } from '@cyanheads/mcp-ts-core';
 import { weightOf } from '@/services/catalog/record-weight.js';
 import { checkGrid, type Grid, insideOf, pictureGrid } from '@/services/geo/grid.js';
+import { readFlight, renderFlight } from '@/services/noaa/flight-reader.js';
 import { countArea } from '@/services/pixels/area-check.js';
 import { classSourceOf, isClear, pixelStates } from '@/services/pixels/class-layers.js';
 import { inTileOrder, type MergedCrops, readCrops } from '@/services/pixels/crop-reader.js';
@@ -20,6 +21,8 @@ import {
 import { StaticTiles } from '@/services/pixels/static-tiles.js';
 import { layersOfView, paintView } from '@/services/pixels/view-painting.js';
 import { encodeJpeg } from '@/services/raster/jpeg-encoder.js';
+import { encodePng } from '@/services/raster/png-encoder.js';
+import { paintTemperature, temperatureLayers } from '@/services/raster/temperature.js';
 import { LIMITS } from '@/services/reference/reference-tables.js';
 import { getServices } from '@/services/registry.js';
 import { SharedCache } from '@/services/shared/cache.js';
@@ -172,7 +175,7 @@ export class CropPixelService implements PixelService {
   }
 
   /**
-   * The picture of a pass, kept for a while. Pixels without data are black. One file, or a crop its service merged, comes as the service renders it. Several files are read as values, merged, and encoded here, between the same limits of brightness.
+   * The picture of a pass, kept for a while. A single photograph comes as the service renders it. Several files are read as values, merged, and encoded here with the same limits of brightness.
    * @throws `source_unavailable`, `image_not_found`
    */
   render(
@@ -237,6 +240,15 @@ async function makePicture(
   ctx: Context,
 ): Promise<RenderedImage> {
   const { source } = pass;
+  if (source === 'noaa') return renderFlight(records, grid, budget, ctx);
+  if (view === 'temperature') {
+    const reading = { kind: 'read', layers: temperatureLayers(records), source } as const;
+    const { stack } = await readCrops(reading, records, grid, budget, ctx);
+    const sourceUrls = planCrops(inTileOrder(records), grid).map((part) =>
+      cropUrl(part, grid, { ...reading, format: 'npy' }),
+    );
+    return { png: encodePng(paintTemperature(stack), grid.width, grid.height), sourceUrls };
+  }
   const layers = layersOfView(source, view);
   const encode = (stack: LayerStack) =>
     encodeJpeg(paintView(source, view, stack), grid.width, grid.height);
@@ -245,14 +257,14 @@ async function makePicture(
     {
       crops: async () => {
         const reading = { kind: 'read', layers, source, view } as const;
-        const crops = planCrops(inTileOrder(records), grid, reading);
+        const crops = planCrops(inTileOrder(records), grid);
         const windows = wholeWindows(grid);
         const [crop] = crops;
         const [window] = windows;
         if (crop && window && crops.length === 1 && windows.length === 1) {
-          const { records: shown } = crop;
+          const { record } = crop;
           const content = { ...reading, format: 'jpg' } as const;
-          const url = cropUrl({ records: shown, window }, grid, content);
+          const url = cropUrl({ record, window }, grid, content);
           const request = { expect: { format: 'jpeg' }, kind: 'read', url } as const;
           const jpeg = await getBytes(upstreamFor(url), request, budget, ctx);
           if (jpeg) return { jpeg, sourceUrls: [url] };
@@ -282,6 +294,24 @@ async function checkCrops(
   ctx: Context,
 ): Promise<AreaCheck> {
   const { records, source } = pass;
+  if (source === 'noaa') {
+    const stack = await readFlight(records, grid, { budget, ctx, kind: 'check' });
+    return { ...countArea(stack, area), suppliers: records };
+  }
+  if (pass.thermal) {
+    const layers = temperatureLayers(records);
+    const { stack, suppliers } = await readCrops(
+      { kind: 'check', source, layers },
+      records,
+      grid,
+      budget,
+      ctx,
+    );
+    const classes = stack.bands[1];
+    if (!classes) throw new Error('Missing Landsat pixel QA.');
+    const states = pixelStates('landsat', classes, stack.valid);
+    return { ...countArea(stack, area, states), suppliers };
+  }
   const classReads = LIMITS.classReads.check;
   const read = (layer: LayerName) =>
     readCrops({ classReads, kind: 'check', layers: [layer], source }, records, grid, budget, ctx);
@@ -316,7 +346,7 @@ function checkKey(
   records: readonly CatalogRecord[],
   { bbox, geometry }: ResolvedArea,
 ): string {
-  return readKey(pass, records, [bbox, geometry]);
+  return readKey(pass, records, [bbox, geometry, pass.thermal]);
 }
 
 /** Names what was read of a scene. The records are part of it, because the newest passes gain tiles while they are published. */

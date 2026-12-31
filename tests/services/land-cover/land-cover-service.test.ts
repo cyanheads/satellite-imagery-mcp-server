@@ -12,12 +12,11 @@ import { startCallBudget } from '@/services/shared/call-budget.js';
 import { disposeUpstreams } from '@/services/shared/http.js';
 import type { Bbox, ResolvedArea } from '@/services/types.js';
 import { areaOf } from '../../helpers/areas.js';
-import { catalogOf, type Item, PLANETARY } from '../../helpers/catalog.js';
+import { catalogOf, type Item } from '../../helpers/catalog.js';
 import { drawn } from '../../helpers/cells.js';
 import { runToEnd } from '../../helpers/clock.js';
-import { body, FakeNetwork, silent, status } from '../../helpers/fake-network.js';
-import { npyFile } from '../../helpers/npy.js';
-import { cropIn, type Ground, PLANETARY_CROPS, renderer } from '../../helpers/renderer.js';
+import { FakeNetwork, json, silent, status } from '../../helpers/fake-network.js';
+import { IMPACT, MAP_FILES, mapFile, mapsAsked, mapTile } from '../../helpers/land-cover-maps.js';
 
 const ctx = createMockContext();
 const network = new FakeNetwork();
@@ -36,27 +35,16 @@ afterEach(() => {
 });
 
 /** A map of one zone and year. It runs up to the first moment of the next year. */
-const mapOf = (zone: string, bbox: Bbox, year = 2020): Item => ({
-  id: `${zone}-${year}`,
-  collection: 'io-lulc-annual-v02',
-  bbox: [...bbox],
-  properties: {
-    start_datetime: `${year}-01-01T00:00:00Z`,
-    end_datetime: `${year + 1}-01-01T00:00:00Z`,
-  },
-});
+const mapOf = (zone: string, bbox: Bbox, year = 2020): Item => mapTile(zone, year, bbox);
 const SPAIN = mapOf('30S', [-6.0, 31.9, 0.1, 40.1]);
 
 /** The mouth of the Albufera, Spain, in 6 by 4 cells of 10 m. */
 const BOX: Bbox = [-0.3006, 39.3496, -0.3, 39.35];
 const AREA = areaOf(BOX, { widthKm: 0.06, heightKm: 0.04 });
-/** A cell is 0.0001 degrees wide and high. */
-const columnOf = (longitude: number) => Math.floor((longitude - BOX[0]) / 0.0001);
-const rowOf = (latitude: number) => Math.floor((BOX[3] - latitude) / 0.0001);
-
-const maps = (...items: Item[]) => network.on(PLANETARY, catalogOf(items));
-const ground = (at: Ground) => network.on(PLANETARY_CROPS, renderer(at));
-const cropsSent = () => network.sentTo(PLANETARY_CROPS).map(cropIn);
+const maps = (...items: Item[]) => network.on(IMPACT, catalogOf(items));
+const ground = (paint: (along: number, down: number) => number) =>
+  network.on(MAP_FILES, mapFile(BOX, 30, paint));
+const cropsSent = () => mapsAsked(network);
 
 function tryYear(area: ResolvedArea, year: number, signal = new AbortController().signal) {
   return runToEnd(async () => {
@@ -77,14 +65,10 @@ describe('a map year', () => {
     maps(SPAIN);
     const rows = ['112277', '112257', '1155c7', '..5588'];
     const codes = new Map([...'.123456789c'].map((symbol, code) => [symbol, code]));
-    ground((_, longitude, latitude) => {
-      const code = codes.get(rows[rowOf(latitude)]?.[columnOf(longitude)] ?? '.');
-      return code || undefined;
-    });
+    ground((x, y) => codes.get(rows[Math.floor(4 * y)]?.[Math.floor(6 * x)] ?? '.') ?? 0);
     expect(await mapped(AREA)).toEqual(rows);
-    expect(cropsSent()).toMatchObject([
-      { assets: ['data'], items: ['30S-2020'], width: 6, height: 4, format: 'npy' },
-    ]);
+    expect(cropsSent()).toEqual(['30S-2020']);
+    expect(network.sentTo(MAP_FILES).every((r) => r.headers.has('Range'))).toBe(true);
   });
 
   it('is read on cells of 10 m, the size of its own pixels', async () => {
@@ -97,9 +81,12 @@ describe('a map year', () => {
 
   it('is read coarser over a large area, on 1024 cells along its longest side', async () => {
     maps(SPAIN);
-    ground(() => 5);
     // 51.2 km from north to south are 50 m a cell.
     const large = areaOf([-0.31, 39.0, -0.3, 39.46], { widthKm: 0.9, heightKm: 51.2 });
+    network.on(
+      MAP_FILES,
+      mapFile(large.bbox, 30, () => 5),
+    );
     const { value } = await tryYear(large, 2020);
     expect(value?.grid).toMatchObject({ width: 18, height: 1024 });
     expect(value?.classes.every((code) => code === 5)).toBe(true);
@@ -135,7 +122,7 @@ describe('ground without a map', () => {
   });
 
   it('of any year, far out at sea, has no class anywhere', async () => {
-    maps(SPAIN);
+    maps();
     const atlantic = areaOf([-35.0006, 30, -35, 30.0004], { widthKm: 0.06, heightKm: 0.04 });
     expect(await mapped(atlantic)).toEqual(EMPTY);
     expect(cropsSent()).toEqual([]);
@@ -143,55 +130,133 @@ describe('ground without a map', () => {
 
   it('is left at 0 beside ground with one, where a map ends in the area', async () => {
     maps(mapOf('30S', [-6, 31.9, -0.3003, 40.1]));
-    ground(() => 7);
+    ground((x) => (x < 0.5 ? 7 : 0));
     expect(await mapped(AREA)).toEqual(['777...', '777...', '777...', '777...']);
   });
 
-  it('is 0 where the service masks a cell, whatever value it sends for it', async () => {
+  it('is 0 where the file masks a cell', async () => {
     maps(SPAIN);
-    const codes = Array(24).fill(2);
-    const mask = codes.map((_, cell) => (cell % 6 < 4 ? 255 : 0));
-    network.on(PLANETARY_CROPS, body(npyFile(Uint8Array.from([...codes, ...mask]), [2, 4, 6])));
+    ground((x) => (x < 4 / 6 ? 2 : 0));
     expect(await mapped(AREA)).toEqual(['2222..', '2222..', '2222..', '2222..']);
   });
 });
 
 it('an area over the edge between two maps is read from both', async () => {
   maps(mapOf('30S', [-6, 31.9, -0.3003, 40.1]), mapOf('31S', [-0.3003, 31.9, 6, 40.1]));
-  ground(({ item }) => (item.startsWith('30S') ? 2 : 5));
+  network.on(
+    `${MAP_FILES.slice(0, -1)}30S*`,
+    mapFile(BOX, 30, (x) => (x < 0.5 ? 2 : 0)),
+  );
+  network.on(
+    `${MAP_FILES.slice(0, -1)}31S*`,
+    mapFile(BOX, 31, () => 5),
+  );
   expect(await mapped(AREA)).toEqual(['222555', '222555', '222555', '222555']);
+});
+
+it('keeps mapped pixels ahead of cloud and cloud ahead of empty cells across pages', async () => {
+  const east = mapOf('31S', BOX);
+  network.on(
+    IMPACT,
+    json({
+      features: [east],
+      links: [
+        { rel: 'next', href: 'https://api.impactobservatory.com/stac-aws/search?token=next%3A31S' },
+      ],
+    }),
+    json({ features: [SPAIN], links: [] }),
+  );
+  network.on(
+    `${MAP_FILES.slice(0, -1)}30S*`,
+    mapFile(BOX, 30, (x) => (x < 1 / 3 ? 2 : 10)),
+  );
+  network.on(
+    `${MAP_FILES.slice(0, -1)}31S*`,
+    mapFile(BOX, 31, (x) => (x < 2 / 3 ? 5 : 0)),
+  );
+  expect(await mapped(AREA)).toEqual(['2255cc', '2255cc', '2255cc', '2255cc']);
+  expect(network.sentTo(IMPACT).map((r) => r.url.searchParams.get('token'))).toEqual([
+    null,
+    'next:31S',
+  ]);
+});
+
+it.each(['', '2020 nonsense', '2020-02-30T00:00:00Z'])(
+  'does not turn a malformed catalog date %j into mapped or empty ground',
+  async (start_datetime) => {
+    network.on(
+      IMPACT,
+      json({ features: [{ ...SPAIN, properties: { start_datetime } }], links: [] }),
+    );
+    ground(() => 5);
+    const { error } = await tryYear(AREA, 2020);
+    expect(error).toMatchObject({ data: { reason: 'source_unavailable' } });
+    expect(cropsSent()).toEqual([]);
+  },
+);
+
+it('accepts a single acquisition time when the catalog gives no interval', async () => {
+  network.on(
+    IMPACT,
+    json({ features: [{ ...SPAIN, properties: { datetime: '2020-01-01T00:00:00Z' } }], links: [] }),
+  );
+  ground(() => 2);
+  expect(await mapped(AREA)).toEqual(['222222', '222222', '222222', '222222']);
+});
+
+it.each([
+  'https://s3.us-west-2.amazonaws.com/other/30S_2020.tif',
+  'https://example.org/30S_2020.tif',
+  'http://io-10m-annual-lulc.s3.us-west-2.amazonaws.com/30S_2020.tif',
+])('refuses a catalog asset outside the publisher bucket (%s)', async (href) => {
+  network.on(
+    IMPACT,
+    json({ features: [{ ...SPAIN, assets: { supercell: { href } } }], links: [] }),
+  );
+  const { error } = await tryYear(AREA, 2020);
+  expect(error).toMatchObject({ data: { reason: 'source_unavailable' } });
+  expect(network.sent).toHaveLength(1);
 });
 
 it('an area over the 180° meridian is read from the maps on both sides', async () => {
   const taveuni: Bbox = [179.9997, -16.8004, -179.9997, -16.8];
   const area = areaOf(taveuni, { widthKm: 0.06, heightKm: 0.04 });
   maps(mapOf('60K', [173.9, -24.1, 180, -15.9]), mapOf('01K', [-180, -24.1, -173.9, -15.9]));
-  ground(({ item }) => (item.startsWith('60K') ? 2 : 11));
+  network.on(
+    `${MAP_FILES.slice(0, -1)}60K*`,
+    mapFile([179.9997, -16.8004, 180, -16.8], 60, (x) => (x < 1 ? 2 : 0)),
+  );
+  network.on(
+    `${MAP_FILES.slice(0, -1)}01K*`,
+    mapFile([-180, -16.8004, -179.9997, -16.8], 1, (x) => (x >= 0 ? 11 : 0)),
+  );
   expect(await mapped(area)).toEqual(['222+++', '222+++', '222+++', '222+++']);
-  const boxes = cropsSent().map(({ bbox, items }) => [items[0], bbox[0], bbox[2]]);
-  expect(boxes.sort()).toEqual([
-    ['01K-2020', -180, -179.9997],
-    ['60K-2020', 179.9997, 180],
-  ]);
+  expect(cropsSent().sort()).toEqual(['01K-2020', '60K-2020']);
+  expect(
+    network
+      .sentTo(IMPACT)
+      .map((r) => r.url.searchParams.get('bbox'))
+      .sort(),
+  ).toEqual(['-180,-16.8004,-179.9997,-16.8', '179.9997,-16.8004,180,-16.8']);
 });
 
 describe('a map that can not be read', () => {
   it('is a source that failed, never ground without data', async () => {
     maps(SPAIN);
-    network.on(PLANETARY_CROPS, status(503));
+    network.on(MAP_FILES, status(503));
     const { error } = await tryYear(AREA, 2020);
     expect(error).toMatchObject({ data: { reason: 'source_unavailable' } });
   });
 
   it('because the search failed is a source that failed too', async () => {
-    network.on(PLANETARY, status(503));
+    network.on(IMPACT, status(503));
     const { error } = await tryYear(AREA, 2020);
     expect(error).toMatchObject({ data: { reason: 'source_unavailable' } });
   });
 
   it('because the caller cancelled ends with the reason of the caller', async () => {
     maps(SPAIN);
-    network.on(PLANETARY_CROPS, silent());
+    network.on(MAP_FILES, silent());
     const caller = new AbortController();
     const reason = new Error('The client closed the call.');
     setTimeout(() => caller.abort(reason), 500);

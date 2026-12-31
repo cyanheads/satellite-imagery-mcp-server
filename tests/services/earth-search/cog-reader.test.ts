@@ -233,7 +233,7 @@ describe('a file or an answer that is not right', () => {
   it.each<[string, readonly number[], number, string]>([
     // 2,048 by 2,048 pixels of two bytes take 8 MB.
     ['tiles whose pixels take over 4 MB', [322, 323], 2048, 'pixels'],
-    ['tiles packed in another way than deflate', [259], 5, 'packed'],
+    ['tiles packed in another way than deflate or LZW', [259], 7, 'packed'],
   ])('with %s is a source that failed, and no tile is asked for', async (_, tags, value, why) => {
     const file = cogFile({ ...SMALL, levels: 1 });
     const view = new DataView(file.buffer);

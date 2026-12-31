@@ -4,6 +4,7 @@
  */
 
 import type { Context } from '@cyanheads/mcp-ts-core';
+import type { McpError } from '@cyanheads/mcp-ts-core/errors';
 import type { Grid } from '@/services/geo/grid.js';
 import type {
   CHANGE_KINDS,
@@ -210,6 +211,8 @@ export interface CatalogRecord {
   takenAt: string;
   /** Last UTC time of the record, when it spans a period. */
   takenUntil?: string;
+  /** Surface temperature file present on this Landsat product. */
+  thermalAsset?: 'lwir' | 'lwir11';
   /** Name that orders records and tells copies of one tile apart. */
   tile: string;
   /** Title written by the uploader or publisher. */
@@ -238,6 +241,10 @@ export interface Pass {
   takenAt: string;
   /** Last UTC time among the records, when it falls on another day than the first. */
   takenUntil?: string;
+  /** Only Landsat records carrying a temperature band, checked for valid samples. */
+  thermal?: true;
+  /** At least one retained Landsat product falls outside Tier 1 specifications. */
+  tier?: 'T2';
   title?: string;
 }
 
@@ -291,6 +298,14 @@ export interface CatalogService {
    * @throws `source_unavailable`, also for Sentinel-2 while Planetary Computer does not answer
    */
   firstAfter(
+    source: SceneSource,
+    day: string,
+    area: ResolvedArea,
+    budget: CallBudget,
+    ctx: Context,
+  ): Promise<Pass | undefined>;
+  /** Last pass over the area before a day, if one precedes it. */
+  lastBefore(
     source: SceneSource,
     day: string,
     area: ResolvedArea,
@@ -378,11 +393,10 @@ export type StaticLayer =
   | { landCoverYear: number };
 
 /** A finished picture. */
-export interface RenderedImage {
-  jpeg: Uint8Array;
+export type RenderedImage = ({ jpeg: Uint8Array } | { png: Uint8Array }) & {
   /** Public URLs that show the same crop, or the open files it was read from. */
   sourceUrls: string[];
-}
+};
 
 /** Reads crops of passes and static layers. */
 export interface PixelService {
@@ -460,6 +474,8 @@ export interface PickRule {
   /** Most cloud accepted over the area, in percent. */
   maxAreaCloud: number;
   maxChecks: number;
+  /** Refused reads shared by successive picks of the same passes within one request. */
+  refusals?: Map<Pass, McpError> | undefined;
   /** Time from the start of the pick after which no further check starts. */
   stopAfterMs: number;
   /** Whether Sentinel-2 passes are tested for damage. */
@@ -471,6 +487,8 @@ export interface SeenPass {
   check?: AreaCheck;
   pass: Pass;
   rejected?: SkipReason;
+  /** A failed check other than a missing file. */
+  uncertain?: true | 'noaa_tile_limit';
 }
 
 /** Outcome of a pick. */
@@ -556,6 +574,8 @@ export interface DisasterEvent {
   name: string;
   nonCommercial: boolean;
   publisher: Publisher;
+  /** Publication year when a historical event carries no specific day. */
+  releaseYear?: number;
 }
 
 /** A listed disaster event whose imagery over an area is verified missing from the searched OpenAerialMap copy. */

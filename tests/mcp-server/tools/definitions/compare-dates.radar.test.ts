@@ -103,6 +103,22 @@ describe('two radar pictures', () => {
     expect(result.after.scene?.scene_id).toBe(radarId('2024-11-05'));
   });
 
+  it('keeps failed checks from discarded orbits out of runners_up and discloses them beside a partial picture', async () => {
+    serve([
+      radar('2024-10-28', 8, { crops: () => status(400) }),
+      radar('2024-10-25', 8, { covers: 25 }),
+      radar('2024-10-30', 8),
+      radar('2024-10-20', 110, { covers: 75 }),
+      radar('2024-11-05', 110),
+    ]);
+    const { result, text } = await compare(RADAR);
+    expect(result.before.scene?.scene_id).toBe(radarId('2024-10-20'));
+    expect(result.before.runners_up.map((row) => row.scene_id)).toEqual([radarId('2024-10-25', 8)]);
+    expect(result.complete).toBe(false);
+    expect(result.notice).toContain('1 pass for before could not be checked');
+    expect(text).toContain(result.notice);
+  });
+
   it('come from the orbit that covers most when none covers the area', async () => {
     serve([
       radar('2024-10-28', 8, { covers: 25 }),

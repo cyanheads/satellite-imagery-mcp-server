@@ -69,6 +69,59 @@ async function read(records: CatalogRecord[], reading: CropReading = RED, grid =
 }
 
 describe('records that overlap', () => {
+  it('reads inverted catalog boxes over the whole outline, including the wider edges', async () => {
+    network.on(
+      HOT_CROPS,
+      renderer(() => [31, 32, 33]),
+    );
+    const record = recordFrom(
+      recordedItem('drone', {
+        bbox: [1, 2, 3, 0],
+        geometry: {
+          type: 'Polygon',
+          coordinates: [
+            [
+              [0, 0],
+              [4, 0],
+              [4, 2],
+              [0, 2],
+              [0, 0],
+            ],
+          ],
+        },
+      }),
+    );
+    const result = await read([record], {
+      kind: 'check',
+      source: 'openaerialmap',
+      layers: ['visual'],
+    });
+    expect(result.valid).toEqual(Array(8).fill(1));
+    expect(cropIn(network.sent[0]!).bbox).toEqual([0, 0, 4, 2]);
+  });
+
+  it('reads HOT windows per item, keeping masks and tile order even when the first reply is last', async () => {
+    const reply = renderer(({ item }, longitude) => {
+      if (item === 'A') return longitude < 2 ? [10, 20, 30] : undefined;
+      return item === 'B' ? [101, 102, 103] : [201, 202, 203];
+    });
+    network.on(HOT_CROPS, (request) =>
+      cropIn(request).items[0] === 'A' ? delayed(100, reply)(request) : reply(request),
+    );
+    const result = await read([tile('C'), tile('B'), tile('A')], {
+      kind: 'check',
+      source: 'maxar',
+      layers: ['visual'],
+    });
+    expect(result.bands[0]).toEqual([10, 10, 101, 101, 10, 10, 101, 101]);
+    expect(result.suppliers).toEqual(['A', 'B']);
+    expect(network.sent.map(({ url }) => url.pathname)).toEqual(
+      ['A', 'B', 'C'].map(
+        (id) => `/raster/collections/maxar-opendata/items/${id}/bbox/0,0,4,2/4x2.npy`,
+      ),
+    );
+  });
+
   /** A holds the west half, and B everything. */
   const ground = renderer(({ item }, longitude) => {
     if (item === 'A') return longitude < 2 ? 100 : undefined;

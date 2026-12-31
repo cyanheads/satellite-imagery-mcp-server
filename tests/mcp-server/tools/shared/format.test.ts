@@ -118,10 +118,11 @@ describe('formatArea', () => {
 });
 
 describe('formatScene', () => {
-  it('names every field of the schema, with its value or as not available', () => {
+  it('leaves non-Landsat scenes unmarked and names every other field', () => {
     const text = plainText(formatScene(SCENE));
     for (const name of Object.keys(SceneSchema.shape) as (keyof SceneOutput)[]) {
-      expect(text).toContain(`${name}: ${SCENE[name] ?? 'not available'}`);
+      if (name === 'tier') expect(text).not.toContain('tier:');
+      else expect(text).toContain(`${name}: ${SCENE[name] ?? 'not available'}`);
     }
   });
 
@@ -150,8 +151,14 @@ describe('formatScene', () => {
 });
 
 describe('formatPicture', () => {
+  it('shows a save handle only when one was issued', () => {
+    expect(plainText(formatPicture(IMAGE))).not.toContain('picture_id:');
+    expect(plainText(formatPicture({ ...IMAGE, picture_id: 'pic-123' }))).toContain(
+      'picture_id: pic-123',
+    );
+  });
   it('ties the text to its image block, and shows the scene and every field of the picture', () => {
-    const text = plainText(formatPicture(IMAGE, SCENE));
+    const text = plainText(formatPicture({ ...IMAGE, picture_id: 'pic-123' }, SCENE));
     expect(text).toMatch(/^### Image block 2: after\n/);
     expect(text).toContain(`scene_id: ${SCENE.scene_id}`);
     const { block: _, legend: __, role: ___, source_urls: ____, ...plain } = IMAGE;

@@ -12,7 +12,7 @@ import type { CatalogRecord, SceneSource } from '@/services/types.js';
 export interface SceneReference {
   /** UTC day of the pass as YYYY-MM-DD. Given for the sources that pass every few days. */
   readonly day?: string;
-  /** Item in the catalog. Given for `openaerialmap`. */
+  /** Upload on OpenAerialMap or NOAA flight. */
   readonly itemId?: string;
   /** The ID in the form that passes carry. */
   readonly sceneId: string;
@@ -58,6 +58,11 @@ export function parseSceneId(value: string): SceneReference | undefined {
         : undefined;
     case 'planet':
       return PLANET_ID.test(name) ? { source, sceneId: `${source}/${name}` } : undefined;
+    case 'noaa': {
+      if (!/^\d{8}[a-z]$/i.test(name) || !isDay(dayFromStamp(name))) return;
+      const itemId = name.toLowerCase();
+      return { source, sceneId: `${source}/${itemId}`, itemId };
+    }
     case 'openaerialmap': {
       const itemId = name.toLowerCase();
       return ITEM_ID.test(name) ? { source, sceneId: `${source}/${itemId}`, itemId } : undefined;

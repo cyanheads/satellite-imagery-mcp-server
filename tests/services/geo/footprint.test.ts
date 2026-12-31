@@ -90,6 +90,19 @@ describe('reading an outline', () => {
 });
 
 describe('the box of a record', () => {
+  it('keeps a valid crossing wider than the outline', () => {
+    expect(boxOf([ring(179, -17, 181, -16)], [178, -18, -178, -15])).toEqual([178, -18, -178, -15]);
+  });
+
+  it('takes both axes from the outline when latitudes are reversed', () => {
+    expect(
+      boxOf(
+        [ring(-13.2996055, 8.3971738, -13.1247257, 8.5004312)],
+        [-13.2991565, 8.5004312, -13.1252206, 8.3971738],
+      ),
+    ).toEqual([-13.2996055, 8.3971738, -13.1247257, 8.5004312]);
+  });
+
   it('is the one of the catalog', () => {
     expect(boxOf([ring(0, 0, 1, 1)], [0, 0, 1.1, 1.1])).toEqual([0, 0, 1.1, 1.1]);
   });

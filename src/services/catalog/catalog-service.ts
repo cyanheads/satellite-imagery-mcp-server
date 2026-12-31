@@ -16,6 +16,7 @@ import { PASS_GAP_MS, passDay, passesFrom } from '@/services/catalog/pass-groupi
 import { positionsIn, weightOf } from '@/services/catalog/record-weight.js';
 import { parseSceneId, type SceneReference } from '@/services/catalog/scene-id.js';
 import { searchBoxes, touchesArea } from '@/services/geo/footprint.js';
+import { listFlights } from '@/services/noaa/flight-catalog.js';
 import {
   API_URLS,
   LIMITS,
@@ -45,6 +46,10 @@ import type {
 /** Records read to find the newest or the first pass of a source that passes every few days. No pass over the largest area holds as many. */
 const ONE_PASS_RECORDS = 100;
 
+const HOT_PUBLISHERS = PUBLISHERS.filter(
+  (source) => SOURCES[source].catalog === 'hot_openaerialmap',
+);
+
 /** Positions of outlines worked on before other work gets a turn. */
 const POSITIONS_AT_A_TIME = 2000;
 
@@ -72,6 +77,8 @@ interface Request {
 interface Listing {
   readonly completeBackTo?: string;
   readonly copies?: ReadonlyMap<SceneSource, number>;
+  /** A cached flight index is available, but its refresh failed. */
+  readonly incomplete?: boolean;
   readonly passes: readonly Pass[];
 }
 
@@ -114,13 +121,14 @@ export class StacCatalogService implements CatalogService {
         continue;
       }
       const { value } = outcome;
+      if (value.incomplete) failed.push(...(requests[index]?.sources ?? []));
       passes.push(...value.passes);
       for (const [publisher, count] of value.copies ?? []) copies.set(publisher, count);
       if (value.completeBackTo && value.completeBackTo > (completeBackTo ?? '')) {
         completeBackTo = value.completeBackTo;
       }
     }
-    if (failure && failed.length === windows.size) throw failure;
+    if (failure && outcomes.every((outcome) => outcome.status === 'rejected')) throw failure;
     return {
       passes: passes.sort(newestFirst),
       failed,
@@ -137,8 +145,10 @@ export class StacCatalogService implements CatalogService {
   ): Promise<Pass | undefined> {
     const reference = parseSceneId(sceneId);
     if (!reference) return;
-    const { passes } = await this.#list(requestById(reference), area, budget, ctx);
-    return passes.find((pass) => pass.sceneId === reference.sceneId);
+    const { passes, incomplete } = await this.#list(requestById(reference), area, budget, ctx);
+    const pass = passes.find((pass) => pass.sceneId === reference.sceneId);
+    if (!pass && incomplete) throw unavailableFlights();
+    return pass;
   }
 
   /**
@@ -159,6 +169,7 @@ export class StacCatalogService implements CatalogService {
         return this.#list(newest, area, budget, ctx);
       }),
     );
+    if (listings.some((listing) => listing.incomplete)) throw unavailableFlights();
     const passes = listings.flatMap((listing) => listing.passes).sort(newestFirst);
     return new Map(
       SCENE_SOURCES.flatMap((source): [SceneSource, Pass][] => {
@@ -181,6 +192,8 @@ export class StacCatalogService implements CatalogService {
       maxItems: ONE_PASS_RECORDS,
       oldestFirst: true,
     };
+    if (source === 'noaa')
+      return (await this.#list(request, area, budget, ctx)).passes.toSorted(newestFirst).at(-1);
     const search = () => this.#find(request, area, budget, ctx);
     const found = await (source === 'sentinel-2'
       ? withEarthSearchFallback(search, noOldestFirst)
@@ -189,13 +202,29 @@ export class StacCatalogService implements CatalogService {
     return passes.toSorted(newestFirst).at(-1);
   }
 
+  async lastBefore(
+    source: SceneSource,
+    day: string,
+    area: ResolvedArea,
+    budget: CallBudget,
+    ctx: Context,
+  ): Promise<Pass | undefined> {
+    const request = {
+      sources: [source],
+      window: { to: addDays(day, -1) },
+      maxItems: ONE_PASS_RECORDS,
+    };
+    const { passes } = await this.#list(request, area, budget, ctx);
+    return passes.toSorted(newestFirst)[0];
+  }
+
   files({ records, servedBy }: Pass): SceneFile[] {
     return records.flatMap(({ assets, id, takenAt }) =>
       Array.from(assets, ([asset, file]) => ({
         asset,
         ...file,
         tile: id,
-        takenAt: wholeSeconds(takenAt),
+        takenAt: servedBy === 'noaa' ? dayOf(takenAt) : wholeSeconds(takenAt),
         ...(servedBy === 'planetary_computer' && {
           openWith: `${API_URLS.planetaryComputerSign}?href=${encodeURIComponent(file.url)}`,
         }),
@@ -206,6 +235,7 @@ export class StacCatalogService implements CatalogService {
   /** The passes one request finds. */
   #list(request: Request, area: ResolvedArea, budget: CallBudget, ctx: Context): Promise<Listing> {
     const [source] = request.sources;
+    if (source === 'noaa') return listFlights(area, request, budget, ctx);
     const onItsCatalog = async () => {
       const found = await this.#find(request, area, budget, ctx);
       const listing = await listingOf(found, request, area, budget);
@@ -227,7 +257,7 @@ export class StacCatalogService implements CatalogService {
     const window = sources.includes('naip') ? { to: today() } : request.window;
     const boxes = searchBoxes(area);
     const [facts] = sources.map((source) => SOURCES[source]);
-    if (!facts) throw new Error('A catalog request needs a source.');
+    if (!facts || facts.catalog === 'noaa') throw new Error('A STAC request needs a STAC source.');
     // Each box has the whole cap: an outline lies in one of the two, however the catalog writes its longitudes.
     const maxItems = request.maxItems ?? LIMITS.searchRecords;
     const search = {
@@ -293,9 +323,9 @@ export class StacCatalogService implements CatalogService {
     if (!listing.passes.some(({ records }) => records.some(({ id }) => named.has(id)))) {
       return listing;
     }
-    const releases = { sources: PUBLISHERS, window: { to: today() } };
+    const releases = { sources: HOT_PUBLISHERS, window: { to: today() } };
     const { records } = await this.#find(releases, area, budget, ctx);
-    const originals = PUBLISHERS.flatMap((publisher): Original[] =>
+    const originals = HOT_PUBLISHERS.flatMap((publisher): Original[] =>
       records
         .filter(({ collection }) => collection === SOURCES[publisher].collection)
         .map((record) => originalOf(publisher, record)),
@@ -326,7 +356,7 @@ export class StacCatalogService implements CatalogService {
 function requestsFor(windows: ReadonlyMap<SceneSource, DateWindow>): Request[] {
   const requests = new Map<string, { sources: SceneSource[]; window: DateWindow }>();
   for (const [source, window] of windows) {
-    const group = PUBLISHERS.some((publisher) => publisher === source) ? 'releases' : source;
+    const group = HOT_PUBLISHERS.some((publisher) => publisher === source) ? 'releases' : source;
     const key = `${group} ${window.from} ${window.to} ${window.partly}`;
     const request = requests.get(key);
     if (request) request.sources.push(source);
@@ -422,6 +452,12 @@ function intervalOf({ from, to }: DateWindow): string {
 /** Two boxes can list one item twice. */
 function distinctItems(items: readonly StacItem[]): StacItem[] {
   return [...new Map(items.map((item) => [`${item.collection}/${item.id}`, item])).values()];
+}
+
+function unavailableFlights() {
+  return serviceUnavailable('The NOAA flight index could not be refreshed. Try again later.', {
+    reason: 'source_unavailable',
+  });
 }
 
 function newestFirst(a: Pass, b: Pass): number {

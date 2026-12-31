@@ -34,6 +34,7 @@ import {
   SOURCES,
   type SourceFacts,
   sceneCredit,
+  TEMPERATURE_LEGEND,
   THRESHOLDS,
   VIEW_ALIASES,
   VIEW_CHANNELS,
@@ -150,6 +151,9 @@ function sourceEntries(): Entry[] {
         facts: {
           dates: datesOf(source),
           coverage: source.coverage,
+          ...(id === 'noaa' && {
+            'flight limit': `${LIMITS.noaaTiles} tiles per pass. Use a smaller bbox for larger flights.`,
+          }),
           'pixel size': `${range(source.pixelM)} m`,
           views: source.views.join(', '),
           'cloud over the area': source.cloud,
@@ -168,7 +172,8 @@ function sourceEntries(): Entry[] {
         rule: `sentinel-2 when the wanted dates are ${DATES.autoSentinel2From} or later, landsat before that`,
         'without a pass': 'landsat is searched in the same window when sentinel-2 has none there',
         imagery_compare_dates: `with change none, ${release} images are used when they cover ${THRESHOLDS.usableCoverPercent}% of the area on both sides`,
-        imagery_measure_area: `landsat for the whole series when it starts before ${DATES.landsatSeriesBeforeYear}, otherwise sentinel-2`,
+        imagery_measure_area: `landsat for surface_temperature or a series starting before ${DATES.landsatSeriesBeforeYear}, otherwise sentinel-2`,
+        temperature: 'landsat only, using L2SP records with a temperature band',
       },
     },
     {
@@ -180,6 +185,7 @@ function sourceEntries(): Entry[] {
 }
 
 const VIEW_DESCRIPTIONS: Readonly<Record<View, string>> = {
+  temperature: MEASURE_METHODS.surface_temperature.description,
   natural: 'True color, close to what the eye sees.',
   infrared: 'Near infrared shown as red. Healthy plants are bright red, water is dark.',
   shortwave: 'Shortwave infrared. Separates burned ground, bare soil, and water.',
@@ -187,7 +193,21 @@ const VIEW_DESCRIPTIONS: Readonly<Record<View, string>> = {
 };
 
 function viewEntries(): Entry[] {
-  return VIEWS.map((id) => {
+  return VIEWS.map((id): Entry => {
+    if (id === 'temperature') {
+      const method = MEASURE_METHODS.surface_temperature;
+      return {
+        id,
+        description: method.description,
+        facts: {
+          sources: 'landsat',
+          'landsat bands': method.inputs.landsat?.bands,
+          legend: TEMPERATURE_LEGEND.map(({ color, label }) => `${color} ${label}`).join(', '),
+          formula: method.formula,
+          caveat: method.caveat,
+        },
+      };
+    }
     const channels = VIEW_CHANNELS[id];
     const unit = id === 'radar' ? 'dB' : 'reflectance';
     const sources = SCENE_SOURCES.filter((source) => SOURCES[source].views.includes(id));
@@ -205,7 +225,7 @@ function viewEntries(): Entry[] {
 }
 
 /** Bands shown as red, green, and blue, in the source's own names. */
-function bandsOf(source: SceneSource, view: View): string {
+function bandsOf(source: SceneSource, view: Exclude<View, 'temperature'>): string {
   const assets = LAYER_ASSETS[source];
   if (source === 'naip' && (view === 'natural' || view === 'infrared')) {
     return `bands ${NAIP_VIEW_BANDS[view].join(', ')} of ${assets.visual}`;

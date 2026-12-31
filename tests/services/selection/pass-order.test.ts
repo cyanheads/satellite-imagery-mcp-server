@@ -59,17 +59,26 @@ function outlinedBy(...ring: Position[]): Pass {
 const boxed = (bbox: Bbox): Pass => outlinedBy(...ringOfBox(bbox));
 
 describe('the part of an area that a pass reaches', () => {
+  it('does not recommend a smaller area from a NOAA tile boundary that may be transparent', () => {
+    const flight = { ...boxed([-0.424, 39.41, -0.416, 39.426]), source: 'noaa' as const };
+    expect(reachedPartHint(flight, AREA)).toEqual({});
+    const lookup = { failed: [], passes: [flight] };
+    expect(sharperThan(60, lookup, AREA)).toMatchObject([{ covers_area_percent: 50 }]);
+    expect(
+      sharperThan(60, lookup, AREA, [{ pass: flight, check: { covers: 0, suppliers: [] } }]),
+    ).toEqual([]);
+  });
+
   it('is the box of an upload too small to show in the area', () => {
     const drone = boxed([-0.4201, 39.4152, -0.4199, 39.4155]);
     expect(partReached(drone, AREA)).toEqual([-0.4201, 39.4152, -0.4199, 39.4155]);
-    // The next call that the failure of a named pass offers, and the entry of a sharper image.
+    // A named pass can still offer a smaller box when it is too small for the sharper list.
     expect(reachedPartHint(drone, AREA).recovery?.hint).toContain(
       'Pass bbox as [-0.4201, 39.4152, -0.4199, 39.4155], without the other area fields',
     );
     const lookup = { failed: [], passes: [{ ...drone, source: 'naip' as const }] };
-    expect(sharperThan(60, lookup, AREA)).toMatchObject([
-      { covers_area_percent: 0, covers_bbox: [-0.4201, 39.4152, -0.4199, 39.4155] },
-    ]);
+    expect(coverByOutline(drone, AREA)).toBe(0);
+    expect(sharperThan(60, lookup, AREA)).toEqual([]);
   });
 
   it('ends at the edge of the area', () => {

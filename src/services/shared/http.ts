@@ -137,7 +137,7 @@ export function disposeUpstreams(): void {
  * Reads JSON and parses it with a schema that keeps the fields used.
  * @throws the budget's own abort reason when the call was cancelled or ran out of time
  * @throws `source_unavailable`, or `geocoder_unavailable` for a `geocode` read, with `retryAfter` in seconds when the upstream named it
- * @throws `InternalError` without a reason when the upstream refused the request or the JSON has another shape. A `geocode` read reports these as `geocoder_unavailable` too
+ * @throws `InternalError` without a reason for malformed requests or JSON of another shape. A `geocode` read reports these as `geocoder_unavailable` too
  */
 export function getJson<T>(
   upstream: Upstream,
@@ -371,11 +371,11 @@ function toFailure(error: unknown, upstream: Upstream, kind: ReadKind): unknown 
   const isOutOfTime = failureReason(error) === 'retry_deadline_exceeded';
   const last = isOutOfTime && error.cause instanceof McpError ? error.cause : error;
   const status = typeof last.data?.status === 'number' ? last.data.status : undefined;
-  const retryAfter = retryAfterSeconds(last.data?.retryAfter);
+  const retryAfter = last.data?.retryAfter;
   const facts = {
     host,
     ...(status !== undefined && { status }),
-    ...(retryAfter !== undefined && { retryAfter }),
+    ...(typeof retryAfter === 'number' && { retryAfter }),
   };
   const options = { cause: error };
 
@@ -386,7 +386,7 @@ function toFailure(error: unknown, upstream: Upstream, kind: ReadKind): unknown 
       options,
     );
   }
-  if (isSourceDown(error) || isRedirect(last)) {
+  if (status === 401 || status === 403 || isSourceDown(error) || isRedirect(last)) {
     return serviceUnavailable(
       `The image source failed: ${describe(last, host, status)}.`,
       { reason: 'source_unavailable', ...facts },
@@ -429,15 +429,6 @@ function describe(error: McpError, host: string, status: number | undefined): st
   if (status !== undefined && status >= 300) return `${host} answered HTTP ${status}`;
   if (error.code === JsonRpcErrorCode.Timeout) return `${host} did not answer in time`;
   return `${host} gave no usable answer`;
-}
-
-/** Seconds to wait, from either form of a `Retry-After` header or from a queue's own figure. */
-function retryAfterSeconds(value: unknown): number | undefined {
-  if (typeof value === 'number') return value;
-  if (typeof value !== 'string') return;
-  if (/^\s*\d+\s*$/.test(value)) return Number(value);
-  const at = Date.parse(value);
-  return Number.isNaN(at) ? undefined : Math.max(0, Math.ceil((at - Date.now()) / 1000));
 }
 
 /** A web page or a cut-off body in place of JSON is a failed attempt: the same request can succeed the next time. */

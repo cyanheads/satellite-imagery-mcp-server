@@ -62,6 +62,10 @@ const network = new FakeNetwork();
 beforeEach(() => {
   useFreshClock('2026-12-23T12:00:00Z');
   network.install();
+  network.on(
+    'noaa-eri-pds.s3.amazonaws.com/',
+    () => new Response('<ListBucketResult><IsTruncated>false</IsTruncated></ListBucketResult>'),
+  );
   servePublishers(network);
   initServices();
 });
@@ -598,12 +602,25 @@ describe('a catalog that cannot be read', () => {
     );
   });
 
-  it('is told beside the reason why the others hold nothing', async () => {
+  it('limits a miss to the available records when the missing catalog holds the answer', async () => {
     network.on(MAXAR_FILES, status(503));
-    const { result } = await find({ query: 'Vanuatu' });
+    const { result, text } = await find({ query: 'Vanuatu' });
+    expect(result).toMatchObject({ complete: false, publishers_missing: ['maxar'], events: [] });
     expect(result.notice).toBe(
-      'No released event matches every word. Use fewer words, or give place or bbox instead of query. The maxar catalog could not be read, so its events are not listed; call again in a few minutes.',
+      'No event in the available records matches every word. Use fewer words, or give place or bbox instead of query. The maxar catalog could not be read, so its events are not listed; call again in a few minutes.',
     );
+    expect(text).toContain(result.notice);
+    network.on(MAXAR_FILES, documentsOf(recordedCatalogs()));
+    expect(await idsFor({ query: 'Vanuatu' })).toEqual([VANUATU]);
+  });
+
+  it('does not rule out a release by date when the NOAA refresh fails', async () => {
+    network.on('noaa-eri-pds.s3.amazonaws.com/', status(403));
+    const { result, text } = await find({ until: '1999' });
+    expect(result).toMatchObject({ complete: false, publishers_missing: ['noaa'], events: [] });
+    expect(result.notice).toContain('No matching event in the available records.');
+    expect(text).toContain('The NOAA catalog could not be fully refreshed.');
+    expect(text).not.toContain('No event was released');
   });
 });
 
@@ -685,7 +702,7 @@ describe('a call that fails', () => {
       {},
       'source_unavailable',
       ServiceUnavailable,
-      'call imagery_find_scenes with an area and sources set to vantor, maxar, and planet',
+      'call imagery_find_scenes with an area and sources set to vantor, maxar, planet, and noaa',
     );
     expect(failure.data).toMatchObject({ retryable: true, retryAfter: 30 });
   });

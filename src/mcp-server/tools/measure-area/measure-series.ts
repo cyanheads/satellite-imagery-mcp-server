@@ -34,6 +34,7 @@ import {
 } from '@/mcp-server/tools/shared/terrain.js';
 import { passDay } from '@/services/catalog/pass-grouping.js';
 import { passAsRead } from '@/services/pixels/earth-search-copy.js';
+import { temperatureLayers } from '@/services/raster/temperature.js';
 import { LIMITS } from '@/services/reference/reference-tables.js';
 import { getServices } from '@/services/registry.js';
 import { type CallBudget, startCallBudget } from '@/services/shared/call-budget.js';
@@ -230,7 +231,10 @@ async function readRow(
   let ground: Ground;
   let measuredPass: Pass;
   try {
-    const layers = layersOf(measure, source);
+    const layers =
+      measure === 'surface_temperature'
+        ? temperatureLayers(pass.records)
+        : layersOf(measure, source);
     const [stack, undated] = await Promise.all([
       getServices().pixels.readLayers(pass, check, measured.grid, layers, budget, ctx),
       terrain,

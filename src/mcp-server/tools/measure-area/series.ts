@@ -13,7 +13,7 @@ import {
   yearPeriods,
 } from '@/mcp-server/tools/measure-area/periods.js';
 import { earlierOf } from '@/mcp-server/tools/shared/dates.js';
-import { passDay } from '@/services/catalog/pass-grouping.js';
+import { passDay, thermalPasses } from '@/services/catalog/pass-grouping.js';
 import { DATES, SOURCES } from '@/services/reference/reference-tables.js';
 import { getServices } from '@/services/registry.js';
 import type { Days } from '@/services/selection/pass-order.js';
@@ -36,6 +36,7 @@ export interface SeriesRequest {
   /** Months of each year to use. Default all. */
   season?: Season | undefined;
   source: SeriesSource;
+  thermal?: boolean;
   window: Days;
 }
 
@@ -83,7 +84,7 @@ export function findSeries(
 
 /** One entry per month or year. Years are searched one by one side by side: a season is a small part of the years around it, and the catalog hands out a long list page after page. */
 async function calendarSeries(
-  { area, every, most, season = WHOLE_YEAR, source, window }: SeriesRequest,
+  { area, every, most, season = WHOLE_YEAR, source, window, thermal }: SeriesRequest,
   budget: CallBudget,
   ctx: Context,
 ): Promise<Series> {
@@ -112,7 +113,7 @@ async function calendarSeries(
   const found = await Promise.all(
     windows.map((stretch) => passesIn(stretch, area, source, budget, ctx)),
   );
-  const passes = found.flat();
+  const passes = thermal ? thermalPasses(found.flat(), area) : found.flat();
   return {
     entries: page.map(({ from, isRunning, label, to }) => ({
       label,
@@ -127,7 +128,7 @@ async function calendarSeries(
 
 /** One entry per pass. Searches in growing stretches from the start, until one pass more is known than the call works through. */
 async function passSeries(
-  { area, most, source, window }: SeriesRequest,
+  { area, most, source, window, thermal }: SeriesRequest,
   budget: CallBudget,
   ctx: Context,
 ): Promise<Series> {
@@ -138,7 +139,8 @@ async function passSeries(
   let page = pageOf(entries, most);
   for (let days = FIRST_STRETCH_DAYS; from <= window.to && !page.next; days *= 2) {
     const to = earlierOf(addDays(from, days - 1), window.to);
-    for (const pass of await passesIn({ from, to }, area, source, budget, ctx)) {
+    const found = await passesIn({ from, to }, area, source, budget, ctx);
+    for (const pass of thermal ? thermalPasses(found, area) : found) {
       entries.push({ label: passDay(pass), isRunning: false, passes: [pass] });
     }
     page = pageOf(entries, most);

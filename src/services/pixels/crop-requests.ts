@@ -39,8 +39,7 @@ export interface GridWindow {
 export interface PlannedCrop {
   /** Place in the merge order, from 0. */
   readonly rank: number;
-  /** One record, or all records that the service merges into this crop. */
-  readonly records: readonly CatalogRecord[];
+  readonly record: CatalogRecord;
   readonly window: GridWindow;
 }
 
@@ -50,14 +49,8 @@ export interface CropContent {
   readonly layers: readonly LayerName[];
   readonly source: SceneSource;
   /** Set when the crop is or becomes a picture, which is read smoothed. Measured values are sensor values. */
-  readonly view?: View | undefined;
+  readonly view?: Exclude<View, 'temperature'> | undefined;
 }
-
-/** Records named one by one in an address. A crop of more is asked for by its time range. */
-const MAX_IDS = 25;
-
-/** Items the service merges into one crop. It leaves out the rest without a word, so ground with more is read in smaller blocks. */
-const MAX_MERGED = 100;
 
 /** The ground of a grid as an area without a name, for searches that take one. */
 export function areaOfGrid({ bbox, parts }: Grid): ResolvedArea {
@@ -116,31 +109,11 @@ export function wholeWindows({ height, parts }: Grid): GridWindow[] {
   return parts.map(({ bbox, column, width }) => ({ bbox, column, width, height, row: 0 }));
 }
 
-/**
- * Crops that fill a grid from the records of a pass.
- * Disaster releases and uploads are merged by their service. Planet's class layer is the exception: its files mark ground outside the scene as a value, so in a merged crop one scene would hide its neighbor.
- * @param records In merge order.
- */
-export function planCrops(
-  records: readonly CatalogRecord[],
-  grid: Grid,
-  { layers, source }: Pick<CropContent, 'layers' | 'source'>,
-): PlannedCrop[] {
-  if (SOURCES[source].catalog === 'planetary_computer' || layers.includes('class')) {
-    return records.flatMap((record, rank) =>
-      windowsOver(grid, record.bbox).map((window) => ({ rank, window, records: [record] })),
-    );
-  }
-  const blocks = records.map((record) => ({ record, own: windowsOver(grid, record.bbox) }));
-  const cropsOf = (window: GridWindow): PlannedCrop[] => {
-    const touching = blocks
-      .filter(({ own }) => own.some((block) => overlap(block, window)))
-      .map(({ record }) => record);
-    if (touching.length === 0) return [];
-    const isWhole = touching.length <= MAX_MERGED || window.width * window.height === 1;
-    return isWhole ? [{ rank: 0, window, records: touching }] : halvesOf(window).flatMap(cropsOf);
-  };
-  return wholeWindows(grid).flatMap(cropsOf);
+/** Each item supplies only the windows it touches, in merge order. HOT collection requests can refuse even public items. */
+export function planCrops(records: readonly CatalogRecord[], grid: Grid): PlannedCrop[] {
+  return records.flatMap((record, rank) =>
+    windowsOver(grid, record.bbox).map((window) => ({ rank, window, record })),
+  );
 }
 
 /** A block cut into blocks of at most `maxPx` on each side. */
@@ -151,29 +124,27 @@ export function blocksWithin(window: GridWindow, maxPx: number): GridWindow[] {
 
 /** Address of a crop. It needs no key, so it can be shown to a user as it is. */
 export function cropUrl(
-  { records, window }: Pick<PlannedCrop, 'records' | 'window'>,
+  { record, window }: Pick<PlannedCrop, 'record' | 'window'>,
   grid: Grid,
   content: CropContent,
 ): string {
   const { format, source } = content;
   const { catalog, collection } = SOURCES[source];
-  const [first] = records;
-  if (!first) throw new Error('A crop needs at least one record.');
   const crop = `${boxPath(window)}.${format}`;
   const reproject = smoothing(grid, content);
   if (catalog === 'hot_openaerialmap') {
-    return withQuery(`${API_URLS.hotRaster}/collections/${collection}/bbox/${crop}`, [
-      ...assetsOf(source, content.layers).map((asset): Parameter => ['assets', asset]),
-      records.length > MAX_IDS
-        ? ['datetime', timeRange(records)]
-        : ['ids', records.map(({ id }) => id).join(',')],
-      ...reproject,
-    ]);
+    return withQuery(
+      `${API_URLS.hotRaster}/collections/${collection}/items/${encodeURIComponent(record.id)}/bbox/${crop}`,
+      [
+        ...assetsOf(source, content.layers).map((asset): Parameter => ['assets', asset]),
+        ...reproject,
+      ],
+    );
   }
   return withQuery(`${API_URLS.planetaryComputerData}/item/bbox/${crop}`, [
     ['collection', collection],
-    ['item', first.id],
-    ...bandParameters(first, content),
+    ['item', record.id],
+    ...bandParameters(record, content),
     ['nodata', String(source === 'sentinel-1' ? RADAR_NO_DATA : 0)],
     ...reproject,
   ]);
@@ -244,26 +215,6 @@ function smoothing(grid: Grid, { source, view }: CropContent): Parameter[] {
     return [['reproject', 'average']];
   }
   return view ? [['reproject', 'bilinear']] : [];
-}
-
-/** First and last time of the records, with all the digits the catalog gave: the scenes of one strip are seconds apart. */
-function timeRange(records: readonly CatalogRecord[]): string {
-  const byTime = (a: string, b: string) => Date.parse(a) - Date.parse(b);
-  const first = records.map(({ takenAt }) => takenAt).sort(byTime)[0];
-  const last = records
-    .map(({ takenAt, takenUntil }) => takenUntil ?? takenAt)
-    .sort(byTime)
-    .at(-1);
-  return `${first}/${last}`;
-}
-
-function overlap(a: GridWindow, b: GridWindow): boolean {
-  return (
-    a.column < b.column + b.width &&
-    b.column < a.column + a.width &&
-    a.row < b.row + b.height &&
-    b.row < a.row + a.height
-  );
 }
 
 /** A block of two cells or more, cut across its longer side on an edge between cells. */

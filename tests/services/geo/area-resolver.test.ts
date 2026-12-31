@@ -5,7 +5,7 @@
 
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
 import { createMockContext } from '@cyanheads/mcp-ts-core/testing';
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AreaInputResolver } from '@/services/geo/area-resolver.js';
 import { roundBox } from '@/services/geo/box.js';
@@ -847,7 +847,7 @@ describe('a box that is passed in again', () => {
       fc.double({ min: 0.1, max: 110, noNaN: true }),
     );
     await fc.assert(
-      fc.asyncProperty(degrees(90), degrees(180), sizeKm, (latitude, longitude, size_km) =>
+      fc.property(degrees(90), degrees(180), sizeKm, (latitude, longitude, size_km) =>
         expectSameAgain({ latitude, longitude, size_km }),
       ),
       { seed: 20261223, numRuns: 400 },
@@ -861,7 +861,7 @@ describe('a box that is passed in again', () => {
       fc.double({ min: -84, max: 83, noNaN: true }),
     );
     await fc.assert(
-      fc.asyncProperty(corner, side, side, ([west, south], width, height) => {
+      fc.property(corner, side, side, ([west, south], width, height) => {
         const east = west + width > 180 ? west + width - 360 : west + width;
         // Boxes with both edges within 5 cm of the 180 degree meridian have a test of their own.
         fc.pre(east > west || west < 179.9999995 || east > -179.9999995);

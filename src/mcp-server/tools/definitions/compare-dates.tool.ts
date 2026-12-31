@@ -69,6 +69,7 @@ import {
   reachedPartHint,
   viewProblem,
 } from '@/mcp-server/tools/shared/picture-notices.js';
+import { temperatureNotice } from '@/mcp-server/tools/shared/temperature-notice.js';
 import { unreadNotices } from '@/mcp-server/tools/shared/terrain.js';
 import {
   CHANGE_KINDS,
@@ -77,6 +78,7 @@ import {
   isPublisher,
   LIMITS,
   SOURCE_ALIASES,
+  TIER_WARNING,
   VIEW_ALIASES,
 } from '@/services/reference/reference-tables.js';
 import { getServices } from '@/services/registry.js';
@@ -106,10 +108,10 @@ export const compareDatesTool = tool('imagery_compare_dates', {
       `How far to look from event_date, or either side of a day, in sentinel-2, landsat, and sentinel-1. A month, a year, or a range is searched as it is. Default ${LIMITS.defaultCompareSearchDays}; a larger value than ${LIMITS.maxSearchDays} is lowered to ${LIMITS.maxSearchDays} and says so. The other sources hold few images, so they are searched 3 years instead.`,
     ),
     view: blank(ViewSchema.optional(), VIEW_ALIASES).describe(
-      'natural (default, but radar with sentinel-1), infrared, shortwave, or radar. sentinel-2 and landsat have all but radar, sentinel-1 has radar alone, naip natural and infrared, and the other sources natural alone. new_water_radar always shows radar.',
+      'natural (default except on sentinel-1), infrared and shortwave are available on sentinel-2 and landsat. naip has natural and infrared, sentinel-1 radar alone and the other sources natural alone. temperature uses Landsat surface pixels on one Celsius scale for both maps. new_water_radar requires radar.',
     ),
     source: blank(SourceChoiceSchema.default('auto'), SOURCE_ALIASES).describe(
-      'auto (default) prefers disaster releases when change is none, then Sentinel-2 or Landsat. Applies to each side not given as a scene_id.',
+      'auto (default) prefers disaster releases for natural pictures without a change measurement, then Sentinel-2 or Landsat. temperature selects Landsat. disaster_release includes vantor, maxar, planet and noaa. Applies to each side not given as a scene_id.',
     ),
     max_area_cloud: blank(
       z.number().min(0).max(100).default(LIMITS.defaultMaxAreaCloudPercent),
@@ -142,6 +144,7 @@ export const compareDatesTool = tool('imagery_compare_dates', {
     },
     SHARED_ERRORS.view_not_available,
     SHARED_ERRORS.unknown_scene,
+    SHARED_ERRORS.noaa_tile_limit,
     SHARED_ERRORS.over_limit,
     SHARED_ERRORS.source_unavailable,
     SHARED_ERRORS.deadline_exceeded,
@@ -212,6 +215,12 @@ export const compareDatesTool = tool('imagery_compare_dates', {
       if (disorder) throw ctx.fail('sides_out_of_order', disorder);
 
       const { source: choice, view: wantedView } = input;
+      if (wantedView === 'temperature' && change === 'new_water_radar') {
+        throw ctx.fail(
+          'view_not_available',
+          'new_water_radar requires radar. For Landsat temperature maps set change to none.',
+        );
+      }
       const firstDay = namedDays('before', before, event).from;
       const plan = planOf(sides, { change, choice, view: wantedView }, firstDay);
       const { view } = plan;
@@ -233,6 +242,7 @@ export const compareDatesTool = tool('imagery_compare_dates', {
       const asked = {
         change,
         choice,
+        view,
         event,
         maxAreaCloud: input.max_area_cloud,
         searchDays: days.value,
@@ -244,6 +254,12 @@ export const compareDatesTool = tool('imagery_compare_dates', {
       for (const name of SIDES) {
         const side = sides[name];
         if (side.by !== 'scene' || pair[name].status !== 'none') continue;
+        if (pair[name].failedReads.some((other) => other.uncertain === 'noaa_tile_limit')) {
+          throw ctx.fail(
+            'noaa_tile_limit',
+            `${side.pass.sceneId} needs more than ${LIMITS.noaaTiles} tiles. Pass a smaller bbox.`,
+          );
+        }
         throw ctx.fail(
           'unknown_scene',
           `${name} is ${input[name]}, which holds no image of this area.`,
@@ -320,7 +336,14 @@ export const compareDatesTool = tool('imagery_compare_dates', {
           ? unreadNotices(figures?.terrain?.missing ?? [], 'the change')
           : [];
       const unfinished = made ? unfinishedNotices(pair, made) : [];
+      const isPartUnread =
+        unread.length > 0 ||
+        both.some(
+          (side) => side.failedReads.length > 0 || (side.notChecked > 0 && !isAccepted(side)),
+        );
       const notices = [
+        view === 'temperature' ? temperatureNotice(!isSideMissing || isPartUnread) : undefined,
+        figures && found.some((pass) => pass.tier) ? TIER_WARNING : undefined,
         size.notice,
         days.notice,
         ...(figures ? areaNotes(area, figures) : [cutPlaceNotice(area)]),
@@ -331,10 +354,12 @@ export const compareDatesTool = tool('imagery_compare_dates', {
         ...unread,
         ...unfinished,
       ].filter((fragment) => fragment !== undefined);
-      const isPartUnread =
-        unread.length > 0 || both.some((side) => side.notChecked > 0 && !isAccepted(side));
       const isUnsure =
-        pair.releasesPassedOver === 'time' || pair.releasesPassedOver === 'no_answer';
+        pair.failed?.length ||
+        typeof pair.releasesPassedOver === 'object' ||
+        pair.releasesPassedOver === 'time' ||
+        pair.releasesPassedOver === 'no_answer' ||
+        pair.releasesPassedOver === 'read_failed';
       if (unfinished.length > 0 || isPartUnread || isUnsure || pair.completeBackTo) {
         ctx.enrich({ complete: false });
       }

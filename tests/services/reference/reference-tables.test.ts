@@ -58,12 +58,13 @@ describe('sources and views', () => {
     ]);
     expect(facts).toEqual([
       ['sentinel-2', 'regular', 10, 10, optical, '2015-06', undefined],
-      ['landsat', 'regular', 30, 30, optical, '1982-08', undefined],
+      ['landsat', 'regular', 30, 30, [...optical, 'temperature'], '1982-08', undefined],
       ['sentinel-1', 'regular', 10, 10, ['radar'], '2014-10', undefined],
       ['naip', 'occasional', 0.3, 1, ['natural', 'infrared'], '2010-01', undefined],
       ['vantor', 'occasional', 0.3, 0.8, ['natural'], '2021-10', undefined],
       ['maxar', 'occasional', 0.3, 0.8, ['natural'], '2010-06', '2025-11'],
       ['planet', 'occasional', 0.5, 4, ['natural'], '2023-10', undefined],
+      ['noaa', 'occasional', 0.075, 0.3, ['natural'], '2021-08', undefined],
       ['openaerialmap', 'occasional', 0.01, 4, ['natural'], undefined, undefined],
     ]);
   });
@@ -86,7 +87,7 @@ describe('sources and views', () => {
       sar: 'radar',
     });
     expect(VIEW_ALIASES.has('false_color')).toBe(false);
-    expect(PUBLISHERS).toEqual(['vantor', 'maxar', 'planet']);
+    expect(PUBLISHERS).toEqual(['vantor', 'maxar', 'planet', 'noaa']);
   });
 
   it('switches from Landsat to Sentinel-2 on 2015-07-01', () => {
@@ -142,6 +143,8 @@ describe('sources and views', () => {
       swir16: 'swir16',
       swir22: 'swir22',
       class: 'qa_pixel',
+      lwir: 'lwir',
+      lwir11: 'lwir11',
     });
   });
 });
@@ -223,6 +226,7 @@ describe('measurement methods', () => {
         ]),
       );
     expect(inputsOf(MEASURE_METHODS)).toEqual([
+      ['surface_temperature', 'landsat', 'lwir11 class', 30],
       ['vegetation', 'sentinel-2', 'nir red', 10],
       ['vegetation', 'landsat', 'nir red', 30],
       ['open_water', 'sentinel-2', 'green swir16', 20],
@@ -326,7 +330,7 @@ describe('measurement methods', () => {
       ['rangeland', 11, '#E3E2C3'],
     ]);
     expect(STATIC_COLLECTIONS).toEqual({
-      landCover: 'io-lulc-annual-v02',
+      landCover: 'io-10m-annual-lulc',
       waterRecord: 'jrc-gsw',
       elevation: 'cop-dem-glo-30',
     });
@@ -358,6 +362,11 @@ describe('credit lines and licenses', () => {
     ['vantor', 'CC-BY-NC-4.0', '© 2024 Vantor, Vantor Open Data Program, CC BY-NC 4.0'],
     ['maxar', 'CC-BY-NC-4.0', '© 2024 Maxar, Maxar Open Data Program, CC BY-NC 4.0'],
     ['planet', 'CC-BY-NC-4.0', '© 2024 Planet Labs PBC, CC BY-NC 4.0'],
+    [
+      'noaa',
+      'NOAA open data',
+      'Derived from NOAA National Geodetic Survey Emergency Response Imagery, 2024',
+    ],
   ] as const)('gives %s its license and its credit line', (source, license, credit) => {
     expect(SOURCE_LICENSES[source]).toBe(license);
     expect(sceneCredit(source, { year: 2024, satelliteNumber: 8 })).toBe(credit);
@@ -434,6 +443,8 @@ describe('limits', () => {
       defaultCompareSearchDays: 45,
       occasionalSearchDays: 1100,
       imageChecks: 40,
+      noaaTiles: 64,
+      recentPictures: 16,
       compareChecksPerSide: 24,
       periodChecks: 6,
       listChecksPerRow: 3,

@@ -82,7 +82,7 @@ export const SHARED_REASONS: readonly ReasonCase[] = [
     reason: 'view_not_available',
     code: ValidationError,
     args: { view: 'radar' },
-    message: /landsat has no radar view\. It has natural, infrared, and shortwave\./,
+    message: /landsat has no radar view\. It has natural, infrared, shortwave, and temperature\./,
     recovery: /Leave view out/,
   },
   {

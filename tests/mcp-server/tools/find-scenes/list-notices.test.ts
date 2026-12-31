@@ -165,7 +165,7 @@ describe('emptyNotice', () => {
 
   it('names the archive of every source with images here when the period ends before it', () => {
     const early = { from: '2013-01-01', to: '2013-12-31' };
-    const next = { day: '2014-10-12', firstOf: 'sentinel-1' } as const;
+    const next = { day: '2014-10-12', side: 'after', source: 'sentinel-1' } as const;
     const newest = newestOf(['sentinel-2', '2026-12-20'], ['sentinel-1', '2026-12-18']);
     expect(emptyNotice(early, ['sentinel-2', 'sentinel-1'], newest, next)).toBe(
       `No pass in this period. The days searched lie outside the archive: sentinel-2 images run from 2015-06 on and sentinel-1 images run from 2014-10 on. The first sentinel-1 pass here after the period is from 2014-10-12. Pass near_date as 2014-10-12, without start and end, to list the passes nearest to it. ${LATEST}`,

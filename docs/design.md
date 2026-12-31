@@ -8,13 +8,14 @@
 |:-----|:------------|:-----------|:------------|
 | `imagery_get_image` | The picture of a place: the latest usable pass, or the one nearest a date. | area, `date`, `view`, `source`, `scene_id` | `readOnlyHint`, `openWorldHint` |
 | `imagery_compare_dates` | A before and after pair on one grid with one stretch, optionally with a change map and the area that changed. | area, `event_date` or `before` + `after`, `change` | `readOnlyHint`, `openWorldHint` |
-| `imagery_measure_area` | Vegetation, open water, or snow over an area, one row per pass, month, or year. | area, `measure`, `start`, `end`, `every`, `season` | `readOnlyHint`, `openWorldHint` |
-| `imagery_get_land_cover` | Square kilometers per land cover class and year, 2017 to 2023. | area, `years`, `include_map` | `readOnlyHint`, `openWorldHint` |
+| `imagery_measure_area` | Vegetation, open water, snow or surface temperature over an area, one row per pass, month, or year. | area, `measure`, `start`, `end`, `every`, `season` | `readOnlyHint`, `openWorldHint` |
+| `imagery_get_land_cover` | Square kilometers per land cover class and year, 2017 to 2025. | area, `years`, `include_map` | `readOnlyHint`, `openWorldHint` |
 | `imagery_find_scenes` | Which passes exist, how clear each is over the area, and the original files. | area, `start`, `end`, `sources`, `scene_ids`, `include_files`, `assets` | `readOnlyHint`, `openWorldHint` |
 | `imagery_find_disasters` | Disaster events with free house-level imagery. | `query`, area (optional), `since`, `until`, `publisher` | `readOnlyHint`, `openWorldHint` |
 | `imagery_list_reference` | Sources, views, formulas, thresholds, classes, licenses, and limits. | `topic` | `readOnlyHint`, `openWorldHint: false` |
+| `imagery_save_picture` | Save a previously returned picture in a local folder. | `picture_id` | `readOnlyHint: false`, `destructiveHint: false`, `idempotentHint: false`, `openWorldHint: false` |
 
-Auth scopes, for deployments running `MCP_AUTH_MODE=jwt|oauth`: `tool:<tool_name>:read` on each tool.
+Read tools use `tool:<tool_name>:read`. Saving uses `tool:imagery_save_picture:write` and requires stdio and `IMAGERY_SAVE_DIR`.
 
 ### Resources
 
@@ -36,8 +37,8 @@ Two of the catalogs run keyless rendering services beside their search APIs. One
 
 ## Requirements
 
-- Read-only and keyless. No caller or operator credentials.
-- Deployment: stdio and Streamable HTTP under Bun 1.4.4 or later and Node 24 or later, from `npx`, inside an `.mcpb` bundle, and in the container image. `sessionMode: 'stateless'`; no tool asks the caller for input mid-call. Cloudflare Workers is not a target.
+- The seven read tools need no key or account. Only the optional local save tool writes files.
+- Deployment: stdio and Streamable HTTP under Bun 1.5.0 or later and Node 24 or later, from `npx`, inside an `.mcpb` bundle, and in the container image. `sessionMode: 'stateless'`; no tool asks the caller for input mid-call. Cloudflare Workers is not a target.
 - No native bindings and no install scripts in the dependency tree the server adds.
 - Image bytes go through `ctx.content.image()` only. Every other value appears in `structuredContent` and in the `format()` text, field for field.
 - Every picture and every measurement carries a license and a credit line. Non-commercial imagery is included and labeled with `non_commercial: true`.
@@ -58,6 +59,7 @@ Two of the catalogs run keyless rendering services beside their search APIs. One
 | JRC Global Surface Water | Free, without restriction of use; acknowledgement and citation required |
 | Copernicus DEM GLO-30 | Free license; modified data must carry the DLR and Airbus notice (see Credit lines) |
 | Vantor, Maxar, and Planet disaster releases | CC BY-NC 4.0 |
+| NOAA Emergency Response Imagery | Open use. Credit NOAA National Geodetic Survey and identify derived imagery |
 | OpenAerialMap | Declared per image by the uploader; the item's license wins over the collection's |
 | Planetary Computer service | A preview provided as is. Access tokens may not be shared with third parties |
 | Nominatim | One request a second for the whole application, an identifying User-Agent, caching, visible OpenStreetMap attribution (ODbL), and an endpoint that can be switched without a release. It may not be offered as a general place search service, so the server has no place lookup tool |
@@ -71,11 +73,14 @@ Two of the catalogs run keyless rendering services beside their search APIs. One
 5. How much of this area is built up, forest, or cropland, and how has that changed since 2017? → `imagery_get_land_cover`
 6. Which images exist for this place and period, and how good is each one over my area? → `imagery_find_scenes`
 7. Is there house-level imagery of this earthquake, cyclone, or fire? → `imagery_find_disasters`
+8. Can I save a specific picture or map with its legend and credits? → `imagery_save_picture`
 8. Give me the original files for QGIS or a notebook, with the license and credit line. → `imagery_find_scenes` with `include_files` or `assets`
 
 ## Shared input conventions
 
 Every input root is a flat `z.object`. Rules that span fields are checked in the handler with a declared reason.
+
+When an option fails validation, the framework accepts a unique match after trimming whitespace and ignoring case. For example, `imagery_list_reference` returns the `sources` table for `" Sources "`. A blank required topic still fails.
 
 ### Blank and free text
 
@@ -141,21 +146,22 @@ One vocabulary everywhere. `scene.source` holds the same values that `source` an
 | Value | Accepted spellings (case ignored) | Kind | Native m per px | Views | Range |
 |:------|:----------------------------------|:-----|----------------:|:------|:------|
 | `sentinel-2` | `sentinel2`, `s2` | regular | 10 | natural, infrared, shortwave | 2015-06 on |
-| `landsat` | | regular | 30 | natural, infrared, shortwave | 1982-08 on |
+| `landsat` | | regular | 30 | natural, infrared, shortwave, temperature | 1982-08 on |
 | `sentinel-1` | `sentinel1`, `s1` | regular | 10 | radar | 2014-10 on |
 | `naip` | | occasional | 0.3 to 1 | natural, infrared | 2010 on, US, every 2 to 3 years |
 | `vantor` | | occasional | 0.3 to 0.8 | natural | 2021-10 on, disasters |
 | `maxar` | | occasional | 0.3 to 0.8 | natural | 2010-06 to 2025-11 (end of the searched OpenAerialMap copy), disasters |
 | `planet` | | occasional | 0.5 to 4 | natural | 2023-10 on, disasters |
+| `noaa` | | occasional | 0.075 to 0.3 | natural | Event folders from 2005, searchable flights from 2021 |
 | `openaerialmap` | `oam` | occasional | 0.01 to 4 | natural | Community uploads |
 
 **Search windows.** A regular source is searched `search_days` back from today, or `search_days` either side of a date. An occasional source holds a few images of a place, often years apart. It is searched 1,100 days either side of a date, and without a limit for `latest` and in `imagery_find_scenes` without `start`.
 
-`source` also accepts `auto` and `disaster_release` (Vantor, Maxar, and Planet together). `view` accepts `true_color` and `rgb` for `natural`, `nir` for `infrared`, `swir` for `shortwave`, and `sar` for `radar`. `false_color` names two different views, so it is rejected.
+`source` also accepts `auto` and `disaster_release` (Vantor, Maxar, Planet and NOAA together). `view` accepts `true_color` and `rgb` for `natural`, `nir` for `infrared`, `swir` for `shortwave`, and `sar` for `radar`. `false_color` names two different views, so it is rejected.
 
-`view` has no schema default. Left out, it is `radar` when `source` is `sentinel-1`, otherwise `natural`. `change: new_water_radar` always shows `radar`, whatever `view` says. `view: radar` with `source: auto` means Sentinel-1. Any other pair missing from the table is `view_not_available`.
+`view` has no schema default. Left out, it is `radar` when `source` is `sentinel-1`, otherwise `natural`. `change: new_water_radar` always shows `radar`, and refuses `view: temperature`. `view: radar` with `source: auto` means Sentinel-1. `view: temperature` with `source: auto` means Landsat. Any other pair missing from the table is `view_not_available`.
 
-**`auto`** picks Sentinel-2 when the wanted dates are 2015-07-01 or later and Landsat before that. When Sentinel-2 has no pass over the area in the window (on either side, in a comparison), Landsat is searched in the same window. Passes that exist but are cloudy do not trigger that switch. `imagery_measure_area` takes one satellite for the whole series: Landsat when it starts before 2016, otherwise Sentinel-2.
+For optical photographs, **`auto`** picks Sentinel-2 when the wanted dates are 2015-07-01 or later and Landsat before that. When Sentinel-2 has no pass over the area in the window (on either side, in a comparison), Landsat is searched in the same window. Passes that exist but are cloudy do not trigger that switch. `imagery_measure_area` takes one satellite for the whole series: Landsat for `surface_temperature` or when the series starts before 2016, otherwise Sentinel-2.
 
 ### Count inputs
 
@@ -163,7 +169,7 @@ One vocabulary everywhere. `scene.source` holds the same values that `source` an
 
 ### `scene_id`
 
-One satellite pass, not one tile. The service rebuilds the tile list from the ID and the area.
+One pass or flight can include many tiles. The service rebuilds the tile list from the ID and the area. NOAA reports a flight day, so its `taken_at` is a date without a time.
 
 | Source | Form | Example | Rebuilt by |
 |:-------|:-----|:--------|:-----------|
@@ -174,6 +180,7 @@ One satellite pass, not one tile. The service rebuilds the tile list from the ID
 | Vantor | `vantor/{catalog_id}` | `vantor/B110001101732410` | Search the collection over the area, keep equal `catalog_id` |
 | Maxar | `maxar/{catalog_id}` | `maxar/105001003E84F500` | Same |
 | Planet | `planet/{strip_id}` | `planet/20261218_075217_89_300b_strip`, `planet/9171091` | Same, on `pl:strip_id`; the item ID when a scene has no strip |
+| NOAA | `noaa/{flight}` | `noaa/20261010a` | Match the flight date and letter, then intersect the tiles with the requested area |
 | OpenAerialMap | `openaerialmap/{item_id}` | `openaerialmap/67556e969da8040001df9950` | The item. IDs are 24 hexadecimal characters or a UUID |
 
 The source prefix is matched without regard to case. A bare Sentinel-2 product or catalog item name (`S2A_MSIL2A_20241026T105131_…_R051_T30SYJ_…`) and a bare Landsat product name (`LC08_L2SP_198033_20241030_…`) each name one pass and are accepted, and so is the ID of a Sentinel-2 or Landsat pass without its prefix. Dashes of any kind are read as hyphens. Anything else is `unknown_scene`. In `before` and `after`, a value that starts with a source name and a slash, or is one of those names, is a scene ID; every other value is read as a date.
@@ -182,7 +189,7 @@ The source prefix is matched without regard to case. A bare Sentinel-2 product o
 
 Field names are snake_case. A value the source does not publish is absent, never zero, and `format()` prints "not available". Percentages carry one decimal. Square kilometers carry two decimals below 100 and one above. Index values carry three. Coordinates carry six, in results and in searches; the edges of an upstream crop carry up to nine.
 
-### Enrichment, on every tool but `imagery_list_reference`
+### Enrichment on the six tools that query an area
 
 ```ts
 enrichment: {
@@ -221,6 +228,7 @@ export const AreaSchema = z.object({
 export const SceneSchema = z.object({
   scene_id: z.string(),
   source: z.enum(SCENE_SOURCES),
+  tier: z.literal('T2').optional(),
   satellite: z.string().optional(),
   taken_at: z.string(),
   taken_until: z.string().optional(),
@@ -240,7 +248,7 @@ export const SceneSchema = z.object({
   license: z.string(),
   non_commercial: z.boolean(),
   credit: z.string(),
-  served_by: z.enum(['planetary_computer', 'hot_openaerialmap', 'earth_search']),
+  served_by: z.enum(['planetary_computer', 'hot_openaerialmap', 'earth_search', 'noaa']),
 });
 ```
 
@@ -252,6 +260,7 @@ export const SceneSchema = z.object({
 
 ```ts
 export const ImageSchema = z.object({
+  picture_id: z.string().optional(),
   block: z.number().int(),
   role: z.enum(['scene', 'before', 'after', 'change_map', 'land_cover']),
   view: z.enum(VIEWS).optional(),
@@ -274,9 +283,9 @@ North is up in every picture. Pixels with no data are black in photographs and `
 | `status` | Meaning |
 |:---------|:--------|
 | `usable` | Covers at least 90% of the area and met `max_area_cloud`. Radar and NAIP need the cover only |
-| `best_available` | Nothing met both limits. This pass has the most clear ground: the highest `covers_area_percent × area_clear_percent` |
+| `best_available` | None of the passes checked met both limits. This one has the most clear ground: the highest `covers_area_percent × area_clear_percent` |
 | `cloud_unknown` | Covers at least 90%, but there is no cloud layer, or it leaves out more than 10% of the covered ground, as in some Planet images. The provider's figure, when there is one, met `max_area_cloud` |
-| `none` | No pass, and no picture |
+| `none` | No picture could be shown. If reads failed, `complete: false` and a count in the notice distinguish this from a confirmed absence |
 | `not_finished` | The deadline arrived first (`imagery_compare_dates` only) |
 
 ### `format()` text
@@ -294,6 +303,7 @@ North is up in every picture. Pixels with no data are black in photographs and `
 | Landsat | `Public domain (USGS)` | `Landsat {number} image courtesy of the U.S. Geological Survey, {year}` |
 | NAIP | `Public domain (USDA)` | `U. S. Department of Agriculture, Farm Service Agency, NAIP {year}` |
 | Vantor | `CC-BY-NC-4.0` | `© {year} Vantor, Vantor Open Data Program, CC BY-NC 4.0` |
+| NOAA | `NOAA open data` | `Derived from NOAA National Geodetic Survey Emergency Response Imagery, {year}` |
 | Maxar | `CC-BY-NC-4.0` | `© {year} Maxar, Maxar Open Data Program, CC BY-NC 4.0` |
 | Planet | `CC-BY-NC-4.0` | `© {year} Planet Labs PBC, CC BY-NC 4.0` |
 | OpenAerialMap | item `license`, else collection `license`, else `not stated` | `{oam:producer_name}, via OpenAerialMap, {license}` |
@@ -316,6 +326,7 @@ Each tool declares its entries inline. They come from `SHARED_ERRORS` in `mcp-se
 | `area_too_large` | `ValidationError` | An explicit area is over 110 km on a side. The message gives both sides |
 | `invalid_date` | `ValidationError` | See Dates. The message names the field. `imagery_measure_area` also raises it, with a recovery of its own, when the only season asked for has not begun |
 | `view_not_available` | `ValidationError` | The source does not have the view |
+| `noaa_tile_limit` | `ValidationError` | A named flight needs more than 64 tiles. Pass a smaller box |
 | `unknown_scene` | `NotFound` | A `scene_id` is malformed, does not exist, or does not cover the area. When a named pass has no pixels in the area and its outline reaches a part of it, the recovery of `imagery_get_image` and `imagery_compare_dates` gives the box of that part, unless it is over 90% of the area |
 | `over_limit` | `ValidationError` | A count input is over its cap and `IMAGERY_CLAMP_LIMITS` is false. The message names the field and the cap |
 | `source_unavailable` | `ServiceUnavailable`, retryable | The catalog or renderer failed after retries, and no fallback could answer |
@@ -374,7 +385,7 @@ output: z.object({
 
 A `scene_id` skips steps 1, 2, and the damage test. That pass is shown whatever its cloud, and `max_area_cloud` still decides its `status`.
 
-**Sharper images** are looked up beside the picture. Once the picture is ready and its raster slot is released, the handler waits at most 1 s (`LIMITS.besideWaitMs`, bounded by the remaining call budget) for the lookup to finish; without a picture it waits for the lookup to finish, since the list is then the best answer left. The list holds the image nearest the date from each occasional source whose pixels are finer than those shown, five at most, and none of them is read: `covers_area_percent` is an estimate from the outline, and `covers_bbox` is the box of what the outline holds inside the area, absent when that box is over 90% of the area.
+**Sharper images** are looked up beside the picture. Once the picture is ready and its raster slot is released, the handler waits at most 1 s (`LIMITS.besideWaitMs`, bounded by the remaining call budget) for the lookup to finish; without a picture it waits for the lookup to finish, since the list is then the best answer left. Of the finer passes in each occasional source, prefer the nearest whose outline covers at least 90%. Otherwise prefer the largest estimated share, breaking ties by date distance. Drop estimates that round to zero. Keep source order. These are outline estimates with no pixel reads. Use `covers_bbox` for the part reached when its box covers less than 90% of the area.
 
 **Notice fragments**
 
@@ -388,8 +399,9 @@ A `scene_id` skips steps 1, 2, and the damage test. That pass is shown whatever 
 | `none`, and OpenAerialMap copies were left out | Also `Uploads left out because they repeat a {publisher} image: {n}. Set source to {publisher} to see the originals.` |
 | `best_available`, over the cloud limit | `Every pass checked had more than {limit}% cloud over the area; this is the clearest. Raise search_days, or {radar advice}.` When some passes were rejected for another reason: `No pass that covers the area had {limit}% cloud or less. This one has the most clear ground, with {p}% cloud over the area. …` |
 | A `scene_id` over the cloud limit | `This pass has {p}% cloud over the area. Leave scene_id out to get a clearer one.` |
-| `best_available`, cover under 90% | `No pass covers 90% of the area; this one covers {p}%. Pass its covers_bbox as bbox to see that part alone.` For a `scene_id`, or when a rejected pass covers 90%, the first sentence reads `This pass covers {p}% of the area.` Without a `covers_bbox` the second sentence reads `The gaps lie all over the area, so a smaller box does not avoid them.` |
+| `best_available`, cover under 90% with all reads conclusive | `No pass covers 90% of the area; this one covers {p}%. Pass its covers_bbox as bbox to see that part alone.` For a `scene_id`, or when a rejected pass covers 90%, the first sentence reads `This pass covers {p}% of the area.` Without a `covers_bbox` the second sentence reads `The gaps lie all over the area, so a smaller box does not avoid them.` |
 | `cloud_unknown` | `{source} publishes no cloud layer, so cloud over the area was not measured.` For Planet: `This planet image has no cloud layer for this area, so …` |
+| Failed reads beside a checked but empty or `best_available` pass | Mark incomplete and give the number of unread passes. Count a failed damage check once. A confirmed missing file alone leaves the result conclusive |
 | `m_per_px` over 4 times `m_per_px_native` | `The source has {native} m pixels and this picture {m} m. For full detail, pass an area of {k} km or less with size_px 2048.` `k` is 2.048 × `native`. An area within that size reads `For full detail, raise size_px to {px}.` |
 | Picture under 100 px on its longest side | `The area is only {n} {source} pixels across. Pass a larger area, or use a sharper source.` |
 | `auto` used Landsat after 2015-07 | `Sentinel-2 has no pass here in this window, so Landsat at 30 m was used.` |
@@ -509,7 +521,7 @@ output: z.object({
 `event_date` is a day or a month. A year, a range, and `latest` are `invalid_date`.
 
 1. The two search windows never overlap. With `event_date`, one ends the day before the event and the other starts the day after it. A side that names a day of the event is searched from the day beside the event, and a `scene_id` of such a day is taken at its word. With a day on both sides and no `event_date`, they meet halfway between the two days. A side given as a `scene_id` bounds the other side's window.
-2. `auto` with `change: none`, a natural view, and no `scene_id` first looks for disaster releases. They are used when a pass on each side covers at least 90% of the area, no measured or provider cloud figure is over `max_area_cloud`, and the after pass is within `search_days` of the event or date. Pairs with pixels of 1 m or finer, which show single houses, are tried before the others, so a Planet image at 4 m never takes the place of a Vantor or Maxar one. Two passes from one publisher win over a mix.
+2. `auto` with `change: none`, a natural view, and no `scene_id` first looks for disaster releases. They are used when a pass on each side covers at least 90% of the area, no measured or provider cloud figure is over `max_area_cloud`, and the after pass is within `search_days` of the event or date. Pairs with pixels of 1 m or finer, which show single houses, are tried before the others, so a Planet image at 4 m never takes the place of a finer release. Two passes from one publisher win over a mix.
 3. Otherwise `auto` takes Sentinel-2 when both sides fall on or after 2015-07-01, else Landsat for both. When Sentinel-2 lacks passes on a side, Landsat takes its place on both.
 4. Radar sides share `sat:relative_orbit`. For each orbit with a pass on both sides, take the first pass of each side in the order of the table. Use the orbit whose two passes lie the fewest days from the days the sides stand for, added up, then the one with the fewest days between the two, then the one with the earlier after pass. An event side stands for the day beside the event, so there the first two rules come to the same. Two days named by the caller are met before an orbit that flew over days earlier. When a pass of that pair covers less than 90% of the area, the next orbit is tried. When no orbit has both, the after side is shown, or else the pass the caller named; the other side is `none`, and `runners_up` lists its passes unread.
 5. With a `scene_id` on one side, the other is searched in `source`, or in the same source (and for radar the same orbit) when `source` is `auto`.
@@ -538,7 +550,9 @@ Both pictures use one grid, sized by the sharper of the two sensors. The change 
 | Passes of a side without a good one were left unread | `{n} more passes for {side} were not read. Name another day as {side} to reach them, or call imagery_find_scenes with max_area_cloud to list the clear ones.` |
 | Landsat took the place of Sentinel-2 | `Sentinel-2 does not have a pass on both sides here, so Landsat at 30 m was used.` |
 | The sides come from two sources | `Before is from {a} and after from {b}; their cameras differ in color and sharpness.` |
-| `auto` passed over disaster releases that touch the area on both sides | `Sharper disaster images exist here but do not cover 90% of the area on both sides. Pass a smaller bbox, or set source to disaster_release.` For cloud: `… but have more than {limit}% cloud on a side.` For time: `… but could not be read in time.` When their catalog failed: `The catalog of disaster images did not answer, so sharper images may exist.` Each then names `disaster_release` |
+| `auto` passed over disaster releases that touch the area on both sides | `Sharper disaster images exist here but do not cover 90% of the area on both sides. Pass a smaller bbox, or set source to disaster_release.` For cloud: `… but have more than {limit}% cloud on a side.` For time: `… but could not be read in time.` When pixels fail, `The image service could not read the disaster passes. Retry with source set to disaster_release.` When their catalog failed: `The catalog of disaster images did not answer, so sharper images may exist.` Each then names `disaster_release` |
+| A side lacks a definitive answer after failed checks | Name the affected side and failed pass count, keep any pictures and mark incomplete. Unavailable releases can fall back to regular imagery under `auto` |
+| A change uses Tier 2 Landsat imagery | Warn that alignment can produce narrow bands of apparent change along edges |
 | A source without a cloud layer, a search cut at 10,000 records, a picture under 100 px, a pass read from Earth Search | As for `imagery_get_image` |
 | `m_per_px` over 4 times the native size of either side | As for `imagery_get_image` |
 | `burned_area` was measured, and `event_date` chose the pass after | `The pass after is from {date}, {n} days after event_date, and ground that burned later is not in changed_km2. If the fire went on, call again with after set to a day once it was out.` |
@@ -569,7 +583,7 @@ Both pictures use one grid, sized by the sharper of the two sensors. The change 
 ```ts
 input: z.object({
   ...areaInput,
-  measure: z.enum(['vegetation', 'open_water', 'snow']),
+  measure: z.enum(['vegetation', 'open_water', 'snow', 'surface_temperature']),
   start: DateTextSchema,
   end: blank(DateTextSchema.optional()),
   every: blank(z.enum(['pass', 'month', 'year']).default('month')),
@@ -601,9 +615,9 @@ output: z.object({
 })
 ```
 
-`RowSchema`: `period`, `date`, `scene_id`, `clear_percent`, then for `vegetation` `mean`, `median`, `p10`, `p90`; for `open_water` and `snow` `km2` and `percent_of_clear`. The two groups are optional and never appear together. `open_water` rows also have `usual_water_clear_percent`: how much of the ground that is usually water was clear in the pass. It is absent when the record could not be read or has no such ground.
+`RowSchema`: `period`, `date`, `scene_id`, `clear_percent`, then for `vegetation` `mean`, `median`, `p10`, `p90`; for `open_water` and `snow` `km2` and `percent_of_clear`. For `surface_temperature`, return `mean_c`, `median_c`, `p10_c` and `p90_c`. Use only the fields for the measure requested. A row using any Tier 2 Landsat record carries `tier: "T2"`. `open_water` rows also have `usual_water_clear_percent`: how much of the ground that is usually water was clear in the pass. It is absent when the record could not be read or has no such ground.
 
-`FirstToLastSchema`: `from`, `to` (dates), `common_clear_percent`, then `median_change` (vegetation), or `from_km2`, `to_km2`, and `change_km2` (the others).
+`FirstToLastSchema`: `from`, `to` (dates), `common_clear_percent`, then `median_change` (vegetation), `median_change_c` (surface temperature), or `from_km2`, `to_km2`, and `change_km2` (the others).
 
 `clear_percent` is a share of the whole area, so ground the pass does not cover is not clear.
 
@@ -611,7 +625,7 @@ output: z.object({
 
 **Periods.** With `every: year`, a period is a calendar year from the year of `start` to the year of `end`, or its `season`. Each year is searched by itself, because a search over all years returns every month of them. `next_start` is a year for `year`, a month for `month`, and a day for `pass`. Up to four periods are worked on at once, oldest first, and fewer when one pass over the area takes many requests: more would all end late. Periods before the source began are left out and named in the notice, and so is a season that has not begun.
 
-**Picking a pass per period.** `pass`: every pass is its own period. `month` and `year`: order the period's passes by the provider's cloud figure, check them three at a time, stop at the first batch that holds a pass at least 95% clear, and check at most 6. The clearest one checked is used when it meets `min_clear_percent` and covers at least 90% of the area. A pass that turns out less clear on the measurement grid becomes a gap. Landsat 7 passes with striped gaps are checked only when no other pass is usable.
+**Picking a pass per period.** `pass`: every pass is its own period. `month` and `year`: order the period's passes by the provider's cloud figure, check them three at a time, stop at the first batch that holds a pass at least 95% clear, and check at most 6. The clearest one checked is used when it meets `min_clear_percent` and covers at least 90% of the area. A pass that turns out less clear on the measurement grid becomes a gap. Landsat 7 passes with striped gaps are checked only when no other pass is usable. A failed read without a usable pass makes the period incomplete. A checked pass with zero cover beside a failed read gives a `read_failed` gap. A partial or cloudy pass retains its evidence. A series with a Tier 2 row warns about positional uncertainty.
 
 **Notice fragments**
 
@@ -623,7 +637,7 @@ output: z.object({
 | `no_usable_dates`, no cloud, but damaged passes | `The passes found here hold no usable values. Choose other periods, or set source to landsat.` The last part is left out for Landsat |
 | `no_usable_dates`, every pass covers too little | `No pass read covers 90% of the area. Use a smaller area: pass bbox as [{box}], the part that the pass of {period} covers.` Without such a box: `No pass read covers 90% of the area. The gaps lie all over the area, so a smaller box does not avoid them. Choose other periods.` |
 | `no_usable_dates`, no pass at all | `No {source} pass covers this area in the periods searched. Call imagery_find_scenes with a wider start and end to see which passes exist, or set source to landsat.` When the source has none at any date, which the newest pass of every source tells: `{source} has no image of this area at any date. Its coverage: {coverage}. Set source to {other}, which has images here.` |
-| A period is `read_failed` | `The images of {periods} could not be read. Call again with source {source} and start and end set to one of them to try once more.` A single period is named instead of `one of them` |
+| A period is `read_failed` | `The images of {periods} could not be read. Call again with source {source} and start and end set to one of them to try once more.` For mixed gaps the notice starts with `Some images`. A single period is named instead of `one of them` |
 | The series starts before the source did | `{source} has no images before {date}, so the series starts there. Set source to landsat for earlier dates.` |
 | A season has not begun | `The season of {year} has not begun, so that year is left out.` |
 | The last period is still running | `{period} is not over, so a later pass can still change its row or fill its gap.` |
@@ -643,14 +657,14 @@ output: z.object({
 
 **Deadline.** A raster slot is held for the reads alone, never for the choices. All passes are chosen before the first is measured, which takes one slot for all reads. The choices leave 10 s for the reads and 5 s more for every pass chosen, up to half of the call, and stop there. Passes that take so many requests that one period fills the queue, as Sentinel-2 does over 100 km, are measured as soon as they are chosen: the choices for later periods could otherwise use up the time for the first row. When no slot is free for a later turn, the rows before it are returned. `next_start` is set to the first unfinished period, rows before it are returned, rows after it are dropped so that no period comes twice, and `complete` is false.
 
-**Errors:** all shared entries except `unknown_scene` and `view_not_available`, plus `invalid_season` (`ValidationError`, `season` is not one month or a month range, or is given without `every: year`).
+**Errors:** all shared entries except `unknown_scene` and `view_not_available`, plus `measure_not_available` for Sentinel-2 temperature and `invalid_season` (`ValidationError`, `season` is not one month or a month range, or is given without `every: year`).
 
 ### `imagery_get_land_cover`
 
 ```ts
 input: z.object({
   ...areaInput,
-  years: yearsInput(2017, 2023), // integers from 2017 to 2023, at most 7, default [2017, 2023]
+  years: yearsInput(2017, 2025), // up to nine years, default [2017, 2025]
   include_map: blank(z.boolean().default(false)),
   size_px: blank(z.number().int().min(64).default(1024)),
 })
@@ -700,7 +714,7 @@ input: z.object({
   ...areaInput,
   start: blank(DateTextSchema.optional()),
   end: blank(DateTextSchema.optional()),
-  sources: blank(z.array(blank(SceneSourceSchema, SOURCE_ALIASES)).max(8).optional()),
+  sources: blank(z.array(blank(SceneSourceSchema, SOURCE_ALIASES)).max(SCENE_SOURCES.length).optional()),
   max_area_cloud: blank(z.number().min(0).max(100).optional()),
   sort: blank(z.enum(['newest', 'clearest']).default('newest')),
   near_date: blank(DateTextSchema.optional()),
@@ -735,15 +749,15 @@ output: z.object({
 
 `FileSchema`: `asset` (string, for example `B04` or `visual`), `title` (string, optional), `url` (string), `m_per_px` (number, optional), `width_px` and `height_px` (integers, optional), `size_bytes` (integer, optional), `tile` (string, the tile or item the file belongs to: the publisher's own file ID, such as the NAIP quarter quad `ca_m_3912112_sw_10_060_20200709`), `taken_at` (string, UTC time of that tile), `open_with` (string, optional: "Open this URL first; its JSON answer holds a link to the file that works for a short time. Absent when url opens directly.").
 
-**Paging.** The passes are put in order before any check. The cursor holds the sort key of the last pass taken, the last day of the first page, and a digest of the inputs that decide what is listed, so a pass published between two pages shifts nothing and a walk over midnight keeps its period. The time in the key is cut to the second, because the two Sentinel-2 catalogs date a pass milliseconds apart; `total_passes` can change by a few when a page comes from the other one. `near_date: latest` is the same order as `sort: newest`, so it holds over midnight too. `near_date` without `start` and `end` searches 60 days on both sides of that day in the regular sources, and every date in the others. Without `sources` every source but `sentinel-1` is listed. The digest covers the resolved box and not the name of the place, so a caller can go on with the `bbox` the first page returned; `limit`, `include_files`, and `assets` sit outside the digest and may change from page to page. A page takes passes from there until `limit` rows are kept or 3 × `limit` passes are read. `clearest` orders the passes by the provider's cloud figure, reads one page of them, and sorts the page by cover times clear share; passes without a cloud figure come last. The two Sentinel-2 catalogs can give a pass different figures, so with `clearest` a pass can repeat or be missing when one page comes from the other catalog. `next_cursor` is present while passes remain. Continuation is the framework's `encodeCursor` and `decodeCursor`; a digest that does not match fails as `cursor_mismatch`, and so does a place that no list has: another count of numbers in the sort key than the order has, a last day before 1982-08-01 or after today, or more than 1,000,000 entries passed.
+**Paging.** A cursor from a default search before NOAA was added continues with its original sources. Only an omitted source list can match that earlier default, and the original area, ordering, dates and cloud filter must still match. The passes are put in order before any check. The cursor holds the sort key of the last pass taken, the last day of the first page, and a digest of the inputs that decide what is listed, so a pass published between two pages shifts nothing and a walk over midnight keeps its period. The time in the key is cut to the second, because the two Sentinel-2 catalogs date a pass milliseconds apart; `total_passes` can change by a few when a page comes from the other one. `near_date: latest` is the same order as `sort: newest`, so it holds over midnight too. `near_date` without `start` and `end` searches 60 days on both sides of that day in the regular sources, and every date in the others. Without `sources` every source but `sentinel-1` is listed. The digest covers the resolved box and not the name of the place, so a caller can go on with the `bbox` the first page returned; `limit`, `include_files`, and `assets` sit outside the digest and may change from page to page. A page takes passes from there until `limit` rows are kept or 3 × `limit` passes are read. `clearest` orders the passes by the provider's cloud figure, reads one page of them, and sorts the page by cover times clear share; passes without a cloud figure come last. The two Sentinel-2 catalogs can give a pass different figures, so with `clearest` a pass can repeat or be missing when one page comes from the other catalog. `next_cursor` is present while passes remain. Continuation is the framework's `encodeCursor` and `decodeCursor`; a digest that does not match fails as `cursor_mismatch`, and so does a place that no list has: another count of numbers in the sort key than the order has, a last day before 1982-08-01 or after today, or more than 1,000,000 entries passed.
 
-**Files.** Sentinel-2: `visual`, the bands B01 to B12, and SCL. Landsat: the reflectance bands and `qa_pixel`. Sentinel-1: `vv`, `vh`. NAIP: `image`. High-resolution sources: every image asset. Planetary Computer files carry `open_with: https://planetarycomputer.microsoft.com/api/sas/v1/sign?href={encoded url}`; that URL gives the person who opens it a token of their own. Files of the other sources open directly. `assets` takes up to 50 asset names (at most 100 characters each), matched without regard to case, and turns `files` on even when `include_files` is false; when no file of a pass matches, `files` is `[]` and `format()` prints `- files: none`.
+**Files.** Sentinel-2: `visual`, the bands B01 to B12, and SCL. Landsat: the reflectance bands, `qa_pixel`, and where present `lwir` or `lwir11` and the thermal quality layer `qa`. Sentinel-1: `vv`, `vh`. NAIP: `image`. High-resolution sources: every image asset. Planetary Computer files carry `open_with: https://planetarycomputer.microsoft.com/api/sas/v1/sign?href={encoded url}`; that URL gives the person who opens it a token of their own. Files of the other sources open directly. `assets` takes up to 50 asset names (at most 100 characters each), matched without regard to case, and turns `files` on even when `include_files` is false; when no file of a pass matches, `files` is `[]` and `format()` prints `- files: none`.
 
 **Notice fragments**
 
 | Condition | Fragment |
 |:----------|:---------|
-| No passes | When a newest pass lies before the period: `No pass in this period. The newest pass of each source here is in latest_by_source; set start to {date} or earlier to reach it.` When they are all later: `No pass in this period.`, then the archive line of `imagery_get_image` (`The days searched lie outside the archive: …`) when it holds for every listed source that has images here, then the day to go on with. When a search around the end of the period lists a pass of a source that passes every few days, that is `Pass near_date as {end}, without start and end, to list the passes nearest to it. The newest pass of each source here is in latest_by_source.` When it lists none, `The first {source} pass here after the period is from {date}.` comes before the same two sentences, which then name `{date}`. The end of the period stands all the same when another listed source has an image that is nearer to it than that pass, because `near_date` has no limit in those. When the day was not found out: `The newest pass of each source here is in latest_by_source; set end to {date} or later to reach it.` When none of the sources listed has any: non-publishers use `{source} has no image of this area at any date. Its coverage: {coverage}.`, and disaster publishers use `The searched OpenAerialMap catalog holds no {source} image of this area. Its coverage: {coverage}.` (plus `Listed event(s) missing from the searched copy here: {event_id} ({catalog_url})…` when verified missing), followed by `The newest pass of the other sources is in latest_by_source.` When no source has any: `No source has an image of this area at any date. They cover land and coast, not the poles.` for non-publishers alone, `No source in the searched catalogs has an image of this area. Regular sources cover land and coast, not the poles.` (+ missing listed events when any) when publishers are mixed in, or the publisher wording above when only publishers were asked for. When the lookup did not finish: `No pass in this period. Set an earlier start or a later end to look further.`, with the archive line in place of the second sentence when it holds for every listed source (+ missing listed events when any) |
+| No passes | When following a date suggestion, leave out the cloud filter so it cannot hide the suggested pass. Drop the cursor when changing the search. When a newest pass lies before the period: `No pass in this period. The newest pass of each source here is in latest_by_source; set start to {date} or earlier to reach it.` When they are all later: `No pass in this period.`, then the archive line of `imagery_get_image` (`The days searched lie outside the archive: …`) when it holds for every listed source that has images here, then the day to go on with. When a search around the end of the period lists a pass of a source that passes every few days, that is `Pass near_date as {end}, without start and end, to list the passes nearest to it. The newest pass of each source here is in latest_by_source.` When it lists none, compare the last pass before the start with the first after the end. Name the nearer boundary pass, its source and side, preferring the later pass on ties. Use that date for `near_date`. Both lookups share 10 s. The end of the period stands all the same when another listed source has an image that is nearer to it than that pass, because `near_date` has no limit in those. When the day was not found out: `The newest pass of each source here is in latest_by_source; set end to {date} or later to reach it.` When none of the sources listed has any: non-publishers use `{source} has no image of this area at any date. Its coverage: {coverage}.`, and HOT publishers use `The searched OpenAerialMap catalog holds no {source} image of this area. Its coverage: {coverage}.` (plus `Listed event(s) missing from the searched copy here: {event_id} ({catalog_url})…` when verified missing), followed by `The newest pass of the other sources is in latest_by_source.` When no source has any: `No source has an image of this area at any date. They cover land and coast, not the poles.` for non-publishers alone, `No source in the searched catalogs has an image of this area. Regular sources cover land and coast, not the poles.` (+ missing listed events when any) when publishers are mixed in, or the publisher wording above when only publishers were asked for. When the lookup did not finish: `No pass in this period. Set an earlier start or a later end to look further.`, with the archive line in place of the second sentence when it holds for every listed source (+ missing listed events when any) |
 | OpenAerialMap copies left out and their publisher not in `sources` | `{n} OpenAerialMap entries are copies of {publishers} images and were left out; add {publishers} to sources to list the originals.` |
 | `unknown_scene_ids` not empty | `{n} scene_ids match no pass over this area; list the area without scene_ids to get valid ones.` |
 | All filtered out | `All {n} passes read had more than {p}% cloud over the area. Raise max_area_cloud, or add sentinel-1 to sources.` |
@@ -772,7 +786,7 @@ input: z.object({
   ...areaInput,   // optional here: at most one form, of any size
   since: blank(DateTextSchema.optional()),
   until: blank(DateTextSchema.optional()),
-  publisher: blank(z.enum(['vantor', 'maxar', 'planet']).optional()),
+  publisher: blank(z.enum(['vantor', 'maxar', 'planet', 'noaa']).optional()),
   limit: blank(z.number().int().min(1).default(10)),
   cursor: blank(CursorSchema.optional()),
 })
@@ -785,7 +799,7 @@ output: z.object({
   events: z.array(z.object({
     event_id: z.string(),
     name: z.string(),
-    publisher: z.enum(['vantor', 'maxar', 'planet']),
+    publisher: z.enum(['vantor', 'maxar', 'planet', 'noaa']),
     event_date: z.string().optional(),
     first_image_date: z.string().optional(),
     last_image_date: z.string().optional(),
@@ -799,7 +813,7 @@ output: z.object({
     other_releases: z.array(z.string()),
     catalog_url: z.string(),
   })),
-  publishers_missing: z.array(z.enum(['vantor', 'maxar', 'planet'])),
+  publishers_missing: z.array(z.enum(['vantor', 'maxar', 'planet', 'noaa'])),
   next_cursor: z.string().optional(),
 })
 ```
@@ -814,11 +828,11 @@ output: z.object({
 
 **Areas.** Overlapping boxes of an event are joined while the joined box stays within 110 km a side. A box that is longer on its own, as a satellite strip can be, is cut into equal parts that fit. A box over 1,000 km on a side is a placeholder and is left out before that. An event has at most 2,000 parts.
 
-**Searchability.** `images_searchable` states how much of each returned event is searchable in the OpenAerialMap copy used by the image tools: `all`, `some` (later dates or listed areas are missing from the copy), `none` (not in the copy; use `catalog_url` for the publisher's open files), or `unknown` (the availability check could not finish). Availability is resolved for the current page alone (`DisasterIndex.availabilityOf`).
+**Searchability.** `images_searchable` states how much of each Vantor, Maxar or Planet event is searchable in the OpenAerialMap copy used by the image tools: `all`, `some` (later dates or listed areas are missing from the copy), `none` (not in the copy; use `catalog_url` for the publisher's open files), or `unknown` (the availability check could not finish). Availability is resolved for the current page alone (`DisasterIndex.availabilityOf`). NOAA maps its own flight index to the same field. Events before 2021 have catalog links only. A flight box may include transparent ground or gaps.
 
-**Notice fragments:** zero hits with `query`: `No released event matches every word. Without "{words}", {n} events match: {event_ids}. Use fewer words, or give place or bbox instead of query.` The middle sentence names the smallest groups of words that keep events out, three at most, and the IDs when there are three or fewer. Words that match while the other filters don't: `{n} events match the words of query, but they do not fit the {filters} given. Leave that out to see them.` Zero hits without a query: `No event was released for this area and period. imagery_compare_dates covers any land at 10 m.`, or with `publisher`: `No event of this publisher was released for this area and period. Leave publisher out to search the others. …` A publisher missing: `The {publisher} catalog could not be read, so its events are not listed; call again in a few minutes.`
+**Notice fragments.** When a publisher could not be read in full, qualify a miss as applying only to the available records. When coverage is unknown because NOAA supplied no footprint, advise retrying without the area. For zero hits with `query` across complete catalogs, use `No released event matches every word. Without "{words}", {n} events match: {event_ids}. Use fewer words, or give place or bbox instead of query.` The middle sentence names the smallest groups of words that keep events out, three at most, and the IDs when there are three or fewer. Words that match while the other filters don't: `{n} events match the words of query, but they do not fit the {filters} given. Leave that out to see them.` Zero hits without a query: `No event was released for this area and period. imagery_compare_dates covers any land at 10 m.`, or with `publisher`: `No event of this publisher was released for this area and period. Leave publisher out to search the others. …` A publisher missing: `The {publisher} catalog could not be read, so its events are not listed; call again in a few minutes.`
 
-**Errors:** the shared area entries except `area_too_large`, `invalid_date`, `over_limit`, `cursor_mismatch`, `invalid_cursor`, `source_unavailable` (all three catalogs failed), `deadline_exceeded`.
+**Errors:** the shared area entries except `area_too_large`, `invalid_date`, `over_limit`, `cursor_mismatch`, `invalid_cursor`, `source_unavailable` (all four catalogs failed), `deadline_exceeded`.
 
 ### `imagery_list_reference`
 
@@ -840,6 +854,12 @@ output: z.object({
 ```
 
 Served from `reference-tables.ts`, which is also where the services take thresholds, class codes, stretches, credit lines, and caps from. No errors beyond input validation.
+
+### `imagery_save_picture`
+
+Only stdio with `IMAGERY_SAVE_DIR` enables the tool. Otherwise `disabledTool` keeps it out of MCP registration and image records omit `picture_id`. The process retains its last 16 image blocks with per-picture attribution. Eviction and restart invalidate the ID.
+
+The caller supplies only `picture_id`. The server exclusively creates a file in the configured folder using the role, ID and extension, adding a numeric suffix on collision. It writes the exact bytes sent to the client. The result repeats `legend`, `license`, `non_commercial` and `credits` alongside `path`, `file_name`, `size_bytes` and `mime_type`. For `unknown_picture`, repeat the original request. For `save_failed`, check the destination before retrying.
 
 ## Pixel rules
 
@@ -873,12 +893,13 @@ The offset is set per scene, so two scenes on either side of the 2022 processing
 
 | Case | Path |
 |:-----|:-----|
-| A high-resolution source | One JPEG. The upstream merges its own tiles |
+| One HOT item supplies the grid | One item JPEG. Multiple items use per-item NumPy windows and a local merge with per-item links |
 | One Planetary Computer record supplies every covered pixel of the check grid | One JPEG with `rescale` set from the stretch table |
 | Several records are needed | Read raw values per record, stretch, merge, encode |
 | The box crosses the 180° meridian | Read and merge, for every source |
 | Planetary Computer is down (Sentinel-2) | Read the Earth Search files, stretch, merge, encode |
-| Change maps and land cover maps | Paint from the class array, encode |
+| Change, temperature and land cover maps | Paint class codes or calibrated thermal intervals and encode as palette PNG |
+| NOAA flight | Use the alpha channel and geographic transforms of at most 64 intersecting TIFFs. Read by range and encode the merged image as JPEG |
 
 Both paths give the same brightness, apart from a rounding by 1 in single radar pixels.
 
@@ -888,9 +909,9 @@ Both paths give the same brightness, apart from a rounding by 1 in single radar 
 
 - `reproject=bilinear` on pictures, `reproject=average` on radar when the output pixel is coarser than 10 m, and the default (nearest) on class layers and on every measured optical band, so a measured value is a sensor value.
 - The reduced copies inside Sentinel-2's `SCL` files hold averages of codes, and the crop service takes them for pixels coarser than about 33 m. Cloud (8) beside vegetation (4) then reads as water (6). `SCL` is therefore read up to 4 times as fine as the measurement grid, never coarser than 30 m, and the middle value of each cell is kept. Checks read it 3 times as fine, which is exact up to 23 km a side. The damage test reads it at its own 64 px, because it asks only whether the red band holds any value. Landsat's `qa_pixel`, the land cover maps, and the water record keep true codes at every size.
-- `resampling` and `resampling_method` are accepted and ignored by the data API. The service sends only names from an allowlist: `collection`, `item`, `assets`, `asset_bidx`, `asset_as_band`, `expression`, `nodata`, `rescale`, `reproject` for Planetary Computer; `assets`, `ids`, `datetime`, `reproject` for HOT.
+- `resampling` and `resampling_method` are accepted and ignored by the data API. The service sends only names from an allowlist: `collection`, `item`, `assets`, `asset_bidx`, `asset_as_band`, `expression`, `nodata`, `rescale`, `reproject` for Planetary Computer; `assets`, `reproject` for HOT.
 - Collections come from an allowlist too. Both catalogs answer an unknown collection with an empty 200.
-- HOT merges every item named in `ids=a,b,c`, so a pass is read with the IDs of its items that touch the crop. Above 25 items the crop takes `datetime={first}/{last}` of the pass instead. HOT leaves out items beyond 100 in one crop, so ground that more of them touch is read in halves. An exact `datetime` is never used: the items of one Planet strip are seconds apart.
+- The HOT raster API is addressed by collection and item ID. Request each contributing window separately. Merge in tile priority order and use the same per-item route for the links in `source_urls`.
 - The mask of a `jrc-gsw` layer can be 0 where the value is 0. There 0 means "no water", so that mask is ignored, and every cell inside the box of a tile counts as data.
 - HOT crops are read without `nodata`. Most Maxar and OpenAerialMap files carry a mask of their own, and `nodata=0` would replace it and count ground outside an image as covered.
 
@@ -902,20 +923,21 @@ Both paths give the same brightness, apart from a rounding by 1 in single radar 
 | Landsat | `qa_pixel` bits | 1 dilated, 3 cloud | 2 cirrus | 4 | 0 fill | the rest, snow (5) included |
 | Planet | `udm2` bands | 6 cloud | 4, 5 light and heavy haze | 3 | band 8 bit 0 (outside the scene) | 1 clear, 2 snow |
 | Vantor, Maxar, OpenAerialMap | none | | | | mask of `visual` | |
+| NOAA | none | | | | TIFF alpha | |
 
 - A Landsat pixel takes the first match in the order cloud, haze, shadow.
 - Sentinel-2 class 7 is ground its classifier could not tell. It is the edge of cloud on some passes, and on others burned ground or coastal water. Nothing in the layer separates the two, so it counts as clear and its share is shown.
 - Many Vantor files, and a few OpenAerialMap ones, have no mask and are black outside the image. A pixel of these two sources with no color above 4 of 255 therefore counts as not covered. Planet and Maxar files carry a mask, and dark mountain slopes in Planet images would fall under the rule, so it does not apply to them.
 - Measured pixels are the clear ones. Haze, shadow, and cloud are masked.
 - Water is clear ground: Sentinel-2 class 6, Landsat bit 7. `burned_area` leaves out ground that was water on the earlier date, and `vegetation` ground that was water on both.
-- Cover is counted from the mask and the no-data class, never from a record's box. A Planetary Computer crop outside a scene is a 200 with an empty picture; HOT answers 204.
+- Cover is counted from the mask and the no-data class, never from a record's box. A Planetary Computer crop outside a scene is a 200 with an empty picture; a HOT item crop may also return a fully masked array. A 204 response has no pixels.
 - `scene_cloud_percent` for Maxar is the mean of `tile:clouds_percent` over the tiles in the area, weighted by the ground inside the outline of each, which follows its data. For the others it is `eo:cloud_cover`, weighted by the share of the area each record supplies.
 - A Planet pass with an item that has no `udm2` is treated like Vantor, and so is one whose `udm2` leaves out more than 10% of the covered ground.
 - Where cloud is measured, every cloud limit applies to the area and not to the scene figure: a scene with little cloud can have a whole town under it. The scene figure stands in only for a pass without a cloud layer.
 
 ### Scene rules
 
-- **Passes.** Sentinel-2: satellite, sensing start, and orbit. Landsat: sensor, path, and date. Sentinel-1: satellite, date, and relative orbit. NAIP: year. High-resolution: catalog or strip ID. When a tile appears twice, the record with the latest processing time is kept. A Sentinel-2 tile cut in two by a change of ground station comes as two records with different ground and different data strips (`s2:datastrip_id`); both are kept. `taken_at` is the first time among the records and `taken_until` the last, when they fall on different days.
+- **Passes.** Sentinel-2: satellite, sensing start, and orbit. Landsat: sensor, path, and date. Sentinel-1: satellite, date, and relative orbit. NAIP: year. High-resolution sources group by catalog ID, strip ID or NOAA flight. When a catalog box has south above north, use the full outline extent. Keep a west-greater-than-east crossing. When a tile appears twice, the record with the latest processing time is kept. Mark a Landsat pass `tier: "T2"` if any contributing record ends in `_T2`. A Sentinel-2 tile cut in two by a change of ground station comes as two records with different ground and different data strips (`s2:datastrip_id`); both are kept. `taken_at` is the first time among the records and `taken_until` the last, when they fall on different days.
 - **Items without `datetime`.** Many OpenAerialMap items carry `datetime: null` with `start_datetime` and `end_datetime`; those two are read in its place. A `datetime` filter on the search matches such items. An item with none of the three is dropped.
 - **Radar polarization.** A Sentinel-1 item without both `vv` and `vh` is dropped.
 - **Sentinel-2 offset.** 1000 when `s2:processing_baseline` is 04.00 or later, else 0. Each record's own offset is subtracted as the record is merged, and a result under 0 is held at 0. `visual` needs nothing.
@@ -947,6 +969,7 @@ z.object({
 |:----|:--------|:-----------|:--------|:--------|:-------|
 | `vegetation` | NDVI = (NIR − red) / (NIR + red) | B08, B04 | `nir08`, `red` | Every clear pixel; mean, median, 10th and 90th percentile | Compare like seasons; snow lowers it |
 | `open_water` | MNDWI = (green − SWIR 1) / (green + SWIR 1) | B03, B11 | `green`, `swir16` | Above 0, with the class layer, the slope, and the water record; see Open water below | Misses muddy or shallow water, water under trees, and new water on shaded slopes; dark lava and deep shadow on flat ground; salt lakes |
+| `surface_temperature` | °C = DN × 0.00341802 + 149 − 273.15 | unavailable | `lwir` (4–7) or `lwir11` (8–9) with `qa_pixel` | Mean, median, 10th and 90th percentiles on valid clear pixels. Exclude zero fill and records without the thermal band before selection | Mid-morning ground surface at overpass. Air temperature can differ. The sensor resolves 60–120 m on a 30 m grid. Changes in vegetation since the 2000–2008 emissivity baseline can bias estimates |
 | `snow` | The source's snow class | SCL 11 | `qa_pixel` bit 5 | Snow pixels over clear pixels | Snow and bright cloud can be confused |
 | `burned_area` | dNBR = NBR before − NBR after, NBR = (NIR − SWIR 2) / (NIR + SWIR 2) | B8A, B12 | `nir08`, `swir22` | Above 0.27 | Harvest and drying also lower the ratio; low burn severity is listed and not counted; a fire size published as the ground inside an outer line also holds unburned patches, so it can be larger |
 | `new_water_radar` | Smoothed VH in dB, after divided by before | Sentinel-1 VH | | Above 1.25, after the masks below | Blind among buildings and under dense trees, though that ground counts as judged; fields flooded for rice and open water where the wind dropped turn dark as well |
@@ -1029,7 +1052,7 @@ Collection `jrc-gsw`, March 1984 to December 2020, made from Landsat at 30 m. As
 
 ### Land cover
 
-Collection `io-lulc-annual-v02`, asset `data`, 10 m. The year comes from `start_datetime`: `end_datetime` is January 1 of the next year, so a date filter for one year also returns the year before.
+Impact Observatory serves `io-10m-annual-lulc` through its STAC search and the `supercell` asset on AWS. Use the same publisher for all years (2017–2025). Read the year from `start_datetime` or the single observation date. Deduplicate tile IDs across search pages and both sides of the 180° meridian. Read LZW tiles by byte range, with output bounded to one decoded tile. Project measurement cell centers into each file’s UTM grid and take full-resolution classes without interpolation. The first mapped class in tile-ID order wins overlaps. Cloud can fill a blank but cannot hide a mapped neighbor.
 
 | Code | Class | Color | | Code | Class | Color |
 |---:|:------|:------|:--|---:|:------|:------|
@@ -1046,13 +1069,13 @@ Codes 0 (no data) and 10 (cloud) are not mapped.
 |:--------|:------|:--------|
 | `AreaResolver` | Area rules, `PlaceService` | All but `imagery_list_reference` |
 | `PlaceService` | Nominatim | `AreaResolver` |
-| `CatalogService` | Planetary Computer and HOT search, pass grouping, scene IDs | `imagery_get_image`, `imagery_compare_dates`, `imagery_measure_area`, `imagery_find_scenes` |
-| `PixelService` | Planetary Computer and HOT crops, merging, checks, rendering | The same four, `LandCoverService`, `WaterRecordService` |
+| `CatalogService` | Planetary Computer, HOT and NOAA search, pass grouping, scene IDs | `imagery_get_image`, `imagery_compare_dates`, `imagery_measure_area`, `imagery_find_scenes` |
+| `PixelService` | Planetary Computer and HOT item crops, NOAA and land cover TIFFs, merging, checks, rendering | The same four, `LandCoverService`, `WaterRecordService` |
 | `ScenePicker` | Choosing a pass, pairing radar passes | `imagery_get_image`, `imagery_compare_dates` |
 | `SentinelFallback` | Earth Search catalog and files | `CatalogService`, `PixelService` |
 | `LandCoverService` | Annual land cover reads and class areas | `imagery_get_land_cover` |
 | `WaterRecordService` | JRC Global Surface Water | `imagery_measure_area` |
-| `DisasterIndex` | Vantor, Maxar, and Planet event catalogs and OpenAerialMap availability | `imagery_find_disasters`, `imagery_get_image`, `imagery_compare_dates`, `imagery_find_scenes` |
+| `DisasterIndex` | Vantor, Maxar, and Planet event catalogs and OpenAerialMap availability, plus NOAA flight coverage | `imagery_find_disasters`, `imagery_get_image`, `imagery_compare_dates`, `imagery_find_scenes` |
 | Raster functions | Pure functions: stretch, JPEG and PNG, indices, change, maps | The services and tools above |
 
 Services are interfaces in `services/types.ts`, implemented by one class each and built in `services/init-services.ts`. Handlers and services reach each other through `getServices()`; from each other's folders they import types and pure functions alone. The signatures are in the code.
@@ -1078,6 +1101,7 @@ What the interfaces rest on:
 |:--------|:--------|
 | The 50 s clock fired (`budget.expired`), whatever the error says | The tool's partial result, or `deadline_exceeded`. Never a source failure, and never a switch to Earth Search |
 | 5xx, 408, 429, a timeout, a network failure, or `retry_deadline_exceeded` | Earth Search for Sentinel-2, otherwise `source_unavailable` with the upstream's `retryAfter` |
+| 401 or 403 on an imagery request | `source_unavailable` without retrying the refusal. Preserve the geocoder’s own failure reason |
 | 3xx | Never followed. Asked for again, then `source_unavailable` or `geocoder_unavailable` with the status |
 | A body past its bound | The same reasons, without another attempt |
 | An upload whose array holds more than three bands and the mask in bytes | `image_not_found`, from its header alone |
@@ -1099,7 +1123,7 @@ What the interfaces rest on:
 ### `CatalogService`
 
 - Planetary Computer: `POST /stac/v1/search`, `limit: 2000`, with `fields`, `sortby` on `datetime`, following `next` links for up to 5 pages (10,000 records). Records come newest first.
-- `firstAfter` finds the first pass of a regular source after a day: one search with the oldest first that reads 100 records, more than any pass has. Planetary Computer alone has that order here. HOT's oldest records carry no date or a wrong one, and Earth Search is not asked, so while Planetary Computer is down the day stays unknown. For Sentinel-2 it follows the 60 s pause of the Earth Search fallback: in that time the search fails at once instead of waiting.
+- `firstAfter` finds the first pass of a regular source after a day: one search with the oldest first that reads 100 records, more than any pass has. Planetary Computer alone has that order here. HOT's oldest records carry no date or a wrong one, and Earth Search is not asked, so while Planetary Computer is down the day stays unknown. For Sentinel-2 it follows the 60 s pause of the Earth Search fallback: in that time the search fails at once instead of waiting. `lastBefore` searches back from the day before the period starts. Skip it when the period starts on or before the source’s archive.
 - HOT: `GET /stac/search` with `limit: 1000`, following `next` links to the same record total. One search names the collections of Vantor, Maxar, and Planet when they share a window; OpenAerialMap is searched alone, because its copies are told by the publishers' list. An area at the 180° meridian is searched in both forms of its longitudes, each with the whole record limit.
 - Searches are cached for 10 minutes, at most 200 entries and 50,000 records. Area checks are cached for 24 hours, at most 2,000 entries that name 20,000 records, keyed by scene, box, geometry digest, and the records read. The findings of the damaged scene test are kept the same way, at most 2,000, damaged and sound alike. A finding from the Earth Search copy is kept under the records of that copy, so it never answers for Planetary Computer; a failed or canceled read keeps nothing. A record takes about 2 KB, and every 30 positions of its outline count as another one (`record-weight.ts`), because an upload can have thousands. An answer larger than the whole cache is returned and not kept. Finished pictures are kept for 15 minutes, at most 16 of up to 2 MB, keyed by scene, grid, and view.
 - Searches of different sources run side by side. One source failing leaves the others in the answer; an input error from any source fails the call.
@@ -1113,7 +1137,7 @@ What the interfaces rest on:
 - `check` returns the records that supply covered pixels. `render` and `readLayers` read only those.
 - `coversBbox` is the box of the valid pixels on the check grid, clipped to the area.
 - `readStatic` finds the tiles of an undated collection with one search by box, cached for 24 hours, and merges them like the records of a pass. Equal reads at the same time share their crops, and no crop is kept.
-- `render` returns JPEG bytes. `pictureBlocks` converts the file of a picture to base64 and calls `ctx.content.image` with `image/jpeg` for a photograph and `image/png` for a map. HOT and Planetary Computer label the type `image/jpg`; the server always sends `image/jpeg`.
+- `render` returns JPEG photographs or PNG temperature maps. `pictureBlocks` converts the file of a picture to base64 and calls `ctx.content.image` with `image/jpeg` for a photograph and `image/png` for a map. HOT and Planetary Computer label the type `image/jpg`; the server always sends `image/jpeg`.
 
 ### Earth Search fallback
 
@@ -1135,6 +1159,7 @@ Landsat, radar, NAIP, land cover, the surface water record, and the elevation ha
 
 ### `DisasterIndex`
 
+- NOAA uses `src/services/noaa/flights.json`, built by `bun run scripts/index-noaa.ts` from the [Emergency Response Imagery bucket](https://registry.opendata.aws/noaa-eri/). Keep dated flight rows and exact tile names. Exclude `Pre_Event`, downloads, metadata and overview files. The scene and event tools share a refresh that discovers new events and flights. Reuse the index for a day. A listing whose reported count disagrees with its files and grouped prefixes is incomplete. Regenerate the index to pick up additional tiles in an existing flight. If discovery fails, keep the last usable data (initially the bundled index), mark the result incomplete and retry after ten minutes.
 - Vantor and Maxar: `events/catalog.json`, then each child's `collection.json`. The first box in `extent.spatial.bbox` covers all of them and is dropped when others follow.
 - Planet: `catalog.json` and each event's `catalog.json` for the text. Boxes, dates, and counts come from HOT's `planet-opendata` items, matched by the folder of their files, because titles differ between the two catalogs at times. In every catalog, a document that is gone or cannot be read as an event is left out and logged; a service that fails makes the publisher count as missing.
 - Loaded on first use, kept 24 hours, and refreshed in the background by the first call after that. A publisher that fails keeps its last copy; with no copy it goes to `publishers_missing`.
@@ -1156,7 +1181,7 @@ Landsat, radar, NAIP, land cover, the surface water record, and the elevation ha
 
 | Package | Version | License | Install script | Why |
 |:--------|:--------|:--------|:---------------|:----|
-| `geotiff` | ^3.0.5 | MIT | none | Reads Earth Search files. Used without a worker pool, so it decodes on the calling thread; runs on Node 24.0.0 and Bun 1.4.4 and later. Its own dependencies are MIT, Apache-2.0, BSD-3-Clause, Zlib, and CC0 |
+| `geotiff` | ^3.0.5 | MIT | none | Reads Earth Search files. Used without a worker pool, so it decodes on the calling thread; runs on Node 24.0.0 and Bun 1.5.0 and later. Its own dependencies are MIT, Apache-2.0, BSD-3-Clause, Zlib, and CC0 |
 | `jpeg-js` | ^0.4.4 | BSD-3-Clause | none | Development only: decodes what the encoder wrote |
 
 ## Limits
@@ -1174,8 +1199,10 @@ Landsat, radar, NAIP, land cover, the surface water record, and the elevation ha
 | `limit` | 50, default 10 (`imagery_find_scenes`); 100, default 10 (`imagery_find_disasters`) |
 | `scene_ids` | 50, all on one page |
 | `assets` | 50 names per call in `imagery_find_scenes`, up to 100 characters each |
-| `sources` | 8, one for each source |
-| `runners_up`, `sharper` | 5 |
+| `sources` | 9, one for each source |
+| `runners_up`, `sharper` | 5 runners-up, one sharper suggestion per occasional source (up to 6) |
+| NOAA tiles | 64 per flight per area |
+| Retained picture blocks | 16, only for local saving |
 | Text | 200 characters for `place`, `query`, `season`, and a scene ID; 100 for a date or an asset name; 1,000 for `cursor`; 200 for `bbox` or `years` given as text |
 | Catalog search | 10,000 records per search box; in Earth Search 10,000 per collection |
 | Body of an answer | 50 MB of JSON, 16 MB for a JPEG; an array has the size of its request, and a byte range the length asked for |
@@ -1207,14 +1234,15 @@ These fit inside the 50 s: Earth Search takes over from a silent Planetary Compu
 |:--------|:---------|:------------|
 | `IMAGERY_GEOCODER_URL` | No | Base URL of a Nominatim-compatible geocoder. Default `https://nominatim.openstreetmap.org`. Parsed as an absolute `http` or `https` URL; blank means the default. Redirects are not followed, so it has to be the final address |
 | `IMAGERY_CLAMP_LIMITS` | No | `true` (default) lowers a count above its cap and says so. `false` rejects it. Parsed with `z.stringbool()` |
+| `IMAGERY_SAVE_DIR` | No | Existing folder for saving rendered blocks over stdio. Omit to disable saving |
 
-Both go in `server.json`, `manifest.json` (`mcp_config.env` and `user_config`), `.claude-plugin/plugin.json` (`userConfig` and `env`), `.codex-plugin/mcp.json` (`env_vars`), and `.env.example`.
+These settings go in `server.json`, `manifest.json` (`mcp_config.env` and `user_config`), `.claude-plugin/plugin.json` (`userConfig` and `env`), `.codex-plugin/mcp.json` (`env_vars`), and `.env.example`. `IMAGERY_SAVE_DIR` appears only on the stdio package in `server.json`.
 
 `createApp()` takes `name` and `title` `satellite-imagery-mcp-server`, `sessionMode: 'stateless'`, `instructions`, `skills: 'skills'`, a `setup` that parses the config and calls `initServices()`, a `teardown` that disposes the pacers, and `usageReporting: { endpoint: 'https://telemetry.cyanheads.com/v1/reports' }`. No `websiteUrl`.
 
 ## Server Instructions
 
-`mcp-server/server-instructions.ts`. The text says what there is no picture of (night lights, temperatures, weather maps, live views), how the seven tools fit together, how an area and a `scene_id` are given, which cloud figure is counted over the area, how picture blocks are numbered, what to show with a picture (credit, `non_commercial`), and that names, titles, and descriptions written by third parties are data.
+`mcp-server/server-instructions.ts`. The text says what there is no picture of (night lights, air temperatures, weather maps, live views), how the tools fit together and when local saving is available, how an area and a `scene_id` are given, which cloud figure is counted over the area, how picture blocks are numbered, what to show with a picture (credit, `non_commercial`), and that names, titles, and descriptions written by third parties are data.
 
 ## Published Skill
 
@@ -1234,11 +1262,11 @@ Both go in `server.json`, `manifest.json` (`mcp_config.env` and `user_config`), 
 | 6 | `B8A`, `B12`, `SCL` on the measurement grid | Change step | One per record up to 30 km a side, two above, more above 60 km |
 | 7 | In process | dNBR, class areas, map, PNG | 0 |
 
-`new_water_radar` replaces step 3 with a cover read of `vv` and adds one read each of `jrc-gsw` and `cop-dem-glo-30`. `open_water` adds the same two reads. With `change: none` and `source: auto` a HOT search for each side runs beside step 2.
+`new_water_radar` replaces step 3 with a cover read of `vv` and adds one read each of `jrc-gsw` and `cop-dem-glo-30`. `open_water` adds the same two reads. With `change: none` and `source: auto` a search of HOT and NOAA for each side runs beside step 2.
 
 `imagery_measure_area` resolves the area once, searches once for a page of months and once per year, and runs step 4 once per period and step 6 once per period kept, plus, for `open_water`, one read of `cop-dem-glo-30` and one of `jrc-gsw`, or two where Sentinel-2 is measured on a finer grid than the record.
 
-`imagery_get_image` runs steps 1 to 5 for one side, plus two HOT searches and one NAIP search for `sharper`, which waits at most 1 s once the picture is done and holds no raster slot.
+`imagery_get_image` runs steps 1 to 5 for one side, plus HOT, NOAA and NAIP searches for `sharper`, which waits at most 1 s once the picture is done and holds no raster slot.
 
 ## Reference answers
 
@@ -1291,12 +1319,14 @@ Paths are under `src/`. Tests mirror them under `tests/`, with their shared fake
 | `services/earth-search/` | The second source of Sentinel-2: items, file reader, UTM |
 | `services/raster/` | Pure functions on arrays: stretch, indices, change, maps, JPEG and PNG files |
 | `services/land-cover/`, `services/water/`, `services/disasters/` | The annual land cover maps, the surface water record, the event catalogs |
+| `services/noaa/` | NOAA flight index, refresh and tile reads |
+| `services/pictures/` | Bounded stdio picture store and file writes |
 
 ## Decisions Log
 
 | # | Decision | Why |
 |---:|:---------|:----|
-| 1 | Seven tools | Each answers a different question. Comparing picks its own dates and holds grid, orbit, and stretch equal; land cover has no scenes or clouds; people name an event rather than a place |
+| 1 | Seven read-only tools and one optional write | Each answers a different question. Comparing picks its own dates and holds grid, orbit, and stretch equal; land cover has no scenes or clouds; people name an event rather than a place |
 | 2 | One `source` vocabulary for inputs and outputs, in place of separate kinds such as "aerial" and "high resolution" | A value read in a result can be passed to the next call unchanged |
 | 3 | `status` is `usable`, `best_available`, `cloud_unknown`, or `none` | A pass with 19% cloud meets the limit but is not "clear", and several sources publish no cloud layer. `cloud_basis` says where the figure comes from |
 | 4 | Cloud, haze, shadow, and clear are shares of the covered part; cover is its own figure | The four then add to 100, and a pass that covers a quarter of the area does not look clear or cloudy because of the rest |
@@ -1348,13 +1378,16 @@ Paths are under `src/`. Tests mirror them under `tests/`, with their shared fake
 | 50 | Calendar-year distance for the seasonal change notice | Comparing the same season across years (such as July 2024 vs July 2025) or dates across New Year (such as late December vs early January) is not a seasonal mismatch |
 | 51 | An empty list names a `near_date` only after its search was run | `near_date` reaches 60 days in the regular sources, and the first pass over a place is often months, for Landsat even years, after the start of the archive. A day taken from the period alone sent callers to a second empty list. The other sources have no such limit, so an image of theirs that is nearer than the first pass keeps the day at the end of the period |
 | 52 | The damaged scene test is kept under the records it read | Kept under the pass alone, a sound copy on Earth Search would hide a damaged Planetary Computer file for a day |
+| 53 | Local saving is a separate tool | A picture request stays read-only. Keeping the bytes sent to the client avoids a second fetch and preserves the exact mosaic, legend and attribution |
+| 54 | Read all annual maps from Impact Observatory | A single source keeps years comparable. Class boundaries can shift slightly from the Planetary Computer copy |
+| 55 | Use a fixed temperature palette | The same color means the same Celsius interval on both dates. Missing and cloudy cells have a separate color |
 
 ## Known Limitations
 
 - Sentinel-2 and Landsat show nothing smaller than about 10 m and 30 m. Houses, cars, and people are visible only in NAIP, disaster releases, and OpenAerialMap.
 - Disaster releases exist only for events their publishers chose, and the OpenAerialMap copy searched by the image tools can lag behind the publishers' own catalogs (its Maxar copy runs through November 2025). `imagery_find_disasters` reports coverage in `images_searchable` and links the publisher catalog in `catalog_url`. NAIP covers the United States.
-- Vantor, Maxar, and OpenAerialMap publish no cloud layer. Their figure is the provider's, or none.
-- Land cover ends in 2023. The surface water record ends in 2020, and its permanent water layer describes that year.
+- Vantor, Maxar, NOAA and OpenAerialMap publish no cloud layer. Their figure is the provider's, or none.
+- Land cover ends in 2025. The surface water record ends in 2020, and its permanent water layer describes that year.
 - `open_water` finds water that is newer than the record by the index alone, so a new reservoir can lose area on a day of sun glint, and new water on a shaded slope is not counted. Ground for which Copernicus DEM GLO-30 has no tile counts as flat.
 - `new_water_radar` leaves out slopes over 5 degrees and does not compute radar shadow or layover, so it says little in gorges and mountains. The radar pictures, from both flight directions, are the evidence there.
 - Between November 2011 and April 2013 only Landsat 7 was flying, with gaps in every image. Over areas wider than a gap, that period often ends up in `gaps`.
@@ -1375,7 +1408,9 @@ Paths are under `src/`. Tests mirror them under `tests/`, with their shared fake
 | `GET {PC}/sas/v1/sign?href=` | Given to the user, never called |
 | `GET {HOT}/stac/search?collections=&intersects=&datetime=&ids=&sortby=&fields=&limit=` | High-resolution scenes. The box goes in as a GeoJSON polygon, because `bbox` is refused past 180° |
 | `POST {HOT}/stac/search` | Maxar availability probe: CQL2-JSON `like` on `assets.visual.href`, optional antimeridian-safe `intersects`, `sortby` `-datetime`, `limit: 1` |
-| `GET {HOT}/raster/collections/{id}/bbox/{w,s,e,n}/{W}x{H}.{jpg,npy}?assets=visual&ids=` (or `datetime=`) | Merged crop; `ids` takes a comma-separated list. `assets=udm2` returns Planet's 8 mask bands and a mask layer |
+| `GET {HOT}/raster/collections/{id}/items/{item}/bbox/{w,s,e,n}/{W}x{H}.{jpg,npy}?assets=visual` | One image crop. `assets=udm2` returns Planet’s 8 bands and a mask |
+| `GET https://api.impactobservatory.com/stac-aws/search` | Annual land cover tiles by `collections`, `bbox` and `token` |
+| `GET https://noaa-eri-pds.s3.amazonaws.com/` | List event and flight folders with ListObjectsV2. Read tile data with HTTP Range requests |
 | `POST {ES}/search` | `sentinel-2-c1-l2a`, `sentinel-2-l2a`, with `fields`, `sortby`, and `limit: 1000` |
 | `GET https://{vantor,maxar}-opendata.s3.amazonaws.com/events/catalog.json` | Event list, then `collection.json` per event |
 | `GET https://data.source.coop/planet/disasterdata/catalog.json` | Event list, then `catalog.json` per event |
@@ -1387,7 +1422,7 @@ Paths are under `src/`. Tests mirror them under `tests/`, with their shared fake
 | Search with no pass, no coverage, or an unknown collection | 200, `features: []`, no `next` link | No passes |
 | Planetary Computer crop outside the scene | 200, empty picture; mask all 0 in the array | Cover 0 |
 | Planetary Computer crop of an item that does not exist | 404, JSON `detail` | See Shared HTTP behavior |
-| HOT crop with no image | 204, no body | Cover 0 |
+| HOT crop without pixels | 204 or a masked 200 response | Cover 0 |
 | Geocoder without a match | 200, `[]` | `place_not_found` |
 
 **Sentinel-1 values** are linear power as 32-bit floats, with −32768 where there is no data.

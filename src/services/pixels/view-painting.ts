@@ -14,7 +14,7 @@ import {
 import type { BandValues, LayerName, LayerStack, SceneSource, View } from '@/services/types.js';
 
 /** Layers a view reads from a source. A source with its own true color image shows that one unchanged, and NAIP takes its infrared view from the same file. */
-export function layersOfView(source: SceneSource, view: View): LayerName[] {
+export function layersOfView(source: SceneSource, view: Exclude<View, 'temperature'>): LayerName[] {
   const isReady = LAYER_ASSETS[source].visual && (view === 'natural' || source === 'naip');
   return isReady ? ['visual'] : VIEW_CHANNELS[view].map(({ layer }) => layer);
 }
@@ -41,7 +41,7 @@ export function channelLimits(
  */
 export function paintView(
   source: SceneSource,
-  view: View,
+  view: Exclude<View, 'temperature'>,
   { bands, grid }: LayerStack,
 ): Uint8Array {
   const rgb = new Uint8Array(3 * grid.width * grid.height);

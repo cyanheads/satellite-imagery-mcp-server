@@ -28,9 +28,12 @@ import {
   cutSearchNotice,
   detailNotice,
   type Fragments,
+  failedReadNotice,
+  incompleteSearchNotice,
   isCloudJudged,
   listed,
   missingReleasesNotice,
+  noReleaseNotice,
   outOfRangeNotice,
   radarAdvice,
   SCATTERED_GAPS,
@@ -43,7 +46,7 @@ import type { Outcome } from '@/services/selection/beside.js';
 import { reachDays } from '@/services/selection/search-scope.js';
 import { failureReason } from '@/services/shared/http.js';
 import { addDays, today as todayUtc } from '@/services/shared/time.js';
-import type { ChangeKind, MissingRelease, Pass, SourceChoice } from '@/services/types.js';
+import type { ChangeKind, MissingRelease, Pass, SourceChoice, View } from '@/services/types.js';
 
 /** What the caller asked for, as far as the notice repeats it. */
 export interface PairAsked {
@@ -54,6 +57,7 @@ export interface PairAsked {
   readonly searchDays: number;
   readonly sides: BothSides<Side>;
   readonly sizePx: number;
+  readonly view?: View;
 }
 
 /** Passes further apart than this also show the change of the seasons. */
@@ -74,6 +78,7 @@ export function pickNotices(
   const isSideMissing = before.status === 'none' || after.status === 'none';
   return [
     ...SIDES.flatMap((name) => sideNotices(name, pair, asked)),
+    incompleteSearchNotice(pair.failed),
     isSideMissing ? missingReleasesNotice(missingReleases) : undefined,
     searched.length > 1 && passes.some(({ source }) => source === 'landsat')
       ? 'Sentinel-2 does not have a pass on both sides here, so Landsat at 30 m was used.'
@@ -81,7 +86,9 @@ export function pickNotices(
     second && first !== second
       ? `Before is from ${first} and after from ${second}; their cameras differ in color and sharpness.`
       : undefined,
-    releasesPassedOver && releasesNotice(releasesPassedOver, asked.maxAreaCloud),
+    ...(typeof releasesPassedOver === 'object'
+      ? SIDES.map((name) => failedReadNotice(releasesPassedOver[name], name, true))
+      : [releasesPassedOver && releasesNotice(releasesPassedOver, asked.maxAreaCloud)]),
     ...new Set(
       [before, after].map(({ check, pass }) => check && pass && unknownCloudNotice(pass, check)),
     ),
@@ -245,11 +252,19 @@ function causeOf(outcome: Outcome<unknown> | undefined): string | undefined {
 
 function sideNotices(name: SideName, pair: PickedPair, asked: PairAsked): Fragments {
   const side = pair[name];
-  if (side.status === 'none') return missingNotices(name, pair, asked);
-  if (!side.pass || !side.check || isAccepted(side)) return [];
+  const failed = failedReadNotice(side.failedReads, name);
+  if (side.status === 'none') {
+    if (failed || pair.failed?.length)
+      return [failed, side.notChecked ? unreadNotice(name, side.notChecked) : undefined];
+    return missingNotices(name, pair, asked);
+  }
+  if (!side.pass || !side.check || isAccepted(side)) return [failed];
   const { check, notChecked, pass } = side;
   const { change, maxAreaCloud } = asked;
-  const hidden = change && check.clear !== undefined ? 100 - check.clear : undefined;
+  const hidden =
+    (change || asked.view === 'temperature') && check.clear !== undefined
+      ? 100 - check.clear
+      : undefined;
   const cloud = hidden ?? check.cloud ?? pass.sceneCloudPercent ?? 0;
   const isCloudy = isCloudJudged(pass.source) && cloud > maxAreaCloud;
   const inWords =
@@ -263,6 +278,7 @@ function sideNotices(name: SideName, pair: PickedPair, asked: PairAsked): Fragme
       ? `The ${name} picture covers ${roundPercent(check.covers)}% of the area. ${check.coversBbox ? 'Pass its covers_bbox as bbox to compare that part alone.' : SCATTERED_GAPS}`
       : undefined,
     notChecked > 0 ? unreadNotice(name, notChecked) : undefined,
+    failed,
   ];
 }
 
@@ -270,10 +286,10 @@ function sideNotices(name: SideName, pair: PickedPair, asked: PairAsked): Fragme
 function clearerAdvice(
   name: SideName,
   { pass, runnersUp }: PickedSide,
-  { change, choice, event, searchDays, sides }: PairAsked,
+  { change, choice, event, searchDays, sides, view }: PairAsked,
 ): string | undefined {
   const side = sides[name];
-  const radar = radarAdvice(choice, namedDays(name, side, event).to);
+  const radar = view !== 'temperature' && radarAdvice(choice, namedDays(name, side, event).to);
   const isRegular = pass !== undefined && SOURCES[pass.source].kind === 'regular';
   const canWiden = isRegular && searchDays < LIMITS.maxSearchDays && looksAround(side);
   return adviceOf([
@@ -289,7 +305,7 @@ function clearerAdvice(
 function missingNotices(
   name: SideName,
   { lacksSharedOrbit, searched, [name]: { notChecked } }: PickedPair,
-  { choice, event, searchDays, sides }: PairAsked,
+  { choice, event, searchDays, sides, view }: PairAsked,
 ): Fragments {
   if (lacksSharedOrbit) {
     return [
@@ -313,14 +329,23 @@ function missingNotices(
   const isBesideEvent = side.by === 'event' && event;
   const daysSearched = `from ${window.from} to ${window.to}`;
   const unread = notChecked > 0 ? unreadNotice(name, notChecked) : undefined;
+  if (view === 'temperature')
+    return [
+      `No usable Landsat temperature image was found for ${name} ${daysSearched}. Try a wider date range.`,
+      outOfRange,
+      unread,
+    ];
 
   if (SOURCES[first].kind === 'occasional') {
     const names = listed(searched, 'conjunction');
     if (searched.some(isPublisher)) {
       return [
-        `The searched OpenAerialMap catalog holds no ${listed(searched, 'disjunction')} image ${isBesideEvent ? `${name} the event here` : `here ${daysSearched}`}.`,
+        noReleaseNotice(
+          searched,
+          isBesideEvent ? `${name} the event here` : `here ${daysSearched}`,
+        ),
         outOfRange,
-        `Set source to ${choice === 'auto' ? 'another value' : 'auto'}, or call imagery_find_scenes with sources set to ${names} for the dates in the searched copy.`,
+        `Set source to ${choice === 'auto' ? 'another value' : 'auto'}, or call imagery_find_scenes with sources set to ${names} for the dates in the searched ${searched.includes('noaa') ? 'catalogs' : 'copy'}.`,
         unread,
       ];
     }
@@ -362,7 +387,7 @@ function unreadNotice(name: SideName, notChecked: number): string {
 }
 
 /** Says that sharper images exist and why they are not shown, or that nobody could tell. */
-function releasesNotice(why: ReleasesPassedOver, maxAreaCloud: number): string {
+function releasesNotice(why: Extract<ReleasesPassedOver, string>, maxAreaCloud: number): string {
   switch (why) {
     case 'cover':
       return `Sharper disaster images exist here but do not cover ${THRESHOLDS.usableCoverPercent}% of the area on both sides. Pass a smaller bbox, or set source to disaster_release.`;
@@ -370,6 +395,8 @@ function releasesNotice(why: ReleasesPassedOver, maxAreaCloud: number): string {
       return `Sharper disaster images exist here but have more than ${maxAreaCloud}% cloud on a side. Set source to disaster_release to see them.`;
     case 'time':
       return 'Sharper disaster images exist here but could not be read in time. Set source to disaster_release to see them.';
+    case 'read_failed':
+      return 'The image service could not read the disaster passes. Retry with source set to disaster_release.';
     case 'no_answer':
       return 'The catalog of disaster images did not answer, so sharper images may exist. Set source to disaster_release to look for them.';
   }

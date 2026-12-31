@@ -48,11 +48,15 @@ const EventSchema = z
       .describe(
         `Boxes photographed, as [west, south, east, north], largest first. Each fits the ${LIMITS.maxSideKm} km limit.`,
       ),
-    image_count: z.number().int().optional().describe('Images released, when known.'),
+    image_count: z
+      .number()
+      .int()
+      .optional()
+      .describe('Images released, counted by flight for NOAA, when known.'),
     images_searchable: z
       .enum(IMAGES_SEARCHABLE)
       .describe(
-        'How much of the event is searchable in the OpenAerialMap copy used by the image tools: all, some (later dates or areas missing), none (not in the copy; use catalog_url for open files), or unknown (could not check).',
+        'How much the image tools can search through NOAA or OpenAerialMap. Values are all, some (later dates or areas missing), none (use catalog_url for the files), or unknown (could not check).',
       ),
     description: z
       .string()
@@ -66,7 +70,7 @@ const EventSchema = z
       .describe(
         'Event IDs of what other publishers released for the same ground and time. Pass one as query to see it.',
       ),
-    catalog_url: z.string().describe("The publisher's catalog page for the event, as JSON."),
+    catalog_url: z.string().describe("The publisher's catalog page for the event."),
   })
   .describe('One event.');
 
@@ -81,7 +85,7 @@ const NAMED_EVENTS = 3;
 /** Lists the disaster releases. */
 export const findDisastersTool = tool('imagery_find_disasters', {
   description:
-    'Find earthquakes, floods, fires, storms, and other disasters for which Vantor, Maxar, or Planet released free images that show single houses. Search by place, by words in the event name or description, or by date. Every filter is optional. Each event lists the areas photographed and images_searchable, which shows whether the OpenAerialMap copy searched by the image tools holds all, some, or none of its images (or unknown if unchecked); catalog_url links to the publisher catalog for open files. Where images_searchable is all or some, pass an area as bbox to imagery_find_scenes with sources set to the publisher, or a 1 to 2 km box inside it to imagery_compare_dates with event_date to see single houses before and after.',
+    'Find earthquakes, floods, fires, storms, and other disasters with free imagery from Vantor, Maxar, Planet, or NOAA. Search by place, words in the event name or description, or date. All filters are optional. Where images_searchable is all or some, pass a 1 to 2 km bbox inside a listed area to imagery_find_scenes with sources set to the publisher. Use imagery_compare_dates with event_date to see individual houses before and after. NOAA lists events since 2005 and searchable flights from 2021. Older events may lack a footprint, so search by name or date. Open catalog_url to browse the files.',
   annotations: { readOnlyHint: true, openWorldHint: true },
   auth: ['tool:imagery_find_disasters:read'],
   input: z.object({
@@ -107,7 +111,7 @@ export const findDisastersTool = tool('imagery_find_disasters', {
     publisher: blank(
       z.enum(PUBLISHERS).optional(),
       new Map(PUBLISHERS.map((publisher) => [publisher, publisher])),
-    ).describe('Only this publisher: vantor, maxar, or planet.'),
+    ).describe('Only this publisher, one of vantor, maxar, planet, or noaa.'),
     limit: blank(z.number().int().min(1).default(LIMITS.defaultEventsPerPage)).describe(
       `Events per page. Default ${LIMITS.defaultEventsPerPage}; a larger value than ${LIMITS.maxEventsPerPage} is lowered to ${LIMITS.maxEventsPerPage} and says so.`,
     ),
@@ -130,7 +134,7 @@ export const findDisastersTool = tool('imagery_find_disasters', {
     events: z.array(EventSchema).describe('Matching events, latest image first.'),
     publishers_missing: z
       .array(z.enum(PUBLISHERS))
-      .describe('Publishers asked for whose catalog could not be read.'),
+      .describe('Publishers asked for whose catalog could not be read in full.'),
     next_cursor: z
       .string()
       .optional()
@@ -154,9 +158,9 @@ export const findDisastersTool = tool('imagery_find_disasters', {
     INVALID_CURSOR,
     {
       ...SHARED_ERRORS.source_unavailable,
-      when: 'None of the three catalogs could be read.',
+      when: 'None of the disaster catalogs could be read.',
       recovery:
-        'Retry shortly, or call imagery_find_scenes with an area and sources set to vantor, maxar, and planet.',
+        'Retry shortly, or call imagery_find_scenes with an area and sources set to vantor, maxar, planet, and noaa.',
     },
     {
       ...SHARED_ERRORS.deadline_exceeded,
@@ -182,6 +186,14 @@ export const findDisastersTool = tool('imagery_find_disasters', {
           (publisher === undefined || event.publisher === publisher) && isWithin(event, period),
       );
       const matching = query === undefined ? eligible : matchEvents(query, eligible);
+      const unlocated =
+        area && (!publisher || publisher === 'noaa')
+          ? events.filter(
+              (event) =>
+                event.publisher === 'noaa' && !event.areas.length && isWithin(event, period),
+            )
+          : [];
+      const unknown = query === undefined ? unlocated : matchEvents(query, unlocated);
 
       const list = listName([
         'imagery_find_disasters',
@@ -207,16 +219,19 @@ export const findDisastersTool = tool('imagery_find_disasters', {
       ];
       const notices = [
         limit.notice,
-        matching.length === 0 && !isUnread
+        matching.length === 0 && !isUnread && !unknown.length
           ? emptyNotice(
               query,
-              { all: events, eligible },
+              { all: events, eligible, incomplete: unread.length > 0 },
               filters.filter((name) => name !== undefined),
             )
           : undefined,
         unread.length > 0 ? missingNotice(unread) : undefined,
+        unknown.length
+          ? `The area filter could not check ${unknown.length} NOAA releases without mapped bounds. Leave out the area to list them by name or date.`
+          : undefined,
       ].filter((notice) => notice !== undefined);
-      if (unread.length > 0) ctx.enrich({ complete: false });
+      if (unread.length > 0 || unknown.length) ctx.enrich({ complete: false });
       if (notices.length > 0) ctx.enrich.notice(notices.join(' '));
 
       return {
@@ -295,10 +310,20 @@ function sortKeyOf({ eventId, lastImageDate }: DisasterEvent): SortKey {
  */
 function emptyNotice(
   query: string | undefined,
-  { all, eligible }: Record<'all' | 'eligible', readonly DisasterEvent[]>,
+  {
+    all,
+    eligible,
+    incomplete,
+  }: {
+    all: readonly DisasterEvent[];
+    eligible: readonly DisasterEvent[];
+    incomplete: boolean;
+  },
   filters: readonly string[],
 ): string {
   if (query === undefined) {
+    if (incomplete)
+      return 'No matching event in the available records. imagery_compare_dates covers any land at 10 m.';
     const [of, others] = filters.includes('publisher')
       ? ['of this publisher ', ' Leave publisher out to search the others.']
       : ['', ''];
@@ -306,7 +331,8 @@ function emptyNotice(
   }
   const worded = matchEvents(query, all).length;
   if (worded === 0) {
-    return `No released event matches every word. ${nearNotice(query, eligible)}Use fewer words, or give place or bbox instead of query.`;
+    const scope = incomplete ? 'No event in the available records' : 'No released event';
+    return `${scope} matches every word. ${nearNotice(query, eligible)}Use fewer words, or give place or bbox instead of query.`;
   }
   const others = listed(filters, 'disjunction');
   return `${worded === 1 ? '1 event matches the words of query, but it does' : `${worded} events match the words of query, but they do`} not fit the ${others} given. Leave that out to see ${worded === 1 ? 'it' : 'them'}.`;
@@ -329,6 +355,10 @@ function nearNotice(query: string, events: readonly DisasterEvent[]): string {
 }
 
 function missingNotice(publishers: readonly string[]): string {
+  if (publishers.includes('noaa')) {
+    const others = publishers.filter((id) => id !== 'noaa');
+    return `The NOAA catalog could not be fully refreshed. The index may lack recent flights. Retry in a few minutes.${others.length ? ` ${missingNotice(others)}` : ''}`;
+  }
   const names = listed(publishers, 'conjunction');
   return publishers.length === 1
     ? `The ${names} catalog could not be read, so its events are not listed; call again in a few minutes.`
@@ -381,7 +411,7 @@ function formatEvent(event: EventOutput): string {
       credit: event.credit,
     }),
     fieldLine({ other_releases: event.other_releases.join(', ') || 'none' }),
-    `- catalog_url: ${markdownLink('JSON', event.catalog_url)}`,
+    `- catalog_url: ${markdownLink(event.publisher === 'noaa' ? 'NOAA files' : 'JSON', event.catalog_url)}`,
     event.description === undefined
       ? fieldLine({ description: undefined })
       : `- description:\n\n${renderNotice(event.description)}`,

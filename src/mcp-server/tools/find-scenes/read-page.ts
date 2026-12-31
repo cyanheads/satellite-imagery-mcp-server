@@ -27,7 +27,7 @@ export interface PageRow {
   readonly check?: AreaCheck;
   readonly pass: Pass;
   /** Why the pass was not read: the call ran out of time, the image service failed, or it holds no image of the pass. */
-  readonly unread?: 'late' | 'failed' | 'missing';
+  readonly unread?: 'late' | 'failed' | 'missing' | 'noaa_tile_limit';
 }
 
 /** One page. */
@@ -123,6 +123,7 @@ async function readRow(pass: Pass, reading: Reading): Promise<PageRow> {
     if (isOver(clock)) return { pass, unread: 'late' };
     if (!(error instanceof McpError)) throw error;
     const reason = failureReason(error);
+    if (reason === 'noaa_tile_limit') return { pass, unread: reason };
     if (reason === 'source_unavailable') failuresInARow.set(source, failures() + 1);
     ctx.log.warning('A pass was not read over the area', { sceneId, error });
     return { pass, unread: reason === 'image_not_found' ? 'missing' : 'failed' };

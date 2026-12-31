@@ -5,18 +5,24 @@
 
 import type { SeriesSource } from '@/mcp-server/tools/measure-area/series.js';
 import { areasByCode, type MeasuredArea } from '@/mcp-server/tools/shared/measured-area.js';
-import { roundIndex, roundKm2, roundPercent } from '@/mcp-server/tools/shared/outputs.js';
+import {
+  roundCelsius,
+  roundIndex,
+  roundKm2,
+  roundPercent,
+} from '@/mcp-server/tools/shared/outputs.js';
 import { isClear, PIXEL_STATES, pixelStates } from '@/services/pixels/class-layers.js';
 import { openWater } from '@/services/pixels/open-water.js';
 import { normalizedDifference, summarizeIndex } from '@/services/raster/indices.js';
 import { bytesFrom } from '@/services/raster/pixel-values.js';
 import { toReflectance } from '@/services/raster/reflectance.js';
+import { summarizeTemperature, thermalGround } from '@/services/raster/temperature.js';
 import {
   MEASURE_METHODS,
   type MethodInput,
   THRESHOLDS,
 } from '@/services/reference/reference-tables.js';
-import type { LayerName, LayerStack, Measure, Terrain } from '@/services/types.js';
+import type { BandValues, LayerName, LayerStack, Measure, Terrain } from '@/services/types.js';
 
 /** What a cell of the area showed in one pass. */
 const GROUND = {
@@ -33,6 +39,8 @@ export interface Ground {
   codes: Uint8Array;
   /** Vegetation index, not a number where the ground was not measured. Present for `vegetation` alone. */
   index?: Float32Array;
+  /** Stored temperatures. Only cells marked clear in codes have a value. */
+  temperature?: BandValues;
   /** Clear share of the ground that is usually water, in percent. Present for `open_water` where the record has such ground. */
   usualWaterClear?: number;
 }
@@ -42,9 +50,13 @@ export interface GroundFigures {
   clear_percent: number;
   km2?: number;
   mean?: number;
+  mean_c?: number;
   median?: number;
+  median_c?: number;
   p10?: number;
+  p10_c?: number;
   p90?: number;
+  p90_c?: number;
   percent_of_clear?: number;
   usual_water_clear_percent?: number;
 }
@@ -55,6 +67,7 @@ export interface GroundChange {
   common_clear_percent: number;
   from_km2?: number;
   median_change?: number;
+  median_change_c?: number;
   to_km2?: number;
 }
 
@@ -84,6 +97,7 @@ export function groundOf(
   terrain: Terrain = {},
 ): Ground {
   const { inside } = measured;
+  if (measure === 'surface_temperature') return thermalGround({ bands, valid }, inside);
   const classes = bands.at(-1);
   if (!classes) throw new Error('A pass was read without its class layer.');
   const states = pixelStates(source, classes, valid);
@@ -129,12 +143,22 @@ function clearShareOfUsualWater(
 
 /** Figures of one pass. `undefined` when none of the area was clear. */
 export function figuresOf(
-  { codes, index, usualWaterClear }: Ground,
+  { codes, index, temperature, usualWaterClear }: Ground,
   measured: MeasuredArea,
 ): GroundFigures | undefined {
   const { clearKm2, countedKm2 } = tally(codes, measured);
   if (clearKm2 === 0) return;
   const clear_percent = roundPercent((100 * clearKm2) / measured.areaKm2);
+  if (temperature) {
+    const { mean, median, p10, p90 } = summarizeTemperature(temperature, codes);
+    return {
+      clear_percent,
+      mean_c: roundCelsius(mean),
+      median_c: roundCelsius(median),
+      p10_c: roundCelsius(p10),
+      p90_c: roundCelsius(p90),
+    };
+  }
   if (!index) {
     return {
       clear_percent,
@@ -169,6 +193,11 @@ export function changeBetween(
   const { clearKm2, countedKm2: fromKm2 } = tally(before, measured);
   if (clearKm2 === 0) return;
   const common_clear_percent = roundPercent((100 * clearKm2) / measured.areaKm2);
+  if (from.temperature && to.temperature) {
+    const first = summarizeTemperature(from.temperature, before);
+    const last = summarizeTemperature(to.temperature, before);
+    return { common_clear_percent, median_change_c: roundCelsius(last.median - first.median) };
+  }
   if (from.index && to.index) {
     // `before` holds 1 where both passes were clear, which is the mask the summary takes.
     const first = summarizeIndex(from.index, before);

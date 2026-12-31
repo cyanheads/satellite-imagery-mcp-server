@@ -50,6 +50,19 @@ export function* passesFrom(
   }
 }
 
+/** Keep the public scene ID even when the first row lacks temperature and the next crosses midnight. */
+export function thermalPasses(passes: readonly Pass[], area: ResolvedArea): Pass[] {
+  return passes.flatMap((pass) => {
+    const records = pass.records.filter(({ thermalAsset }) => thermalAsset !== undefined);
+    if (!records.length) return [];
+    const subset =
+      records.length === pass.records.length
+        ? pass
+        : passOf(records, pass.source, pass.servedBy, area);
+    return [{ ...subset, sceneId: pass.sceneId, thermal: true as const }];
+  });
+}
+
 /** Day of a pass as its ID gives it, as YYYY-MM-DD. Sentinel-2 passes go by the start of the sensing run, which every service states alike. */
 export function passDay({ records, takenAt }: Pick<Pass, 'records' | 'takenAt'>): string {
   const start = records[0]?.sensingStart;
@@ -111,6 +124,7 @@ function passOf(
   const day = passDay({ records, takenAt });
   return {
     sceneId: sceneIdOf(source, first, day),
+    ...(source === 'landsat' && records.some(({ id }) => id.endsWith('_T2')) && { tier: 'T2' }),
     source,
     servedBy,
     records,
@@ -142,6 +156,7 @@ function sceneCloud(
 ): number | undefined {
   const figures = records.map(({ cloudPercent }) => cloudPercent);
   if (records.length === 1) return figures[0];
+  if (figures.every((figure) => figure === undefined)) return;
   const outlines = records.map(({ footprint }) => footprint);
   const weights =
     source === 'maxar'

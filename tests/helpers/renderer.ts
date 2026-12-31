@@ -59,7 +59,10 @@ export function cropIn({ url }: SentRequest): AskedCrop {
     bbox: box.split(',').map(Number),
     format,
     height: Number(height),
-    items: (parameters.get('item') ?? parameters.get('ids') ?? '').split(','),
+    items: [
+      parameters.get('item') ??
+        decodeURIComponent(url.pathname.split('/items/')[1]?.split('/')[0] ?? ''),
+    ],
     parameters,
     width: Number(width),
   };
@@ -98,7 +101,7 @@ export function renderer(ground: Ground): Reply {
       isEmpty = false;
     }
     // Outside every image HOT answers without a body, and Planetary Computer with an empty crop.
-    if (isEmpty && parameters.has('ids')) return status(204)(request);
+    if (isEmpty && request.url.pathname.includes('/items/')) return status(204)(request);
     return body(npyFile(values, [layers, height, width]))(request);
   };
 }

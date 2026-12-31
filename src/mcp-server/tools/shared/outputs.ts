@@ -16,10 +16,11 @@ import {
   SCENE_SOURCES,
   SERVED_BY,
   SKIP_REASONS,
+  TEMPERATURE_LEGEND,
   THRESHOLDS,
   VIEWS,
 } from '@/services/reference/reference-tables.js';
-import { wholeSeconds } from '@/services/shared/time.js';
+import { dayOf, wholeSeconds } from '@/services/shared/time.js';
 import type { AreaCheck, CloudBasis, Pass, ResolvedArea, View } from '@/services/types.js';
 
 // --- Schemas ---
@@ -66,16 +67,27 @@ export const AreaSchema = z.object({
     .describe('Credit for the place lookup. Present when place was used.'),
 });
 
+/** Presence of any Tier 2 Landsat product among retained records. */
+export const TierSchema = z
+  .literal('T2')
+  .optional()
+  .describe(
+    'T2 when a Landsat product falls outside Tier 1 geometry specifications. The image may be offset.',
+  );
+
 /** One pass, with what is known about it over the area. */
 export const SceneSchema = z.object({
+  tier: TierSchema,
   scene_id: z
     .string()
     .describe(
-      'One satellite pass. Use it with the same area: as scene_id in imagery_get_image, before or after in imagery_compare_dates, or in scene_ids in imagery_find_scenes.',
+      'One pass or flight. Use it with the same area: as scene_id in imagery_get_image, before or after in imagery_compare_dates, or in scene_ids in imagery_find_scenes.',
     ),
   source: z.enum(SCENE_SOURCES).describe('Catalog source of the pass.'),
   satellite: z.string().optional().describe('Satellite or platform name.'),
-  taken_at: z.string().describe('UTC time of the pass, ISO 8601.'),
+  taken_at: z
+    .string()
+    .describe('UTC time of the pass, ISO 8601. NOAA reports the flight day only.'),
   taken_until: z
     .string()
     .optional()
@@ -87,7 +99,11 @@ export const SceneSchema = z.object({
     .describe(
       'Days from the event, or else from the date asked for, to the pass. Negative means earlier. A month or year counts from its nearest day.',
     ),
-  m_per_px_native: z.number().describe('Ground size of one sensor pixel in meters.'),
+  m_per_px_native: z
+    .number()
+    .describe(
+      'Ground size of one source grid cell in meters. Landsat temperature is resampled to 30 m from a coarser sensor.',
+    ),
   orbit_direction: z
     .enum(['ascending', 'descending'])
     .optional()
@@ -144,6 +160,12 @@ export const SceneSchema = z.object({
 
 /** One picture of the response. Its bytes travel in an image block. */
 export const ImageSchema = z.object({
+  picture_id: z
+    .string()
+    .optional()
+    .describe(
+      'Pass this ID to imagery_save_picture to save the image block. Present only when saving is enabled over stdio.',
+    ),
   block: z
     .number()
     .int()
@@ -151,14 +173,14 @@ export const ImageSchema = z.object({
   role: z
     .enum(['scene', 'before', 'after', 'change_map', 'land_cover'])
     .describe('What the picture is.'),
-  view: z.enum(VIEWS).optional().describe('Band combination shown. Absent on maps.'),
+  view: z.enum(VIEWS).optional().describe('View shown. Absent on land cover and change maps.'),
   width_px: z.number().int().describe('Picture width in pixels.'),
   height_px: z.number().int().describe('Picture height in pixels.'),
   m_per_px: z.number().describe('Ground size of one picture pixel in meters.'),
   enlarged: z
     .boolean()
     .describe(
-      "True when picture pixels are finer than the sensor's, so the picture holds no extra detail.",
+      'True when picture pixels are finer than the source grid, so the picture holds no extra detail.',
     ),
   legend: z
     .array(
@@ -286,6 +308,12 @@ export const SHARED_ERRORS = {
     recovery: `Pass dates as YYYY-MM-DD, YYYY-MM, or YYYY between ${DATES.earliestDay.slice(0, 7)} and today; imagery_list_reference with topic sources lists each source's range.`,
     thrownBy: 'service',
   },
+  noaa_tile_limit: {
+    code: JsonRpcErrorCode.ValidationError,
+    reason: 'noaa_tile_limit',
+    when: `A named NOAA flight needs more than ${LIMITS.noaaTiles} tiles for this area.`,
+    recovery: 'Pass a smaller bbox for that flight.',
+  },
   view_not_available: {
     reason: 'view_not_available',
     code: JsonRpcErrorCode.ValidationError,
@@ -353,6 +381,11 @@ export function roundKm2(km2: number): number {
   return round(km2, Math.abs(km2) < 100 ? 2 : 1);
 }
 
+/** Celsius, two decimals. */
+export function roundCelsius(value: number): number {
+  return round(value, 2);
+}
+
 /** An index such as NDVI with three decimals. */
 export function roundIndex(value: number): number {
   return round(value, 3);
@@ -404,9 +437,10 @@ export function sceneOutput(pass: Pass, { check, requested }: SceneFacts = {}): 
     pass;
   return {
     scene_id: pass.sceneId,
+    ...(pass.tier && { tier: pass.tier }),
     source: pass.source,
     ...(satellite !== undefined && { satellite }),
-    taken_at: wholeSeconds(takenAt),
+    taken_at: pass.source === 'noaa' ? dayOf(takenAt) : wholeSeconds(takenAt),
     ...(takenUntil !== undefined && { taken_until: wholeSeconds(takenUntil) }),
     ...(requested && { days_from_request: daysFrom(requested, utcDay(takenAt)) }),
     m_per_px_native: roundPixelM(pass.nativeM),
@@ -451,7 +485,7 @@ export function imageOutput(facts: ImageFacts): ImageOutput {
     m_per_px: pixelM,
     // Rounded first: a grid at the sensor's own size can be finer by a rounding error.
     enlarged: pixelM < roundPixelM(nativeM),
-    legend,
+    legend: view === 'temperature' ? TEMPERATURE_LEGEND : legend,
     source_urls: [...sourceUrls],
   };
 }

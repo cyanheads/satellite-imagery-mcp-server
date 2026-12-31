@@ -171,6 +171,10 @@ export function measuredOutput(
   }));
   const sumOf = (keys: (one: (typeof classes)[number]) => boolean) =>
     roundKm2(classes.filter(keys).reduce((sum, { exactKm2 }) => sum + exactKm2, 0));
+  const method = methodOutput(facts, grid.pixelM, {
+    credits: terrain?.credits,
+    unknownSlopePercent,
+  });
   return {
     kind,
     status: 'measured',
@@ -204,8 +208,12 @@ export function measuredOutput(
         role: 'change_map',
         sourceUrls: [],
       },
+      {
+        license: [...new Set(facts.passes.map((pass) => pass.license))].join(', '),
+        credits: method.credits,
+      },
     ),
-    method: methodOutput(facts, grid.pixelM, { credits: terrain?.credits, unknownSlopePercent }),
+    method,
   };
 }
 

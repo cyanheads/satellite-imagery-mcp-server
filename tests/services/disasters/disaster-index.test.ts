@@ -44,6 +44,10 @@ let index: PublisherDisasterIndex;
 beforeEach(() => {
   useFreshClock('2026-12-23T12:00:00Z');
   network.install();
+  network.on(
+    'noaa-eri-pds.s3.amazonaws.com/',
+    body('<ListBucketResult><IsTruncated>false</IsTruncated></ListBucketResult>'),
+  );
   index = new PublisherDisasterIndex();
 });
 
@@ -747,7 +751,8 @@ describe('the copy', () => {
     vi.advanceTimersByTime(24 * HOUR_MS);
     const caller = new AbortController();
     using budget = startCallBudget(caller.signal);
-    const answer = index.events(budget, createMockContext());
+    // These publishers refresh their stale copies in the background. NOAA waits for a shared, cancellable refresh.
+    const answer = index.eventsFor(['maxar', 'planet', 'vantor'], budget, createMockContext());
     caller.abort();
     await answer;
     await settle();
